@@ -132,22 +132,28 @@ async def test_no_limit_counts_and_never_refuses(make_run, searxng):
     )
 
 
-async def test_a_run_is_told_as_its_searches_run_out_and_then_refused(make_run, searxng):
+def searches_past_the_limit() -> list:
+    """`find`: one search the engines don't answer and five that count, then three past the
+    limit of 5, made with `search`, with curl straight to the search port and with `--json`."""
     first = 'search --left; search "blocked maker"; for i in 1 2 3 4; do search "maker $i" | tail -n 1; done; sleep 0.5'
     second = (
         'search "maker 5"; search "maker 6"; echo "exit $?"; '
         "curl -s -o /dev/null -w 'direct %{http_code}\\n' 'http://127.0.0.1:8888/search?q=x&format=json'; "
         "search --json 'maker 7' 2>/dev/null; search --left; sleep 0.5"
     )
+    return [
+        [bash(first)],
+        [bash(second)],
+        [bash("echo still here")],
+        [call("report", summary="Looked up the makers.", how="Searched.")],
+    ]
+
+
+async def test_a_run_is_told_as_its_searches_run_out_and_then_refused(make_run, searxng):
     run, fake = make_run(
         {
             "lead": lead_script(GOAL | {"collections": COLLECTIONS, "tasks": [task("find")]}),
-            "find": [
-                [bash(first)],
-                [bash(second)],
-                [bash("echo still here")],
-                [call("report", summary="Looked up the makers.", how="Searched.")],
-            ],
+            "find": searches_past_the_limit(),
         },
         max_searches=5,
     )

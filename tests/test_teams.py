@@ -416,7 +416,9 @@ async def test_a_given_plan_skips_the_planner_and_goes_through_the_same_gates(ma
     )
     assert orchestrator.summary(run)["tasks"] == {"find": "done", "check": "done"}
 
-    # a plan that breaks a gate is refused whole, with every problem named
+
+def test_a_given_plan_that_breaks_a_gate_is_refused_whole(make_run):
+    """With every problem named, and nothing of it kept."""
     bad, _ = make_run({}, run_id="third")
     ok, text = plan.give(
         bad, GOAL | {"tasks": [task("a", ["missing"]), task("b", brief="too short")]}

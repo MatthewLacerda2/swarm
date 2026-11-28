@@ -35,6 +35,18 @@ def checkpoint_plan(*more):
     }
 
 
+def a_checkpoint_that_shows_no(react) -> dict:
+    """The scripts of a run whose checkpoint `test` is done right and shows "no": `rank` is built
+    on it, `list` is what the lead plans instead, and `react` is how the lead takes the news."""
+    return {
+        "lead": lead_script(checkpoint_plan(), react=react),
+        "test": worker(summary="The estimate is right for 4 of 39."),
+        "test.review1": NO,
+        "rank": worker(summary="Ranked."),
+        "list": worker(summary="Listed without sizes."),
+    }
+
+
 async def test_a_checkpoint_holds_what_is_built_on_it_until_its_owner_rules(make_run):
     def react(last):
         if "Checkpoint `test` (Task test) was reviewed" in last:
@@ -55,15 +67,7 @@ async def test_a_checkpoint_holds_what_is_built_on_it_until_its_owner_rules(make
                 call("decide", task="test", accept=True, note=RULING),
             ]
 
-    run, fake = make_run(
-        {
-            "lead": lead_script(checkpoint_plan(), react=react),
-            "test": worker(summary="The estimate is right for 4 of 39."),
-            "test.review1": NO,
-            "rank": worker(summary="Ranked."),
-            "list": worker(summary="Listed without sizes."),
-        }
-    )
+    run, fake = make_run(a_checkpoint_that_shows_no(react))
     assert await orchestrator.execute(run) == "done"
 
     t = run.db.task("test")

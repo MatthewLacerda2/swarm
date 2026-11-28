@@ -199,6 +199,15 @@ async def test_planner_is_skipped_when_the_lead_is_the_same_model(make_run):
 # --- only a task's owner changes the task --------------------------------------------------
 
 
+def slow_peer(messages):
+    """A worker that is still at work while `a` contests its premise, then hands in."""
+    return (
+        [call("bash", command="sleep 1; echo working")]
+        if len(tool_calls(messages)) < 2
+        else [call("report", summary="b is done")]
+    )
+
+
 async def test_owner_decides_a_contested_premise_and_the_reviewer_sees_it(make_run):
     def react(last):
         if "[Message from `a`]" in last:
@@ -226,18 +235,11 @@ async def test_owner_decides_a_contested_premise_and_the_reviewer_sees_it(make_r
             return [call("report", summary="Done with the 2025 list, as the lead decided.")]
         return [call("bash", command="sleep 0.2; echo keeping to the brief meanwhile")]
 
-    def slow(messages):
-        return (
-            [call("bash", command="sleep 1; echo working")]
-            if len(tool_calls(messages)) < 2
-            else [call("report", summary="b is done")]
-        )
-
     run, fake = make_run(
         {
             "lead": lead_script(GOAL | {"tasks": [task("a"), task("b")]}, react=react),
             "a": contesting,
-            "b": slow,
+            "b": slow_peer,
         }
     )
     assert await orchestrator.execute(run) == "done"
@@ -267,25 +269,28 @@ def test_the_rule_is_in_what_agents_are_told():
 BIG = dict(run_budget=20, lead_budget=6, agent_budget=4, planner_budget=6, task_budget=10)
 
 
-async def test_a_task_runs_on_the_model_the_plan_gives_it(make_run):
-    def split(messages):
-        last = texts_of(messages[-1])
-        if not tool_calls(messages):
-            return [
-                call(
-                    "plan", tasks=[task("x", model="opus"), task("y")]
-                ),  # refused: stronger than its own
-                call("plan", tasks=[task("x"), task("y", model="sonnet")]),
-            ]
-        if "None of your sub-tasks" in last:
-            return [call("report", summary="The pieces, put together.")]
-        return "Waiting for my sub-team."
+def split_on_models(messages):
+    """A sonnet worker that splits its task. It first gives a piece opus, which is refused, then
+    gives `x` no model and `y` sonnet, and hands in once the pieces are done."""
+    last = texts_of(messages[-1])
+    if not tool_calls(messages):
+        return [
+            call(
+                "plan", tasks=[task("x", model="opus"), task("y")]
+            ),  # refused: stronger than its own
+            call("plan", tasks=[task("x"), task("y", model="sonnet")]),
+        ]
+    if "None of your sub-tasks" in last:
+        return [call("report", summary="The pieces, put together.")]
+    return "Waiting for my sub-team."
 
+
+async def test_a_task_runs_on_the_model_the_plan_gives_it(make_run):
     plan_input = GOAL | {"tasks": [task("judge", model="sonnet"), task("count")]}
     run, fake = make_run(
         {
             "lead": lead_script(plan_input),
-            "judge": split,
+            "judge": split_on_models,
             "judge.x": worker(),
             "judge.y": worker(),
             "count": worker(),

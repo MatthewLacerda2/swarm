@@ -148,7 +148,8 @@ def changes(store: Store) -> list[dict]:
     return [json.loads(line) for line in (store.root / "changes.jsonl").read_text().splitlines()]
 
 
-def test_records_are_numbered_and_can_be_updated(tmp_path):
+def three_records(tmp_path) -> Store:
+    """A store where task `t1` wrote Acme with 12 employees, Bolt, and Coil, a maker."""
     store = make(tmp_path)
     store.write(
         "companies",
@@ -156,6 +157,11 @@ def test_records_are_numbered_and_can_be_updated(tmp_path):
         "t1",
         "t1",
     )
+    return store
+
+
+def test_records_are_numbered_and_can_be_updated(tmp_path):
+    store = three_records(tmp_path)
     assert [r["_id"] for r in lines(store, "companies")] == [1, 2, 3]
 
     res = store.change(
