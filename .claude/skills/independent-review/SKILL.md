@@ -30,9 +30,11 @@ Before the merge, when the pull request hits any **trigger**:
   `taskswarm/terminal.py`, `taskswarm/safeio.py`, `tests/test_sandbox_escape.py`, the
   agents' commands in `agent_bin/`, and the sandboxes' slice in `deploy/`.
 - **The gates on the plan and the store**: `taskswarm/plan.py`, `taskswarm/store.py`,
-  `taskswarm/schema.py`, and the tools that enforce who may do what:
-  `taskswarm/handlers.py`, `taskswarm/hand_in.py` and `taskswarm/store_tools.py`.
-- **The schedule and the money**: `taskswarm/orchestrator.py`, `taskswarm/task_job.py`,
+  `taskswarm/schema.py`, the tools that enforce who may do what
+  (`taskswarm/handlers.py`, `taskswarm/hand_in.py`, `taskswarm/store_tools.py`), and
+  `taskswarm/channels.py`, which keeps a post from waking anyone or changing a task.
+- **The schedule and the money**: `taskswarm/orchestrator.py`, `taskswarm/agent.py`
+  (the calls limit and the reservation before each call), `taskswarm/task_job.py`,
   `taskswarm/final_review.py`, `taskswarm/progress.py`, `taskswarm/run.py`,
   `taskswarm/config.py`, `taskswarm/llm.py`, `taskswarm/searches.py`, and
   `taskswarm/db.py`, which holds what a killed run resumes from.
