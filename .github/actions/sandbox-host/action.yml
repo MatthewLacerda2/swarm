@@ -25,7 +25,9 @@ runs:
     # Every sandbox is a scope under the user's systemd (`systemd-run
     # --user`), and the runner's user has no login session, so no user
     # manager runs. Lingering starts one. Its address goes into the job's
-    # environment, for the steps after this one.
+    # environment, for the steps after this one. A user manager that does not
+    # come up fails here, saying so, rather than later as a D-Bus error in a
+    # test. `degraded` (a user unit failed) still runs scopes, so it passes.
     - name: Start a user systemd for the runner's user
       shell: bash
       run: |
@@ -35,9 +37,23 @@ runs:
           [ -S "$runtime/bus" ] && [ -S "$runtime/systemd/private" ] && break
           sleep 1
         done
+        for socket in bus systemd/private; do
+          if [ ! -S "$runtime/$socket" ]; then
+            echo "::error::The user systemd for $USER did not come up: no $runtime/$socket after 30 seconds."
+            systemctl status "user@$(id -u).service" --no-pager || true
+            exit 1
+          fi
+        done
+        state=$(XDG_RUNTIME_DIR="$runtime" timeout 60 systemctl --user is-system-running --wait || true)
+        case "$state" in
+          running | degraded) echo "The user systemd for $USER is $state." ;;
+          *)
+            echo "::error::The user systemd for $USER is '${state:-not answering after 60 seconds}', not running."
+            exit 1
+            ;;
+        esac
         echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
         echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >> "$GITHUB_ENV"
-        XDG_RUNTIME_DIR="$runtime" systemctl --user is-system-running --wait || true
 
     - name: Install the sandboxes' slice
       shell: bash
