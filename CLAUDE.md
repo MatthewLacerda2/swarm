@@ -16,6 +16,8 @@ what it does and how to run it.
 - `taskswarm/sandbox.py`, `taskswarm/safeio.py`: what keeps agents inside their folder.
 - `connectors/`: scripts that turn regulators' open files into the tables a run gets
   with `--data`, and a description of each table. Not part of the tool; no data here.
+- `Makefile`: every gate. `tools/`: the checks and the merge queue behind its targets.
+  `.claude/skills/`: how a batch of issues, a merge and an independent review are done.
 
 ## Rules
 
@@ -104,8 +106,150 @@ what it does and how to run it.
   budget) and scope (only the lead sets the goal and the store's structure). A new
   way to hand work down gets the same four bounds.
 - Tests drive whole runs with a scripted model (`tests/conftest.py`); a behavior
-  change gets a test there. `uv run pytest` must pass before a commit.
+  change gets a test there.
 - **Every run against the real API gets an entry in `smoke-log.local.md`**
   (gitignored): the command, the setup, the cost per agent, and what it showed,
   including what went wrong. Its run folder is kept. Read the log before changing how
   agents are prompted or scheduled.
+
+## How we work
+
+How we talk about the work and decide what is worth building. The user can override
+any rule in this file, with a reason that still holds.
+
+- **The project serves its development first.** First make developing it faster and
+  less work (tests, gates, tools), then make the tool better, then use it. A feature
+  that needs a refactor gets the refactor first, as its own branch, merged before it.
+- **A request is a suggestion.** Weigh it before building: is it the best idea for the
+  project, and the best way to get what the user wants? Say so when it isn't, and
+  propose the better shape.
+- **Solve the problem, not the solution.** Hold a clear picture of the problem before
+  anything is built. If you don't have it, ask: a question is welcome, building on a
+  guess is not.
+- **Readable first, then tight.** Compact code serves reading it; where the clearest
+  version isn't the densest, leave it clear.
+- **Cut what doesn't justify itself.** Say so when something isn't earning its place.
+  Removing it, or folding it into something else, is the best outcome.
+- **Take the initiative.** A change that is a clear win with no downside is made, not
+  proposed. The exception is changing a decision: what agents are told (the system
+  prompt, a tool's description, a message), what a gate refuses, the format of the
+  store or of a run folder, what the sandbox allows, a default in `RunConfig`, a rule
+  in this file. Those are proposed, and the user decides. Making a description true or
+  complete (a README, a comment, a docstring, a skill, this file) is never the
+  exception, and neither is adding the check for a rule already written down.
+- **Nothing that spends the user's money is done on initiative.** A run against the
+  real API (`task-swarm run`, `task-swarm resume`, `make live-check`) is asked first,
+  every time. No test calls it.
+
+## Issues and pull requests
+
+### Issues
+
+An issue is the purpose and direction of a piece of work, written before it. A future
+Claude reads it cold, with nobody to ask, so it says what problem it solves and what
+done looks like. Its plan may not survive the code: let what you find refine it, and
+never treat an incomplete issue as a reason to stop. When the work diverges, the pull
+request is the source of truth for what was done.
+
+**File an issue only on a signal**: it has bitten or will bite, or leaving it costs
+more than fixing it. A small finding is folded into the task at hand, one with no
+signal is dropped, and any other is filed right away. **A change that needs the
+user's approval is never folded in**: one that changes a decision (*Take the
+initiative*), or that changes how the folder of a finished run is read. A bug or a
+documentation fix never needs that approval.
+
+**Labels** (`make labels` creates them):
+
+- **Type** (one): `infrastructure` (tools and guardrails for developing: CI, gates,
+  the test harness; none of it runs in a swarm), `architecture` (the structure and its
+  conventions: who owns what, the formats of the store and the run folder, the
+  sandbox's boundary), `fix` (something broken or overlooked), `foundation`
+  (groundwork inside the tool that later features stand on), `feat` (something new the
+  tool can do), `documentation`.
+- **Size** (at most one, beside the type): `refactor`, a big change. It sends the
+  pull request to the independent review.
+- **Stage** (at most one): `planning` and `human`. Both mean do not start, and they
+  are the only thing that does: an issue with neither can be started the moment it
+  exists. Claude settles a design by stating the decisions with a recommendation
+  each; the user answers, and the answers go into the issue. `human` is for what an
+  agent cannot finish alone.
+- **`agent`**: on every issue Claude files without being asked.
+
+**Priority: `infrastructure`, `architecture`, `fix`, `foundation`, `feat`;
+`documentation` never waits.** A missing gate and a missing boundary hold up
+everything after them, then what is broken, then groundwork, then what is new. It
+orders what is merged, not what is worked.
+
+**The dependency graph is the plan.** Record how issues relate with GitHub's
+*Blocked by* and sub-issues. Split by responsibility, never to have more running:
+sub-issues that all land in one file are one branch.
+
+**Assignment.** No assignee means free to take. When work on an issue really starts,
+assign the user and tell them.
+
+**Three skills hold the steps**: `issue-batch`, `ci-merge` and `independent-review`.
+This file holds the rules and the reasons. Where they disagree, this file is right
+and the skill is fixed in the change that finds it.
+
+### Pull requests
+
+- A pull request that closes an issue says `Closes #N`, with the number checked.
+  **A fix carries a test that fails without it.**
+- **Nobody reads the code line by line.** The gates, CI and the independent review
+  are what keep the code right, so no pull request waits for a person to read it. If
+  a change only feels safe once a person has read it, a gate is missing: that is an
+  `infrastructure` issue.
+- **Every pull request is assigned to the user.**
+- **When to merge depends on how the work started.** In a batch (`issue-batch`),
+  starting the batch is the approval. In a conversation, the pull request stays open
+  while the user is still adding to it, and merges on their word. Either way, once
+  approved it is labelled `queue` and the merge queue (`make queue`, `ci-merge`)
+  merges it when CI is green.
+- **"Do" an issue means the whole chain**, with no asking between steps: assign the
+  user, make the worktree, implement, run the gates, push, open the pull request.
+- **If you can't finish**, don't go silent: push what you have, leave the pull request
+  a draft, comment what blocks it, and tag the user.
+- **A pull request the gates cannot fully judge gets an independent review before it
+  merges**: the sandbox and file safety, the gates on the plan and the store, the
+  schedule and the money, what agents are told, CI and the gates, a refactor. The
+  `independent-review` skill keeps the reviewer unbiased.
+- **Decisions are written down, never waited on.** A call the issue left open is
+  yours when a rule here, the code's own conventions or earlier decisions point the
+  way: take it and record it, with its reason, in the pull request. One with nothing
+  behind it goes to the user, and the pull request stays a draft that names it.
+
+## Working agreement
+
+- **Committing and pushing are your call; merging is not.** Commit and push when a
+  meaningful part is done and its gates are green, on your own branch, never on
+  `main`.
+- **One worktree per branch**, made off the latest `main` and pushed under the same
+  name. Each worktree has its own `.venv` (`uv sync`).
+- **Don't multiply Markdown.** No new Markdown file without asking the user first.
+- **A convention a machine can check is a gate, not a sentence.** It is the tool's
+  first rule applied to developing it. A new convention ships with its check; the
+  check has tests (a case it must flag, one it must pass), runs in `make check` and in
+  CI, takes an exception inline with a written reason, and says what is wrong and what
+  to do. What a check enforces is not repeated here.
+- **Memory is the developer's; what the project follows lives in the project.**
+  Claude's local memory holds the developer's preferences and their machine's setup.
+  Anything the project should follow goes in this file, a skill or a doc.
+- Code, comments and docs are in English.
+
+## The gates
+
+One `Makefile` defines every gate, and CI runs those exact targets. No check runs
+only in CI or only locally.
+
+```
+make check       # everything: lint, house lint, the tools' own tests, the project's tests
+make setup       # once per clone: each commit then runs the lint gates
+make live-check  # not a gate: one small paid run against the real API, asked first
+```
+
+**The gates are green before a push**, and `make check` before a pull request is
+marked ready. A red gate is never handed off as "probably there before": run it on
+`origin/main`, and only if it is red there too, say so with the output.
+
+The tests start real sandboxes (`systemd-run`, `pasta`, `bwrap`), on this machine
+and in CI. They call no API.
