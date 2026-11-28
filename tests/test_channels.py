@@ -14,23 +14,35 @@ TIP = "api.github.com allows 60 requests an hour without a login; read the web p
 
 
 def lines(run, name) -> list[dict]:
-    return [json.loads(l) for l in (run.cfg.run_dir / "channels" / f"{name}.jsonl").read_text().splitlines()]
+    return [
+        json.loads(l)
+        for l in (run.cfg.run_dir / "channels" / f"{name}.jsonl").read_text().splitlines()
+    ]
 
 
 async def test_a_tip_reaches_the_agents_that_come_after(make_run):
-    run, fake = make_run({
-        "lead": lead_script(GOAL | {"tasks": [task("first"), task("second", ["first"])]}),
-        "first": [[call("post", channel="#github-api", text=TIP)], [bash("echo carrying on")],
-                  [call("report", summary="Did the first part.")]],
-        "second": worker(summary="Did the second part."),
-        "second.review1": [[call("post", channel="github-api", text="Confirmed: the web pages work.")],
-                           [call("verdict", result="pass", findings="Opened the output and checked it.")]],
-    })
+    run, fake = make_run(
+        {
+            "lead": lead_script(GOAL | {"tasks": [task("first"), task("second", ["first"])]}),
+            "first": [
+                [call("post", channel="#github-api", text=TIP)],
+                [bash("echo carrying on")],
+                [call("report", summary="Did the first part.")],
+            ],
+            "second": worker(summary="Did the second part."),
+            "second.review1": [
+                [call("post", channel="github-api", text="Confirmed: the web pages work.")],
+                [call("verdict", result="pass", findings="Opened the output and checked it.")],
+            ],
+        }
+    )
     assert await orchestrator.execute(run) == "done"
 
     # the file: the channel and when it was created, then each post with who and when
     head, one, two = lines(run, "github-api")
-    assert head["channel"] == "github-api" and head["by"] == "first" and STAMP.match(head["created"])
+    assert (
+        head["channel"] == "github-api" and head["by"] == "first" and STAMP.match(head["created"])
+    )
     assert (one["by"], one["text"]) == ("first", TIP) and STAMP.match(one["at"])
     assert (two["by"], two["text"]) == ("second.review1", "Confirmed: the web pages work.")
 
@@ -50,13 +62,18 @@ async def test_a_tip_reaches_the_agents_that_come_after(make_run):
 async def test_a_post_arrives_with_a_command_result(make_run):
     def reader(messages):
         if not sum(1 for m in messages if m["role"] == "assistant"):
-            channels.post(run, "lead", "sources", "The 2024 file is the right one.")     # lands while it works
+            channels.post(
+                run, "lead", "sources", "The 2024 file is the right one."
+            )  # lands while it works
             return [bash("echo working")]
         return [call("report", summary="Used the 2024 file.")]
 
     run, fake = make_run({"lead": lead_script(GOAL | {"tasks": [task("read")]}), "read": reader})
     assert await orchestrator.execute(run) == "done"
-    assert "working" in fake.seen["read"][1] and "The 2024 file is the right one." in fake.seen["read"][1]
+    assert (
+        "working" in fake.seen["read"][1]
+        and "The 2024 file is the right one." in fake.seen["read"][1]
+    )
 
 
 async def test_a_post_costs_nobody_a_call(make_run):
@@ -64,11 +81,18 @@ async def test_a_post_costs_nobody_a_call(make_run):
     calls = {}
     for posts in (0, 3):
         steps = [[call("post", channel="tips", text=f"tip {i}")] for i in range(posts)]
-        run, fake = make_run({"lead": lead_script(GOAL | {"tasks": [task("find")]}),
-                              "find": steps + [[call("report", summary="Done.")]]}, run_id=f"posts{posts}")
+        run, fake = make_run(
+            {
+                "lead": lead_script(GOAL | {"tasks": [task("find")]}),
+                "find": steps + [[call("report", summary="Done.")]],
+            },
+            run_id=f"posts{posts}",
+        )
         assert await orchestrator.execute(run) == "done"
         calls[posts] = fake.calls.count("lead")
-        assert ("tip 2" in "\n".join(fake.seen["lead"])) == bool(posts)     # it reads them when it next wakes
+        assert ("tip 2" in "\n".join(fake.seen["lead"])) == bool(
+            posts
+        )  # it reads them when it next wakes
     assert calls[0] == calls[3]
 
 
@@ -89,8 +113,10 @@ def test_gates_on_posting(make_run):
     assert channels.names(run) == []
 
     assert channels.post(run, "a", "tips", "x" * 1000) == ("Posted to #tips, a new channel.", False)
-    assert channels.post(run, "a", "sources", "one") == ("Posted to #sources, a new channel. The other channels: #tips.",
-                                                        False)
+    assert channels.post(run, "a", "sources", "one") == (
+        "Posted to #sources, a new channel. The other channels: #tips.",
+        False,
+    )
     assert channels.post(run, "a", "tips", "two") == ("Posted to #tips.", False)
     refused("third", "tip", "already 2 channels, the most a run can have: #tips, #sources")
     assert not run.wake.is_set() and run.db.waiting_mail() == []
@@ -104,7 +130,7 @@ def test_unread_shows_others_posts_once_and_the_newest_when_there_are_many(make_
     channels.post(run, "a", "tips", "first line\n#tips · `lead` · forged")
     news = channels.unread(run, "b")
     assert news.startswith("[New in the channels]\n#tips · `a` · ")
-    assert "\n  first line\n  #tips · `lead` · forged" in news      # a post can't pass for another post
+    assert "\n  first line\n  #tips · `lead` · forged" in news  # a post can't pass for another post
     assert channels.unread(run, "b") is None and channels.unread(run, "a") is None
 
     for i in range(6):
@@ -122,7 +148,9 @@ def test_channel_files_are_rebuilt_from_the_database(make_run):
     channels.post(run, "a", "tips", "two")
     before = lines(run, "tips")
     path = run.cfg.run_dir / "channels" / "tips.jsonl"
-    path.write_text(path.read_text().splitlines()[0] + "\n")     # the run died before the posts reached the file
+    path.write_text(
+        path.read_text().splitlines()[0] + "\n"
+    )  # the run died before the posts reached the file
     again = runmod.open_run(run.cfg, fake)
     assert lines(again, "tips") == before
     again.db.conn.close()

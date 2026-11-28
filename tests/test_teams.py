@@ -6,7 +6,18 @@ import asyncio
 
 import pytest
 
-from conftest import COLLECTIONS, GOAL, FakeLLM, bash, call, lead_script, task, texts_of, tool_calls, worker
+from conftest import (
+    COLLECTIONS,
+    GOAL,
+    FakeLLM,
+    bash,
+    call,
+    lead_script,
+    task,
+    texts_of,
+    tool_calls,
+    worker,
+)
 from taskswarm import config, orchestrator, plan
 from taskswarm import run as runmod
 
@@ -34,15 +45,24 @@ def splitter(pieces, summary="The pieces, put together.", early_report=False):
 
 
 async def test_worker_splits_its_task_and_hands_in_the_whole(make_run):
-    run, fake = make_run({
-        "lead": lead_script(GOAL | {"collections": COLLECTIONS, "tasks": [task("big"), task("after", ["big"])]}),
-        "big": splitter([task("x"), task("y", ["x"])], early_report=True),
-        "big.x": worker(summary="x is done"),
-        "big.y": worker(summary="y is done"),
-        "after": worker(summary="after is done"),
-    })
+    run, fake = make_run(
+        {
+            "lead": lead_script(
+                GOAL | {"collections": COLLECTIONS, "tasks": [task("big"), task("after", ["big"])]}
+            ),
+            "big": splitter([task("x"), task("y", ["x"])], early_report=True),
+            "big.x": worker(summary="x is done"),
+            "big.y": worker(summary="y is done"),
+            "after": worker(summary="after is done"),
+        }
+    )
     assert await orchestrator.execute(run) == "done"
-    assert orchestrator.summary(run)["tasks"] == {"big": "done", "after": "done", "big.x": "done", "big.y": "done"}
+    assert orchestrator.summary(run)["tasks"] == {
+        "big": "done",
+        "after": "done",
+        "big.x": "done",
+        "big.y": "done",
+    }
     assert run.db.task("big.y")["parent"] == "big" and run.db.task("big")["parent"] is None
 
     # each piece knows what it is a piece of, who gave it, and that it can't split again
@@ -51,7 +71,10 @@ async def test_worker_splits_its_task_and_hands_in_the_whole(make_run):
     assert "can't be split" in first and "You may split it" in fake.seen["big"][0]
     # each piece is reviewed by itself, and the whole is reviewed knowing it was split
     assert {"big.x.review1", "big.y.review1", "big.review1"} <= set(fake.seen)
-    assert "# Sub-tasks" in fake.seen["big.review1"][0] and "`big.x` (done)" in fake.seen["big.review1"][0]
+    assert (
+        "# Sub-tasks" in fake.seen["big.review1"][0]
+        and "`big.x` (done)" in fake.seen["big.review1"][0]
+    )
     # the pieces report to the worker that split the task; the lead only ever sees that worker's report
     big, lead = "\n".join(fake.seen["big"]), "\n".join(fake.seen["lead"])
     assert "Task `big.x` (Task x) passed review" in big and "y is done" in big
@@ -72,7 +95,9 @@ def test_gates_on_splitting(make_run):
         assert run.db.children("a") == []
 
     refused({"goal": "mine", "tasks": [task("x"), task("y")]}, "only the lead sets the goal")
-    refused({"collections": COLLECTIONS, "tasks": [task("x"), task("y")]}, "only the lead sets the goal")
+    refused(
+        {"collections": COLLECTIONS, "tasks": [task("x"), task("y")]}, "only the lead sets the goal"
+    )
     refused({"tasks": [task("x")]}, "can't be split into one piece")
     refused({"tasks": [task(f"p{i}") for i in range(7)]}, "the limit is 6")
     refused({"tasks": [task("x", ["other"]), task("y")]}, "not one of your tasks")
@@ -86,14 +111,19 @@ def test_gates_on_splitting(make_run):
     ok, text = plan.apply(run, {"tasks": [task("deep"), task("deeper")]}, owner="a.x")
     assert not ok and "a piece can't be split again" in text
     ok, text = plan.apply(run, {"cancel": ["a.y"], "tasks": [task("a.z", ["a.x"])]}, owner="a")
-    assert ok and run.db.task("a.y")["status"] == "cancelled" and run.db.task("a.z")["parent"] == "a"
+    assert (
+        ok and run.db.task("a.y")["status"] == "cancelled" and run.db.task("a.z")["parent"] == "a"
+    )
 
     # the lead doesn't manage a worker's pieces, but cancelling the task takes them with it
     ok, text = plan.apply(run, {"cancel": ["a.x"]})
     assert not ok and "you have no task `a.x`" in text
     assert plan.apply(run, {"cancel": ["a"]})[0]
     assert {t["id"]: t["status"] for t in run.db.descendants("a")} == {
-        "a.x": "cancelled", "a.y": "cancelled", "a.z": "cancelled"}
+        "a.x": "cancelled",
+        "a.y": "cancelled",
+        "a.z": "cancelled",
+    }
 
 
 def test_no_splitting_when_only_the_lead_may(make_run):
@@ -115,19 +145,30 @@ def test_pieces_start_only_while_their_task_is_at_work(make_run):
 
 async def test_a_failed_task_takes_its_pieces_with_it(make_run):
     no = [[call("verdict", result="fail", findings="The whole does not hold together at all.")]]
-    run, fake = make_run({
-        "lead": lead_script(GOAL | {"tasks": [task("big")]}),
-        # hands in before a slow piece is cancelled: cancel it, hand in, fail review
-        "big": lambda messages: (
-            [call("plan", tasks=[task("x"), task("slow", ["x"])])] if not tool_calls(messages)
-            else [call("plan", cancel=["slow"], tasks=[task("z"), task("w", ["z"])]), ]
-            if len(tool_calls(messages)) == 1 and "passed review" in texts_of(messages[-1])
-            else [call("report", summary="Handed in with pieces missing.")]
-            if "passed review" in texts_of(messages[-1]) or "did not pass" in texts_of(messages[-1])
-            else "Waiting."),
-        "big.x": worker(), "big.z": worker(), "big.w": worker(),
-        "big.review1": no, "big.review2": no,
-    }, max_attempts=1)
+    run, fake = make_run(
+        {
+            "lead": lead_script(GOAL | {"tasks": [task("big")]}),
+            # hands in before a slow piece is cancelled: cancel it, hand in, fail review
+            "big": lambda messages: (
+                [call("plan", tasks=[task("x"), task("slow", ["x"])])]
+                if not tool_calls(messages)
+                else [
+                    call("plan", cancel=["slow"], tasks=[task("z"), task("w", ["z"])]),
+                ]
+                if len(tool_calls(messages)) == 1 and "passed review" in texts_of(messages[-1])
+                else [call("report", summary="Handed in with pieces missing.")]
+                if "passed review" in texts_of(messages[-1])
+                or "did not pass" in texts_of(messages[-1])
+                else "Waiting."
+            ),
+            "big.x": worker(),
+            "big.z": worker(),
+            "big.w": worker(),
+            "big.review1": no,
+            "big.review2": no,
+        },
+        max_attempts=1,
+    )
     assert await orchestrator.execute(run) == "done"
     tasks = orchestrator.summary(run)["tasks"]
     assert tasks["big"] == "failed" and tasks["big.slow"] == "cancelled"
@@ -138,15 +179,24 @@ async def test_a_failed_task_takes_its_pieces_with_it(make_run):
 
 async def test_a_sub_team_spends_its_task_budget(make_run):
     # every call costs about US$ 0.01; the task and everything under it may spend 0.035
-    run, fake = make_run({
-        "lead": lead_script(GOAL | {"tasks": [task("big"), task("other")]}),
-        "big": splitter([task("x"), task("y"), task("z")]),
-        "big.x": worker(), "big.y": worker(), "big.z": worker(),
-        "other": worker(),
-    }, output_tokens=20_000, task_budget=0.035, agent_budget=1.0, lead_budget=1.0, run_budget=5.0)
+    run, fake = make_run(
+        {
+            "lead": lead_script(GOAL | {"tasks": [task("big"), task("other")]}),
+            "big": splitter([task("x"), task("y"), task("z")]),
+            "big.x": worker(),
+            "big.y": worker(),
+            "big.z": worker(),
+            "other": worker(),
+        },
+        output_tokens=20_000,
+        task_budget=0.035,
+        agent_budget=1.0,
+        lead_budget=1.0,
+        run_budget=5.0,
+    )
     assert await orchestrator.execute(run) == "done"
     assert run.db.task("big")["status"] == "failed" and run.db.task("other")["status"] == "done"
-    assert run.db.tree_spent("big") < 0.035 + 0.011           # the last call may land on the limit
+    assert run.db.tree_spent("big") < 0.035 + 0.011  # the last call may land on the limit
     assert any("used up the task's budget" in (t["findings"] or "") for t in run.db.tasks())
     assert all(t["status"] in ("failed", "cancelled", "done") for t in run.db.descendants("big"))
 
@@ -155,7 +205,8 @@ async def test_hard_stop_with_a_waiting_worker_pauses_and_resumes(make_run):
     scripts = {
         "lead": lead_script(GOAL | {"tasks": [task("big")]}),
         "big": splitter([task("x"), task("y", ["x"])]),
-        "big.x": worker(), "big.y": worker(),
+        "big.x": worker(),
+        "big.y": worker(),
     }
     run, _ = make_run(scripts, output_tokens=20_000, run_budget=0.05, hard_stop_ratio=1.2)
     assert await asyncio.wait_for(orchestrator.execute(run), 30) == "paused"
@@ -173,11 +224,19 @@ async def test_hard_stop_with_a_waiting_worker_pauses_and_resumes(make_run):
 
 
 async def test_wind_down_drops_pieces_that_never_started(make_run):
-    run, fake = make_run({
-        "lead": lead_script(GOAL | {"tasks": [task("big")]}),
-        "big": splitter([task("x"), task("y", ["x"]), task("z", ["y"])]),
-        "big.x": worker(), "big.y": worker(), "big.z": worker(),
-    }, output_tokens=20_000, run_budget=0.045, hard_stop_ratio=5.0, task_budget=5.0)
+    run, fake = make_run(
+        {
+            "lead": lead_script(GOAL | {"tasks": [task("big")]}),
+            "big": splitter([task("x"), task("y", ["x"]), task("z", ["y"])]),
+            "big.x": worker(),
+            "big.y": worker(),
+            "big.z": worker(),
+        },
+        output_tokens=20_000,
+        run_budget=0.045,
+        hard_stop_ratio=5.0,
+        task_budget=5.0,
+    )
     assert await asyncio.wait_for(orchestrator.execute(run), 30) in ("done", "done_unverified")
     assert run.db.task("big.z")["status"] == "cancelled" and "big.z" not in fake.seen
     assert any("were dropped" in t for t in fake.seen["big"])
@@ -189,16 +248,31 @@ async def test_wind_down_drops_pieces_that_never_started(make_run):
 
 
 async def test_a_stronger_model_drafts_the_plan(make_run):
-    run, fake = make_run({
-        "planner": [
-            [call("report", summary="I will do it all myself.")],
-            [call("plan", **(GOAL | {"collections": COLLECTIONS, "tasks": [task("a"), task("b", ["a"])]}))],
-        ],
-        "lead": lead_script(None),
-        "a": worker(), "b": worker(),
-    }, plan_model=OPUS)
+    run, fake = make_run(
+        {
+            "planner": [
+                [call("report", summary="I will do it all myself.")],
+                [
+                    call(
+                        "plan",
+                        **(
+                            GOAL
+                            | {"collections": COLLECTIONS, "tasks": [task("a"), task("b", ["a"])]}
+                        ),
+                    )
+                ],
+            ],
+            "lead": lead_script(None),
+            "a": worker(),
+            "b": worker(),
+        },
+        plan_model=OPUS,
+    )
     assert await orchestrator.execute(run) == "done"
-    assert fake.models["planner"] == OPUS and fake.models["lead"] == fake.models["a"] == "claude-haiku-5-5"
+    assert (
+        fake.models["planner"] == OPUS
+        and fake.models["lead"] == fake.models["a"] == "claude-haiku-5-5"
+    )
     assert run.db.agent("planner")["role"] == "planner"
     # the planner only plans, and its calls are billed at its own prices
     assert "`report` is not for your role (planner)" in "\n".join(fake.seen["planner"])
@@ -213,19 +287,31 @@ async def test_a_stronger_model_drafts_the_plan(make_run):
 
 
 async def test_lead_plans_when_the_planner_gives_nothing(make_run):
-    run, fake = make_run({
-        "planner": ["Let me think.", "Still thinking.", "Hm."],
-        "lead": lead_script(GOAL | {"tasks": [task("a")]}),
-        "a": worker(),
-    }, plan_model=OPUS)
+    run, fake = make_run(
+        {
+            "planner": ["Let me think.", "Still thinking.", "Hm."],
+            "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+            "a": worker(),
+        },
+        plan_model=OPUS,
+    )
     assert await orchestrator.execute(run) == "done"
     assert "planner drafted" not in fake.seen["lead"][0]
-    assert sum("ended your turn without handing in" in t and "`plan`" in t for t in fake.seen["planner"]) == 2
+    assert (
+        sum(
+            "ended your turn without handing in" in t and "`plan`" in t
+            for t in fake.seen["planner"]
+        )
+        == 2
+    )
 
 
 async def test_no_planner_when_the_budget_is_too_small(make_run):
-    run, fake = make_run({"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker()},
-                         plan_model=OPUS, run_budget=0.50)
+    run, fake = make_run(
+        {"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker()},
+        plan_model=OPUS,
+        run_budget=0.50,
+    )
     assert await orchestrator.execute(run) == "done"
     assert run.db.agent("planner") is None and "planner" not in fake.seen
     assert run.db.one("SELECT 1 FROM events WHERE kind = 'planner_skipped'")
@@ -233,7 +319,9 @@ async def test_no_planner_when_the_budget_is_too_small(make_run):
 
 def test_every_priced_model_has_sane_prices():
     for name, p in config.MODELS.items():
-        assert p.cache_write_5m == pytest.approx(1.25 * p.input) and p.cache_write_1h == pytest.approx(2 * p.input), name
+        assert p.cache_write_5m == pytest.approx(
+            1.25 * p.input
+        ) and p.cache_write_1h == pytest.approx(2 * p.input), name
         assert p.cache_read < p.input < p.output, name
 
 
@@ -243,19 +331,29 @@ def test_every_priced_model_has_sane_prices():
 async def test_an_owner_cannot_wait_inside_a_command(make_run):
     def react(last):
         if "Plan saved" in last:
-            return [bash("sleep 120; cat /task/store/schema.json"), bash("python3 -c 'import time; time.sleep(60)'"),
-                    bash("sleep 2; echo a short pause is fine")]
+            return [
+                bash("sleep 120; cat /task/store/schema.json"),
+                bash("python3 -c 'import time; time.sleep(60)'"),
+                bash("sleep 2; echo a short pause is fine"),
+            ]
 
     def splitting(messages):
         if "Plan saved" in texts_of(messages[-1]):
             return [bash("sleep 90")]
         return splitter([task("x"), task("y")])(messages)
 
-    run, fake = make_run({
-        "lead": lead_script(GOAL | {"tasks": [task("big"), task("plain")]}, react=react),
-        "big": splitting, "big.x": worker(), "big.y": worker(),
-        "plain": [[bash("sleep 16; echo a worker with nothing under it may sleep")], [call("report", summary="ok")]],
-    })
+    run, fake = make_run(
+        {
+            "lead": lead_script(GOAL | {"tasks": [task("big"), task("plain")]}, react=react),
+            "big": splitting,
+            "big.x": worker(),
+            "big.y": worker(),
+            "plain": [
+                [bash("sleep 16; echo a worker with nothing under it may sleep")],
+                [call("report", summary="ok")],
+            ],
+        }
+    )
     assert await asyncio.wait_for(orchestrator.execute(run), 60) == "done"
     lead, big = "\n".join(fake.seen["lead"]), "\n".join(fake.seen["big"])
     assert "this command sleeps 120 seconds while you have tasks open (big, plain)" in lead
@@ -270,28 +368,59 @@ async def test_an_owner_cannot_wait_inside_a_command(make_run):
 async def test_a_given_plan_skips_the_planner_and_goes_through_the_same_gates(make_run):
     from taskswarm import status
 
-    first, fake1 = make_run({
-        "planner": [[call("plan", **GOAL, collections=COLLECTIONS, tasks=[task("find"), task("check", ["find"])])]],
-        "lead": lead_script(None), "find": worker(summary="found"), "check": worker(summary="checked"),
-    }, run_id="first", plan_model=OPUS, run_budget=5.0)
+    first, fake1 = make_run(
+        {
+            "planner": [
+                [
+                    call(
+                        "plan",
+                        **GOAL,
+                        collections=COLLECTIONS,
+                        tasks=[task("find"), task("check", ["find"])],
+                    )
+                ]
+            ],
+            "lead": lead_script(None),
+            "find": worker(summary="found"),
+            "check": worker(summary="checked"),
+        },
+        run_id="first",
+        plan_model=OPUS,
+        run_budget=5.0,
+    )
     assert await orchestrator.execute(first) == "done"
     exported = status.first_plan("first")
-    assert [t["id"] for t in exported["tasks"]] == ["find", "check"] and exported["goal"] == GOAL["goal"]
+    assert [t["id"] for t in exported["tasks"]] == ["find", "check"] and exported["goal"] == GOAL[
+        "goal"
+    ]
 
     # the same plan, handed to a new run: no planner call, although a planner is set and would fit
-    run, fake = make_run({"lead": lead_script(None), "find": worker(summary="found"),
-                          "check": worker(summary="checked")}, run_id="second", plan_model=OPUS, run_budget=5.0)
+    run, fake = make_run(
+        {
+            "lead": lead_script(None),
+            "find": worker(summary="found"),
+            "check": worker(summary="checked"),
+        },
+        run_id="second",
+        plan_model=OPUS,
+        run_budget=5.0,
+    )
     ok, text = plan.give(run, exported)
     assert ok, text
     assert await orchestrator.execute(run) == "done"
     assert "planner" not in fake.calls and "planner" in fake1.calls
     lead = fake.seen["lead"][0]
-    assert "The user gave this plan with the task" in lead and "## `check`: Task check (after find)" in lead
+    assert (
+        "The user gave this plan with the task" in lead
+        and "## `check`: Task check (after find)" in lead
+    )
     assert orchestrator.summary(run)["tasks"] == {"find": "done", "check": "done"}
 
     # a plan that breaks a gate is refused whole, with every problem named
     bad, _ = make_run({}, run_id="third")
-    ok, text = plan.give(bad, GOAL | {"tasks": [task("a", ["missing"]), task("b", brief="too short")]})
+    ok, text = plan.give(
+        bad, GOAL | {"tasks": [task("a", ["missing"]), task("b", brief="too short")]}
+    )
     assert not ok and "missing" in text and "brief" in text
     assert bad.db.tasks() == [] and bad.db.get_meta("plan_from") is None
     assert plan.give(bad, ["not", "a", "plan"])[0] is False

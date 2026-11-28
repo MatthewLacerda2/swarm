@@ -46,7 +46,7 @@ class Orchestrator:
         self.run = run
         self.db = run.db
         self.jobs: dict[str, asyncio.Task] = {}
-        self.waiting: set[str] = set()      # tasks whose worker is idle while its sub-team works
+        self.waiting: set[str] = set()  # tasks whose worker is idle while its sub-team works
         self.stalls = 0
         self.gate = SearchGate(run)
 
@@ -60,11 +60,15 @@ class Orchestrator:
         await self.gate.start()
         run.search_port = self.gate.port
         if db.agent("lead") is not None:
-            run.send("lead", "system", "The run was interrupted and has resumed.\n" + plan.overview(run))
+            run.send(
+                "lead", "system", "The run was interrupted and has resumed.\n" + plan.overview(run)
+            )
         elif self._use_planner():
             self._start("planner", self._planner_job())
         else:
-            self._start_lead(planned=bool(db.get_meta("goal")))      # a plan the user gave is already set
+            self._start_lead(
+                planned=bool(db.get_meta("goal"))
+            )  # a plan the user gave is already set
         try:
             while True:
                 run.wake.clear()
@@ -73,7 +77,7 @@ class Orchestrator:
                 if status in FINISHED or status == "failed":
                     break
                 if run.budget.hard_stopped:
-                    for name in self.waiting & set(self.jobs):      # idle workers; `resume` wakes them
+                    for name in self.waiting & set(self.jobs):  # idle workers; `resume` wakes them
                         self.jobs[name].cancel()
                     if not self.jobs:
                         db.set_meta("status", "paused")
@@ -87,7 +91,9 @@ class Orchestrator:
                         db.set_meta("status", "stalled")
                         break
                 waiter = asyncio.create_task(run.wake.wait())
-                await asyncio.wait([waiter, *self.jobs.values()], return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait(
+                    [waiter, *self.jobs.values()], return_when=asyncio.FIRST_COMPLETED
+                )
                 waiter.cancel()
         finally:
             for job in self.jobs.values():
@@ -106,7 +112,7 @@ class Orchestrator:
         for name, job in list(self.jobs.items()):
             task = self.db.task(name)
             if task is not None and task["status"] == "cancelled" and not job.done():
-                job.cancel()            # cancelled while it was being worked on
+                job.cancel()  # cancelled while it was being worked on
                 continue
             if not job.done():
                 continue
@@ -130,12 +136,19 @@ class Orchestrator:
     def _use_planner(self) -> bool:
         """The planner runs when one is set and one of its calls, at worst, fits the budget."""
         cfg = self.run.cfg
-        if self.db.get_meta("planner_done") or not cfg.plan_model or cfg.plan_model == cfg.lead_model:
-            return False                  # no planner, or the lead is the same model and plans itself
+        if (
+            self.db.get_meta("planner_done")
+            or not cfg.plan_model
+            or cfg.plan_model == cfg.lead_model
+        ):
+            return False  # no planner, or the lead is the same model and plans itself
         worst = config.worst_call(cfg.plan_model, cfg.max_tokens)
         if not cfg.planner_fits():
-            log.info("no planner: one %s call can cost up to US$ %.2f, too much for this budget; the lead plans",
-                     cfg.plan_model, worst)
+            log.info(
+                "no planner: one %s call can cost up to US$ %.2f, too much for this budget; the lead plans",
+                cfg.plan_model,
+                worst,
+            )
             self.db.event(None, "planner_skipped", {"worst_call": worst})
             self.db.set_meta("planner_done", True)
             return False
@@ -153,7 +166,9 @@ class Orchestrator:
             return
         planned = out.kind == "planned"
         if not planned:
-            log.info("the planner did not produce a plan (%s); the lead plans", out.reason or out.kind)
+            log.info(
+                "the planner did not produce a plan (%s); the lead plans", out.reason or out.kind
+            )
         db.event("planner", "planner_done", {"planned": planned, "reason": out.reason})
         self._start_lead(planned)
 
@@ -172,7 +187,12 @@ class Orchestrator:
         # The lead and the workers at work are told; reviewers are not, a review is not cut short.
         if (searched := self.gate.crossed()) is not None:
             for name in ["lead", *self._workers_at_work()]:
-                run.send(name, "system", prompts.search_notice(run.cfg, searched, self.gate.used), quiet=True)
+                run.send(
+                    name,
+                    "system",
+                    prompts.search_notice(run.cfg, searched, self.gate.used),
+                    quiet=True,
+                )
         mark = run.budget.crossed()
         if mark is None:
             return
@@ -199,10 +219,13 @@ class Orchestrator:
                 self.db.update_task(t["id"], status="cancelled")
                 dropped.setdefault(t["parent"], []).append(t["id"])
         for owner, ids in dropped.items():
-            self.run.send(owner, "system",
-                          f"The run's budget is used up, so no new task starts. Your sub-tasks that had not started "
-                          f"were dropped: {', '.join(ids)}. Put together what exists and call `report`, saying what "
-                          "is missing.")
+            self.run.send(
+                owner,
+                "system",
+                f"The run's budget is used up, so no new task starts. Your sub-tasks that had not started "
+                f"were dropped: {', '.join(ids)}. Put together what exists and call `report`, saying what "
+                "is missing.",
+            )
 
     def _start_tasks(self) -> None:
         run = self.run
@@ -238,9 +261,9 @@ class Orchestrator:
             if row is None:
                 continue
             if agent == "lead":
-                if "final" not in self.jobs:      # the lead waits for the final review's result
+                if "final" not in self.jobs:  # the lead waits for the final review's result
                     self._start("lead", self._lead_job())
-            elif (row["task"] or "final") not in self.jobs:    # that job, while it runs, delivers it
+            elif (row["task"] or "final") not in self.jobs:  # that job, while it runs, delivers it
                 self._start(f"answer:{agent}", run_agent(self.run, agent, closed=True))
 
     def _nudge_lead(self) -> bool:
@@ -249,11 +272,17 @@ class Orchestrator:
             return True
         self.stalls += 1
         if self.stalls > MAX_STALLS:
-            self.db.set_meta("status_reason", "the lead stopped acting while the work was unfinished")
+            self.db.set_meta(
+                "status_reason", "the lead stopped acting while the work was unfinished"
+            )
             return False
-        self.run.send("lead", "system",
-                      "Nothing is running and you have not finished.\n" + plan.overview(self.run) +
-                      "\nAdd or fix tasks with `plan`, or write the deliverable and call `finish`.")
+        self.run.send(
+            "lead",
+            "system",
+            "Nothing is running and you have not finished.\n"
+            + plan.overview(self.run)
+            + "\nAdd or fix tasks with `plan`, or write the deliverable and call `finish`.",
+        )
         self._deliver_mail()
         return True
 
@@ -271,7 +300,10 @@ class Orchestrator:
             self.stalls = 0
         elif out.kind == "failed" and out.reason != "hard_stop":
             self.db.set_meta("status", "failed")
-            self.db.set_meta("status_reason", f"the lead can't continue: {STOP_REASONS.get(out.reason, out.reason)}")
+            self.db.set_meta(
+                "status_reason",
+                f"the lead can't continue: {STOP_REASONS.get(out.reason, out.reason)}",
+            )
         self.run.wake.set()
 
     # --- one task: work, review, rework ---------------------------------------------------
@@ -287,12 +319,17 @@ class Orchestrator:
             if task["status"] == "running":
                 out = await run_agent(run, tid, text)
                 stalls = 0
-                while out.kind == "idle":          # it split its task and waits for the pieces
+                while out.kind == "idle":  # it split its task and waits for the pieces
                     stalls, out = await self._wait_for_team(tid, stalls)
                 if out.kind != "report":
                     return self._stopped(tid, out)
-                db.update_task(tid, status="reviewing", attempts=task["attempts"] + 1,
-                               summary=out.data["summary"], how=out.data["how"])
+                db.update_task(
+                    tid,
+                    status="reviewing",
+                    attempts=task["attempts"] + 1,
+                    summary=out.data["summary"],
+                    how=out.data["how"],
+                )
                 db.event(tid, "report", {"attempt": task["attempts"] + 1})
                 log.info("task %s handed in (report %d)", tid, task["attempts"] + 1)
                 task = db.task(tid)
@@ -304,45 +341,70 @@ class Orchestrator:
             db.event(reviewer, "verdict", {"result": result})
             if result == "pass" and task["checkpoint"]:
                 # The work is right. Whether the plan can go on from it is the owner's call, whatever the answer.
-                db.update_task(tid, status="held", findings=findings, gaps=None, holds=out.data["holds"])
-                log.info("checkpoint %s passed review, answer %s: its owner rules", tid, out.data["holds"])
+                db.update_task(
+                    tid, status="held", findings=findings, gaps=None, holds=out.data["holds"]
+                )
+                log.info(
+                    "checkpoint %s passed review, answer %s: its owner rules",
+                    tid,
+                    out.data["holds"],
+                )
                 self._tell_owner(tid, prompts.checkpoint_result(run, db.task(tid)))
                 return
             if result == "pass":
                 db.update_task(tid, status="done", findings=findings, gaps=None)
                 log.info("task %s passed review", tid)
-                self._tell_owner(tid, f"Task `{tid}` ({task['title']}) passed review.\n\nIts report:\n"
-                                      f"{task['summary']}\n\nIts files are in /task/work/{tid}/.")
+                self._tell_owner(
+                    tid,
+                    f"Task `{tid}` ({task['title']}) passed review.\n\nIts report:\n"
+                    f"{task['summary']}\n\nIts files are in /task/work/{tid}/.",
+                )
                 return
             if result == "partial":
                 # Right as far as it goes, and its worker can't get the rest: that is the owner's call.
-                db.update_task(tid, status="partial", findings=findings, gaps=out.data["missing"],
-                               holds=out.data["holds"])
-                log.info("task %s is partial after review %d: its owner decides", tid, task["attempts"])
+                db.update_task(
+                    tid,
+                    status="partial",
+                    findings=findings,
+                    gaps=out.data["missing"],
+                    holds=out.data["holds"],
+                )
+                log.info(
+                    "task %s is partial after review %d: its owner decides", tid, task["attempts"]
+                )
                 self._tell_owner(
                     tid,
-                    (prompts.checkpoint_result(run, db.task(tid)) + "\n\nIt is also incomplete. "
-                     if task["checkpoint"] else "") +
-                    f"Task `{tid}` ({task['title']}) was reviewed. What it delivered is right, but something that "
+                    (
+                        prompts.checkpoint_result(run, db.task(tid)) + "\n\nIt is also incomplete. "
+                        if task["checkpoint"]
+                        else ""
+                    )
+                    + f"Task `{tid}` ({task['title']}) was reviewed. What it delivered is right, but something that "
                     "was asked for is missing, and the reviewer judges that its worker would not get it by trying "
                     f"again.\n\nMissing:\n{out.data['missing']}\n\nIts report:\n{task['summary']}\n\nIts files are "
                     f"in /task/work/{tid}/.\n\nThis is yours to decide, with `decide`: accept the task as "
                     "delivered (it counts as done and what is missing stays recorded on it), or send it back with "
                     "what to do instead (a smaller target, another source, a different method). You can also "
-                    "cancel it with `plan` and define a replacement. Tasks blocked by it wait for you.")
+                    "cancel it with `plan` and define a replacement. Tasks blocked by it wait for you.",
+                )
                 return
             fails = task["fails"] + 1
             log.info("task %s did not pass review %d", tid, task["attempts"])
             db.update_task(tid, fails=fails)
             if fails >= cfg.max_attempts:
-                return self._fail_task(tid, f"its work was sent back {fails} times and still did not pass. "
-                                            f"The last reviewer's findings:\n{findings}")
+                return self._fail_task(
+                    tid,
+                    f"its work was sent back {fails} times and still did not pass. "
+                    f"The last reviewer's findings:\n{findings}",
+                )
             db.update_task(tid, status="running", findings=findings)
-            text = (f"The reviewer did not pass your work (failed review {fails} of at most {cfg.max_attempts})."
-                    f" Its findings:\n\n{findings}\n\nFix them and call `report` again; the same reviewer then "
-                    "checks that each finding is fixed. If a finding is wrong, say why in the report. If a finding "
-                    "asks for something you tried and could not get, don't try the same way again: put it in "
-                    "`not_done` with what you tried, and the task's owner decides.")
+            text = (
+                f"The reviewer did not pass your work (failed review {fails} of at most {cfg.max_attempts})."
+                f" Its findings:\n\n{findings}\n\nFix them and call `report` again; the same reviewer then "
+                "checks that each finding is fixed. If a finding is wrong, say why in the report. If a finding "
+                "asks for something you tried and could not get, don't try the same way again: put it in "
+                "`not_done` with what you tried, and the task's owner decides."
+            )
 
     async def _review(self, tid: str, task) -> tuple[str, Outcome]:
         """Review of the task's latest report. The first is a full review. After that the same reviewer
@@ -384,12 +446,16 @@ class Orchestrator:
                 if stalls >= TEAM_STALLS:
                     return stalls, Outcome("failed", reason="team_stalled")
                 stalls += 1
-                run.send(tid, "system",
-                         "None of your sub-tasks is running or can start.\n" + plan.overview(run, tid) +
-                         "\nDo what is left yourself, replace or cancel them with `plan`, or call `report`.")
+                run.send(
+                    tid,
+                    "system",
+                    "None of your sub-tasks is running or can start.\n"
+                    + plan.overview(run, tid)
+                    + "\nDo what is left yourself, replace or cancel them with `plan`, or call `report`.",
+                )
                 break
             self.waiting.add(tid)
-            run.wake.set()                  # its slot is free for its sub-tasks
+            run.wake.set()  # its slot is free for its sub-tasks
             await event.wait()
         self.waiting.discard(tid)
         return stalls, await run_agent(run, tid)
@@ -397,7 +463,7 @@ class Orchestrator:
     def _stopped(self, tid: str, out: Outcome, reviewing: bool = False) -> None:
         """A worker or reviewer ended without handing in."""
         if out.reason == "hard_stop":
-            return                       # the task keeps its state; `resume` continues it
+            return  # the task keeps its state; `resume` continues it
         why = STOP_REASONS.get(out.reason, out.reason or out.kind)
         self._fail_task(tid, ("its review could not be completed: " if reviewing else "") + why)
 
@@ -405,14 +471,17 @@ class Orchestrator:
         self.db.update_task(tid, status="failed", findings=why)
         self.db.event(tid, "task_failed", why[:500])
         log.info("task %s failed: %s", tid, why.splitlines()[0])
-        for t in self.db.descendants(tid):          # its sub-team stops with it
+        for t in self.db.descendants(tid):  # its sub-team stops with it
             if t["status"] in OPEN:
                 self.db.update_task(t["id"], status="cancelled")
         task = self.db.task(tid)
-        self._tell_owner(tid, f"Task `{tid}` ({task['title']}) failed: {why}\n\nWhat it left is in "
-                              f"/task/work/{tid}/. Decide what to do: define a replacement under a new id (and "
-                              "point the tasks blocked by it at the replacement), or go on without it and say so "
-                              "in what you hand in.")
+        self._tell_owner(
+            tid,
+            f"Task `{tid}` ({task['title']}) failed: {why}\n\nWhat it left is in "
+            f"/task/work/{tid}/. Decide what to do: define a replacement under a new id (and "
+            "point the tasks blocked by it at the replacement), or go on without it and say so "
+            "in what you hand in.",
+        )
 
     def _tell_owner(self, tid: str, text: str) -> None:
         """Tell whoever planned this task (the lead, or the worker that split its own) how it ended."""
@@ -436,15 +505,20 @@ class Orchestrator:
         out = await self._final_round(reviewer, n)
         if out.kind == "failed" and out.reason != "hard_stop" and reviewer != fresh:
             # It can't go on (its budget, its memory): a new reviewer starts from its findings.
-            log.info("final reviewer %s can't continue (%s); %s takes over", reviewer, out.reason, fresh)
+            log.info(
+                "final reviewer %s can't continue (%s); %s takes over", reviewer, out.reason, fresh
+            )
             reviewer = fresh
             db.set_meta("final_reviewer", reviewer)
             out = await self._final_round(reviewer, n)
         if out.kind == "failed" and out.reason == "hard_stop":
             return
         result = out.data["result"] if out.kind == "verdict" else "fail"
-        findings = out.data["findings"] if out.kind == "verdict" else \
-            f"The final review could not be completed: {STOP_REASONS.get(out.reason, out.reason)}."
+        findings = (
+            out.data["findings"]
+            if out.kind == "verdict"
+            else f"The final review could not be completed: {STOP_REASONS.get(out.reason, out.reason)}."
+        )
         if result == "partial":
             findings += f"\n\nAsked for and not delivered:\n{out.data['missing']}"
         db.set_meta("final_findings", findings)
@@ -458,11 +532,14 @@ class Orchestrator:
         elif n >= cfg.max_final_reviews or run.budget.winding_down:
             db.set_meta("status", "done_unverified")
         else:
-            run.send("lead", "system",
-                     f"The final reviewer did not pass the deliverable (review {n} of at most "
-                     f"{cfg.max_final_reviews}). Its findings:\n\n{findings}\n\nFix the deliverable, with new tasks "
-                     "if it needs them, and call `finish` again. The same reviewer then checks that each of these "
-                     "findings is fixed.")
+            run.send(
+                "lead",
+                "system",
+                f"The final reviewer did not pass the deliverable (review {n} of at most "
+                f"{cfg.max_final_reviews}). Its findings:\n\n{findings}\n\nFix the deliverable, with new tasks "
+                "if it needs them, and call `finish` again. The same reviewer then checks that each of these "
+                "findings is fixed.",
+            )
         log.info("final review %d: %s", n, result)
         run.wake.set()
 
@@ -472,12 +549,21 @@ class Orchestrator:
         text = ""
         if db.agent(reviewer) is None:
             db.add_agent(reviewer, "reviewer")
-            text = prompts.final_first(run, reviewer, deliverable["file"], deliverable["summary"],
-                                       previous=db.get_meta("final_findings") if n > 1 else None)
+            text = prompts.final_first(
+                run,
+                reviewer,
+                deliverable["file"],
+                deliverable["summary"],
+                previous=db.get_meta("final_findings") if n > 1 else None,
+            )
             db.set_meta("final_asked", n)
         elif db.get_meta("final_asked", 1) < n:
             # In its inbox, so that a run killed right here still delivers it.
-            run.send(reviewer, "system", prompts.final_again(run, n, deliverable["file"], deliverable["summary"]))
+            run.send(
+                reviewer,
+                "system",
+                prompts.final_again(run, n, deliverable["file"], deliverable["summary"]),
+            )
             db.set_meta("final_asked", n)
         return await run_agent(run, reviewer, text)
 
@@ -499,7 +585,9 @@ def summary(run: Run) -> dict:
         "status": db.get_meta("status"),
         "reason": db.get_meta("status_reason"),
         "spent": round(run.budget.spent, 4),
-        "deliverable": str(run.cfg.run_dir / "deliverable" / deliverable["file"]) if deliverable else None,
+        "deliverable": str(run.cfg.run_dir / "deliverable" / deliverable["file"])
+        if deliverable
+        else None,
         "summary": deliverable["summary"] if deliverable else None,
         "final_findings": db.get_meta("final_findings"),
         "tasks": {t["id"]: t["status"] for t in db.tasks()},

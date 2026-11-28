@@ -67,30 +67,58 @@ class FakeLLM:
         self.seen.setdefault(agent, []).append(texts_of(messages[-1]))
         script = self.scripts.get(agent)
         if script is None and ".review" in agent:
-            script = [[call("verdict", result="pass", findings="Opened the output and checked it against the brief.")]]
+            script = [
+                [
+                    call(
+                        "verdict",
+                        result="pass",
+                        findings="Opened the output and checked it against the brief.",
+                    )
+                ]
+            ]
         n = sum(1 for m in messages if m["role"] == "assistant")
         if callable(script):
             step = script(messages)
         else:
             step = script[n] if script and n < len(script) else "Nothing more to do."
         prompt = 90_000 if agent in self.big else 3000
-        usage = {"input_tokens": 500, "cache_creation_input_tokens": 0, "cache_read_input_tokens": prompt - 500,
-                 "output_tokens": self.output_tokens}
+        usage = {
+            "input_tokens": 500,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": prompt - 500,
+            "output_tokens": self.output_tokens,
+        }
         thinking = {"type": "thinking", "thinking": f"{agent} thinks", "signature": "sig"}
         if isinstance(step, str):
             content, stop = [thinking, {"type": "text", "text": step}], "end_turn"
         else:
             content, stop = [thinking, *step], "tool_use"
-        return llm.LLMResponse(content, stop, llm.usage_from_dict(usage, config.prices(model)), usage)
+        return llm.LLMResponse(
+            content, stop, llm.usage_from_dict(usage, config.prices(model)), usage
+        )
 
     async def compact(self, system, messages, max_tokens, model, effort=None, long_cache=True):
         self.compactions += 1
         agent = self.who(messages)
         self.big.discard(agent)
-        usage = {"input_tokens": 0, "output_tokens": 0,
-                 "iterations": [{"type": "compaction", "input_tokens": 91_000, "output_tokens": 800,
-                                 "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}]}
-        block = {"type": "compaction", "content": f"summary of what `{agent}` did", "signature": "s"}
+        usage = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "iterations": [
+                {
+                    "type": "compaction",
+                    "input_tokens": 91_000,
+                    "output_tokens": 800,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 0,
+                }
+            ],
+        }
+        block = {
+            "type": "compaction",
+            "content": f"summary of what `{agent}` did",
+            "signature": "s",
+        }
         return llm.LLMResponse([block], "compaction", llm.usage_from_dict(usage, PRICES), usage)
 
 
@@ -100,9 +128,15 @@ def make_run(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
     made = []
 
-    def make(scripts: dict, task: str = "Find things.", output_tokens: int = 200, run_id: str = "t", **cfg):
+    def make(
+        scripts: dict,
+        task: str = "Find things.",
+        output_tokens: int = 200,
+        run_id: str = "t",
+        **cfg,
+    ):
         fake = FakeLLM(scripts, output_tokens)
-        cfg.setdefault("plan_model", "")       # the lead plans, unless a test asks for the planner
+        cfg.setdefault("plan_model", "")  # the lead plans, unless a test asks for the planner
         run = runmod.open_run(config.RunConfig(run_id=run_id, **cfg), fake, task)
         made.append(run)
         return run, fake
@@ -112,8 +146,10 @@ def make_run(tmp_path, monkeypatch):
         run.db.conn.close()
 
 
-BRIEF = "Find the companies that make the thing and store each one in `companies` with its source. " \
-        "Only companies with a public website count."
+BRIEF = (
+    "Find the companies that make the thing and store each one in `companies` with its source. "
+    "Only companies with a public website count."
+)
 VERIFY = "Open three stored records and check that each source page names the company."
 COLLECTIONS = {
     "companies": {
@@ -129,19 +165,33 @@ COLLECTIONS = {
 
 
 def task(tid: str, blocked_by: list[str] | None = None, **over) -> dict:
-    return {"id": tid, "title": f"Task {tid}", "brief": BRIEF, "verify": VERIFY,
-            "blocked_by": blocked_by or []} | over
+    return {
+        "id": tid,
+        "title": f"Task {tid}",
+        "brief": BRIEF,
+        "verify": VERIFY,
+        "blocked_by": blocked_by or [],
+    } | over
 
 
 def record(name: str, **over) -> dict:
     return {"name": name, "source": "https://example.com/" + name, "retrieved": "2026-11-01"} | over
 
 
-GOAL = {"goal": "A list of the companies that make the thing.", "done_when": "Every company has a source that names it."}
+GOAL = {
+    "goal": "A list of the companies that make the thing.",
+    "done_when": "Every company has a source that names it.",
+}
 
 
 def tool_calls(messages) -> list[dict]:
-    return [b for m in messages if m["role"] == "assistant" for b in m["content"] if b.get("type") == "tool_use"]
+    return [
+        b
+        for m in messages
+        if m["role"] == "assistant"
+        for b in m["content"]
+        if b.get("type") == "tool_use"
+    ]
 
 
 DELIVER = "printf 'Acme makes it.\\n' > answer.md"
@@ -161,10 +211,16 @@ def lead_script(plan_input: dict | None, deliver: str = DELIVER, react=None):
         if react and (out := react(last)):
             return out
         answered = {b.get("tool_use_id") for b in messages[-1]["content"]}
-        if said and said[-1]["name"] == "bash" and said[-1]["input"]["command"] == deliver \
-                and said[-1]["id"] in answered:
+        if (
+            said
+            and said[-1]["name"] == "bash"
+            and said[-1]["input"]["command"] == deliver
+            and said[-1]["id"] in answered
+        ):
             return [call("finish", path="answer.md", summary="One maker found.")]
-        if any(x in last for x in ("No task is running", "final reviewer did not pass", "is used up")):
+        if any(
+            x in last for x in ("No task is running", "final reviewer did not pass", "is used up")
+        ):
             return [bash(deliver)]
         return "Waiting."
 
@@ -180,8 +236,11 @@ def worker(*records_, summary="Stored the makers I found."):
 
 
 def stored(run, name="companies") -> list[dict]:
-    return [json.loads(l) for l in (run.cfg.run_dir / "store" / f"{name}.jsonl").read_text().splitlines()]
+    return [
+        json.loads(l)
+        for l in (run.cfg.run_dir / "store" / f"{name}.jsonl").read_text().splitlines()
+    ]
 
 
-def dump(fake, agent):   # for debugging a failing test
+def dump(fake, agent):  # for debugging a failing test
     return "\n=====\n".join(fake.seen.get(agent, []))

@@ -22,24 +22,56 @@ def test_defaults_are_opus_plans_haiku_works():
     assert cfg.problems() == [] and cfg.block_lan
 
 
-@pytest.mark.parametrize("planner, lead, worker, needle", [
-    (OPUS, HAIKU, SONNET, "a claude-haiku-5-5 lead can't hand work to claude-sonnet-5-5 workers"),
-    (SONNET, OPUS, HAIKU, "a claude-sonnet-5-5 planner can't hand its plan to a claude-opus-5-5 lead"),
-    ("", HAIKU, OPUS, "can't hand work to claude-opus-5-5 workers"),
-    (OPUS, "gpt-9", HAIKU, "the lead's model 'gpt-9' has no prices"),
-])
+@pytest.mark.parametrize(
+    "planner, lead, worker, needle",
+    [
+        (
+            OPUS,
+            HAIKU,
+            SONNET,
+            "a claude-haiku-5-5 lead can't hand work to claude-sonnet-5-5 workers",
+        ),
+        (
+            SONNET,
+            OPUS,
+            HAIKU,
+            "a claude-sonnet-5-5 planner can't hand its plan to a claude-opus-5-5 lead",
+        ),
+        ("", HAIKU, OPUS, "can't hand work to claude-opus-5-5 workers"),
+        (OPUS, "gpt-9", HAIKU, "the lead's model 'gpt-9' has no prices"),
+    ],
+)
 def test_no_one_hands_work_to_a_stronger_model(planner, lead, worker, needle):
-    cfg = config.RunConfig(run_id="x", plan_model=planner, lead_model=lead, worker_model=worker,
-                           lead_budget=50, agent_budget=50)
+    cfg = config.RunConfig(
+        run_id="x",
+        plan_model=planner,
+        lead_model=lead,
+        worker_model=worker,
+        lead_budget=50,
+        agent_budget=50,
+    )
     assert any(needle in p for p in cfg.problems()), cfg.problems()
 
 
-@pytest.mark.parametrize("planner, lead, worker", [
-    (OPUS, HAIKU, HAIKU), (OPUS, OPUS, HAIKU), (FABLE, OPUS, SONNET), ("", SONNET, SONNET), (OPUS, OPUS, OPUS),
-])
+@pytest.mark.parametrize(
+    "planner, lead, worker",
+    [
+        (OPUS, HAIKU, HAIKU),
+        (OPUS, OPUS, HAIKU),
+        (FABLE, OPUS, SONNET),
+        ("", SONNET, SONNET),
+        (OPUS, OPUS, OPUS),
+    ],
+)
 def test_equal_or_below_is_fine(planner, lead, worker):
-    cfg = config.RunConfig(run_id="x", plan_model=planner, lead_model=lead, worker_model=worker,
-                           lead_budget=50, agent_budget=50)
+    cfg = config.RunConfig(
+        run_id="x",
+        plan_model=planner,
+        lead_model=lead,
+        worker_model=worker,
+        lead_budget=50,
+        agent_budget=50,
+    )
     assert cfg.problems() == []
 
 
@@ -50,7 +82,12 @@ def test_caps_must_fit_the_models_and_grow_with_the_budget():
     assert "lead_budget is US$ 0.60" in problems and "raise --budget" in problems
     cfg.scale_caps(10 / cfg.run_budget)
     cfg.run_budget = 10
-    assert (cfg.lead_budget, cfg.agent_budget, cfg.task_budget, cfg.planner_budget) == (3.0, 2.0, 5.0, 3.0)
+    assert (cfg.lead_budget, cfg.agent_budget, cfg.task_budget, cfg.planner_budget) == (
+        3.0,
+        2.0,
+        5.0,
+        3.0,
+    )
     assert cfg.problems() == []
 
 
@@ -70,7 +107,9 @@ def test_cli_refuses_before_spending(tmp_path, monkeypatch, capsys):
 
 
 def test_old_stored_configs_still_load():
-    cfg = config.RunConfig.from_dict({"run_id": "old", "model": HAIKU, "run_budget": 0.6, "gone_setting": 1})
+    cfg = config.RunConfig.from_dict(
+        {"run_id": "old", "model": HAIKU, "run_budget": 0.6, "gone_setting": 1}
+    )
     assert cfg.worker_model == cfg.lead_model == HAIKU and cfg.run_budget == 0.6
 
 
@@ -79,7 +118,9 @@ def test_prompt_states_costs_for_the_workers_model():
     opus = prompts.system_prompt(config.RunConfig(run_id="x", worker_model=OPUS, lead_model=OPUS))
     assert "roughly US$ 0.00035 to 0.0018" in haiku and "roughly US$ 0.013 to 0.064" in opus
     assert "The local network is not reachable." in haiku and "/task/data" not in haiku
-    assert "/task/data (read-only)" in prompts.system_prompt(config.RunConfig(run_id="x", data_dir="/srv/d"))
+    assert "/task/data (read-only)" in prompts.system_prompt(
+        config.RunConfig(run_id="x", data_dir="/srv/d")
+    )
 
 
 def test_the_data_folders_readme_is_in_every_agents_prompt(tmp_path):
@@ -88,37 +129,69 @@ def test_the_data_folders_readme_is_in_every_agents_prompt(tmp_path):
     assert "It has no README.md at its top" in bare and "<data-readme>" not in bare
     (tmp_path / "README.md").write_text("# Library\n\n| `data/hiring/` | {monthly} hiring |\n")
     told = prompts.system_prompt(cfg)
-    assert "<data-readme>\n# Library\n\n| `data/hiring/` | {monthly} hiring |\n</data-readme>" in told
+    assert (
+        "<data-readme>\n# Library\n\n| `data/hiring/` | {monthly} hiring |\n</data-readme>" in told
+    )
     assert told.index("# The user's files") < told.index("# Limits")
     (tmp_path / "README.md").write_text("x" * (config.DATA_README_CHARS + 50))
     cut = prompts.system_prompt(cfg)
-    assert "x" * config.DATA_README_CHARS + "\n[cut here: the rest is in /task/data/README.md]" in cut
+    assert (
+        "x" * config.DATA_README_CHARS + "\n[cut here: the rest is in /task/data/README.md]" in cut
+    )
     assert "x" * (config.DATA_README_CHARS + 1) not in cut
     assert "The user's files" not in prompts.system_prompt(config.RunConfig(run_id="x"))
 
 
 async def test_each_role_runs_on_its_model(make_run):
-    run, fake = make_run({
-        "planner": [[call("plan", **(GOAL | {"tasks": [task("a")]}))]],
-        "lead": lead_script(None),
-        "a": worker(),
-    }, plan_model=FABLE, lead_model=OPUS, worker_model=SONNET, run_budget=20, lead_budget=6, agent_budget=4,
-        planner_budget=6, task_budget=10)
+    run, fake = make_run(
+        {
+            "planner": [[call("plan", **(GOAL | {"tasks": [task("a")]}))]],
+            "lead": lead_script(None),
+            "a": worker(),
+        },
+        plan_model=FABLE,
+        lead_model=OPUS,
+        worker_model=SONNET,
+        run_budget=20,
+        lead_budget=6,
+        agent_budget=4,
+        planner_budget=6,
+        task_budget=10,
+    )
     assert await orchestrator.execute(run) == "done"
-    assert fake.models == {"planner": FABLE, "lead": OPUS, "a": SONNET, "a.review1": SONNET, "final.review1": OPUS}
+    assert fake.models == {
+        "planner": FABLE,
+        "lead": OPUS,
+        "a": SONNET,
+        "a.review1": SONNET,
+        "final.review1": OPUS,
+    }
     # the planner thinks harder and keeps a short cache; the team keeps its cache for an hour
     assert fake.settings["planner"] == ("high", False) and fake.settings["a"] == ("high", True)
     # every call is billed at the prices of the model that made it
-    rows = {r["agent"]: r["c"] for r in run.db.all("SELECT agent, SUM(cost) AS c FROM usage GROUP BY agent")}
-    calls = {r["agent"]: r["n"] for r in run.db.all("SELECT agent, COUNT(*) AS n FROM usage GROUP BY agent")}
+    rows = {
+        r["agent"]: r["c"]
+        for r in run.db.all("SELECT agent, SUM(cost) AS c FROM usage GROUP BY agent")
+    }
+    calls = {
+        r["agent"]: r["n"]
+        for r in run.db.all("SELECT agent, COUNT(*) AS n FROM usage GROUP BY agent")
+    }
     for agent, model in fake.models.items():
         p = config.prices(model)
-        assert rows[agent] == pytest.approx(calls[agent] * (500 * p.input + 2500 * p.cache_read + 200 * p.output) / 1e6)
+        assert rows[agent] == pytest.approx(
+            calls[agent] * (500 * p.input + 2500 * p.cache_read + 200 * p.output) / 1e6
+        )
 
 
 async def test_planner_is_skipped_when_the_lead_is_the_same_model(make_run):
-    run, fake = make_run({"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker()},
-                         plan_model=OPUS, lead_model=OPUS, run_budget=20, lead_budget=6)
+    run, fake = make_run(
+        {"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker()},
+        plan_model=OPUS,
+        lead_model=OPUS,
+        run_budget=20,
+        lead_budget=6,
+    )
     assert await orchestrator.execute(run) == "done"
     assert "planner" not in fake.seen
 
@@ -129,32 +202,56 @@ async def test_planner_is_skipped_when_the_lead_is_the_same_model(make_run):
 async def test_owner_decides_a_contested_premise_and_the_reviewer_sees_it(make_run):
     def react(last):
         if "[Message from `a`]" in last:
-            return [call("send_message", to="a", message="You are right: use the 2025 list, not the 2024 one."),
-                    call("send_message", to="b", message="Nothing changes for you.")]
+            return [
+                call(
+                    "send_message",
+                    to="a",
+                    message="You are right: use the 2025 list, not the 2024 one.",
+                ),
+                call("send_message", to="b", message="Nothing changes for you."),
+            ]
 
     def contesting(messages):
         last = texts_of(messages[-1])
         if not tool_calls(messages):
-            return [call("send_message", to="lead", message="The brief says 2024, but the 2024 list was withdrawn."),
-                    call("send_message", to="b", message="Use the 2025 list, I say so.")]
+            return [
+                call(
+                    "send_message",
+                    to="lead",
+                    message="The brief says 2024, but the 2024 list was withdrawn.",
+                ),
+                call("send_message", to="b", message="Use the 2025 list, I say so."),
+            ]
         if "use the 2025 list" in last:
             return [call("report", summary="Done with the 2025 list, as the lead decided.")]
         return [call("bash", command="sleep 0.2; echo keeping to the brief meanwhile")]
 
     def slow(messages):
-        return [call("bash", command="sleep 1; echo working")] if len(tool_calls(messages)) < 2 \
+        return (
+            [call("bash", command="sleep 1; echo working")]
+            if len(tool_calls(messages)) < 2
             else [call("report", summary="b is done")]
+        )
 
-    run, fake = make_run({
-        "lead": lead_script(GOAL | {"tasks": [task("a"), task("b")]}, react=react),
-        "a": contesting, "b": slow,
-    })
+    run, fake = make_run(
+        {
+            "lead": lead_script(GOAL | {"tasks": [task("a"), task("b")]}, react=react),
+            "a": contesting,
+            "b": slow,
+        }
+    )
     assert await orchestrator.execute(run) == "done"
     # the owner's answer is on the task; a peer's opinion is not a decision on anyone's task
     assert "use the 2025 list" in run.db.task("a")["decisions"]
-    assert "Nothing changes for you." in run.db.task("b")["decisions"] and "I say so" not in run.db.task("b")["decisions"]
+    assert (
+        "Nothing changes for you." in run.db.task("b")["decisions"]
+        and "I say so" not in run.db.task("b")["decisions"]
+    )
     review = fake.seen["a.review1"][0]
-    assert "# Decisions by the task's owner since the brief" in review and "use the 2025 list" in review
+    assert (
+        "# Decisions by the task's owner since the brief" in review
+        and "use the 2025 list" in review
+    )
     assert "recorded on it as your decision" in "\n".join(fake.seen["lead"])
     assert "recorded" not in "\n".join(t for t in fake.seen["a"] if "Sent to `b`" in t)
 
@@ -174,26 +271,57 @@ async def test_a_task_runs_on_the_model_the_plan_gives_it(make_run):
     def split(messages):
         last = texts_of(messages[-1])
         if not tool_calls(messages):
-            return [call("plan", tasks=[task("x", model="opus"), task("y")]),      # refused: stronger than its own
-                    call("plan", tasks=[task("x"), task("y", model="sonnet")])]
+            return [
+                call(
+                    "plan", tasks=[task("x", model="opus"), task("y")]
+                ),  # refused: stronger than its own
+                call("plan", tasks=[task("x"), task("y", model="sonnet")]),
+            ]
         if "None of your sub-tasks" in last:
             return [call("report", summary="The pieces, put together.")]
         return "Waiting for my sub-team."
 
     plan_input = GOAL | {"tasks": [task("judge", model="sonnet"), task("count")]}
-    run, fake = make_run({"lead": lead_script(plan_input), "judge": split, "judge.x": worker(), "judge.y": worker(),
-                          "count": worker()}, lead_model=SONNET, worker_model=HAIKU, **BIG)
+    run, fake = make_run(
+        {
+            "lead": lead_script(plan_input),
+            "judge": split,
+            "judge.x": worker(),
+            "judge.y": worker(),
+            "count": worker(),
+        },
+        lead_model=SONNET,
+        worker_model=HAIKU,
+        **BIG,
+    )
     assert await orchestrator.execute(run) == "done"
     # a task and its reviewer run on the task's model; a piece runs on the default unless it is given one
-    assert fake.models == {"lead": SONNET, "judge": SONNET, "judge.review1": SONNET, "count": HAIKU,
-                           "count.review1": HAIKU, "judge.x": HAIKU, "judge.x.review1": HAIKU, "judge.y": SONNET,
-                           "judge.y.review1": SONNET, "final.review1": SONNET}
+    assert fake.models == {
+        "lead": SONNET,
+        "judge": SONNET,
+        "judge.review1": SONNET,
+        "count": HAIKU,
+        "count.review1": HAIKU,
+        "judge.x": HAIKU,
+        "judge.x.review1": HAIKU,
+        "judge.y": SONNET,
+        "judge.y.review1": SONNET,
+        "final.review1": SONNET,
+    }
     judge = "\n".join(fake.seen["judge"])
-    assert "You run on sonnet; a sub-task runs on haiku unless you give it a `model` (`haiku`, `sonnet`)" in judge
+    assert (
+        "You run on sonnet; a sub-task runs on haiku unless you give it a `model` (`haiku`, `sonnet`)"
+        in judge
+    )
     assert "`model` can't be `opus`: it is stronger than your own (sonnet)" in judge
     # every call is billed at the prices of the model that made it
-    cost = {r["agent"]: r["c"] / r["n"] for r in run.db.all("SELECT agent, SUM(cost) AS c, COUNT(*) AS n FROM usage GROUP BY agent")}
-    assert cost["judge"] == pytest.approx(cost["count"] * config.prices(SONNET).output / config.prices(HAIKU).output, rel=0.5)
+    cost = {
+        r["agent"]: r["c"] / r["n"]
+        for r in run.db.all("SELECT agent, SUM(cost) AS c, COUNT(*) AS n FROM usage GROUP BY agent")
+    }
+    assert cost["judge"] == pytest.approx(
+        cost["count"] * config.prices(SONNET).output / config.prices(HAIKU).output, rel=0.5
+    )
     assert cost["judge"] > 5 * cost["count"]
     # the plan, the status and the run's README say which task ran on what
     assert "`judge` done: Task judge [sonnet]" in plan.overview(run)
@@ -205,8 +333,14 @@ async def test_a_task_runs_on_the_model_the_plan_gives_it(make_run):
 def test_a_task_cant_be_given_a_model_above_its_owner_or_its_budget(make_run):
     run, _ = make_run({}, lead_model=HAIKU, worker_model=HAIKU)
     ok, text = plan.apply(run, GOAL | {"tasks": [task("a", model="sonnet")]})
-    assert not ok and "stronger than your own (haiku)" in text and "You can give a task: `haiku`." in text
-    run, _ = make_run({}, run_id="u", lead_model=OPUS, worker_model=HAIKU, lead_budget=6)   # agent_budget stays 0.40
+    assert (
+        not ok
+        and "stronger than your own (haiku)" in text
+        and "You can give a task: `haiku`." in text
+    )
+    run, _ = make_run(
+        {}, run_id="u", lead_model=OPUS, worker_model=HAIKU, lead_budget=6
+    )  # agent_budget stays 0.40
     ok, text = plan.apply(run, GOAL | {"tasks": [task("a", model="opus")]})
     assert not ok and "an agent's budget (US$ 0.40) does not cover a few of its calls" in text
     ok, text = plan.apply(run, GOAL | {"tasks": [task("a", model="gpt")]})
@@ -218,6 +352,12 @@ def test_a_task_cant_be_given_a_model_above_its_owner_or_its_budget(make_run):
 def test_the_prompt_says_which_models_a_task_can_have(make_run):
     cfg = config.RunConfig(run_id="x", lead_model=SONNET, worker_model=HAIKU, **BIG)
     told = prompts.system_prompt(cfg)
-    assert "A task runs on haiku unless you give it a `model`" in told and "sonnet for the lead's tasks" in told
-    assert "The models a task can be given: `haiku` roughly US$" in told and "; `sonnet` roughly US$" in told
+    assert (
+        "A task runs on haiku unless you give it a `model`" in told
+        and "sonnet for the lead's tasks" in told
+    )
+    assert (
+        "The models a task can be given: `haiku` roughly US$" in told
+        and "; `sonnet` roughly US$" in told
+    )
     assert "`opus`" not in told.split("The models a task can be given:")[1].split("\n")[0]

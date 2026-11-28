@@ -41,8 +41,16 @@ MAX_CAPTURE = 4 * 1024 * 1024
 TAIL_KEEP = 1024 * 1024
 
 _PRIVATE_V4 = (
-    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-    "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3",
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "224.0.0.0/3",
 )
 _PRIVATE_V6 = ("::1/128", "fc00::/7", "fe80::/10", "ff00::/8")
 
@@ -60,8 +68,8 @@ class Bind:
 
 @dataclass
 class SandboxSpec:
-    name: str                       # agent id
-    home_inside: str                # cwd and $HOME inside
+    name: str  # agent id
+    home_inside: str  # cwd and $HOME inside
     binds: list[Bind]
     env: dict[str, str] = field(default_factory=dict)
     network: bool = True
@@ -69,9 +77,9 @@ class SandboxSpec:
     cpus: int = 2
     tasks: int = 512
     slice: str = "task-swarm.slice"
-    block_lan: bool = False         # nftables egress filter for private addresses
-    state_dir: Path | None = None   # host-only dir for the nft rules file
-    search_port: int = config.SEARXNG_PORT   # host port the sandbox's search port leads to
+    block_lan: bool = False  # nftables egress filter for private addresses
+    state_dir: Path | None = None  # host-only dir for the nft rules file
+    search_port: int = config.SEARXNG_PORT  # host port the sandbox's search port leads to
 
 
 @dataclass
@@ -105,18 +113,20 @@ def egress_rules() -> str:
         allow.append(f"    {fam} daddr {ns} meta l4proto {{ udp, tcp }} th dport 53 accept")
     v4 = ", ".join(_PRIVATE_V4)
     v6 = ", ".join(_PRIVATE_V6)
-    return "\n".join([
-        "table inet taskswarm {",
-        "  chain out {",
-        "    type filter hook output priority 0; policy accept;",
-        '    oifname "lo" accept',
-        *allow,
-        f"    ip daddr {{ {v4} }} counter reject",
-        f"    ip6 daddr {{ {v6} }} counter reject",
-        "  }",
-        "}",
-        "",
-    ])
+    return "\n".join(
+        [
+            "table inet taskswarm {",
+            "  chain out {",
+            "    type filter hook output priority 0; policy accept;",
+            '    oifname "lo" accept',
+            *allow,
+            f"    ip daddr {{ {v4} }} counter reject",
+            f"    ip6 daddr {{ {v6} }} counter reject",
+            "  }",
+            "}",
+            "",
+        ]
+    )
 
 
 def _unit_safe(name: str) -> str:
@@ -155,24 +165,42 @@ def _mountpoint_dirs(binds: list[Bind]) -> list[str]:
 def bwrap_args(spec: SandboxSpec) -> list[str]:
     args = [
         "bwrap",
-        "--unshare-user", "--uid", str(SANDBOX_UID), "--gid", str(SANDBOX_GID),
-        "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
-        "--hostname", _unit_safe(spec.name),
-        "--die-with-parent", "--new-session",
-        "--cap-drop", "ALL",
+        "--unshare-user",
+        "--uid",
+        str(SANDBOX_UID),
+        "--gid",
+        str(SANDBOX_GID),
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--hostname",
+        _unit_safe(spec.name),
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
     ]
     if not spec.network:
         args.append("--unshare-net")
     args += _root_binds()
     args += [
-        "--dev", "/dev",
-        "--proc", "/proc",
-        "--tmpfs", "/run",
-        "--tmpfs", "/tmp",
-        "--dir", "/home",
-        "--dir", "/mnt",
-        "--dir", "/media",
-        "--tmpfs", ROOT,
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/run",
+        "--tmpfs",
+        "/tmp",
+        "--dir",
+        "/home",
+        "--dir",
+        "/mnt",
+        "--dir",
+        "/media",
+        "--tmpfs",
+        ROOT,
     ]
     args += _mountpoint_dirs(spec.binds)
     # Read-only binds first, then writable ones (which may be nested inside them).
@@ -190,21 +218,40 @@ def bwrap_args(spec: SandboxSpec) -> list[str]:
 
 def full_command(spec: SandboxSpec, unit: str) -> list[str]:
     scope = [
-        "systemd-run", "--user", "--scope", "--quiet", "--collect",
-        f"--unit={unit}", f"--slice={spec.slice}",
-        "-p", f"MemoryMax={spec.memory_gb}G",
-        "-p", "MemorySwapMax=0",
-        "-p", f"TasksMax={spec.tasks}",
-        "-p", f"CPUQuota={spec.cpus * 100}%",
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        f"--unit={unit}",
+        f"--slice={spec.slice}",
+        "-p",
+        f"MemoryMax={spec.memory_gb}G",
+        "-p",
+        "MemorySwapMax=0",
+        "-p",
+        f"TasksMax={spec.tasks}",
+        "-p",
+        f"CPUQuota={spec.cpus * 100}%",
         "--",
     ]
     inner = bwrap_args(spec)
     if not spec.network:
         return scope + inner
     pasta = [
-        "pasta", "--quiet", "--foreground", "--config-net", "--no-map-gw",
-        "-t", "none", "-u", "none", "-U", "none",
-        "-T", f"{config.SEARXNG_PORT}:{spec.search_port}",
+        "pasta",
+        "--quiet",
+        "--foreground",
+        "--config-net",
+        "--no-map-gw",
+        "-t",
+        "none",
+        "-u",
+        "none",
+        "-U",
+        "none",
+        "-T",
+        f"{config.SEARXNG_PORT}:{spec.search_port}",
         "--",
     ]
     if spec.block_lan:
@@ -275,7 +322,7 @@ class Sandbox:
         try:
             self.proc.stdin.write(line.encode())
             await self.proc.stdin.drain()
-        except (BrokenPipeError, ConnectionResetError):
+        except BrokenPipeError, ConnectionResetError:
             return CommandResult(None, "", 0, 0, sandbox_died=True)
 
         head = bytearray()
@@ -291,12 +338,10 @@ class Sandbox:
             m = marker.search(pending)
             if m:
                 body = pending[: m.start()]
-                self._buf = bytearray(pending[m.end():])
+                self._buf = bytearray(pending[m.end() :])
                 head, tail, total, dropped = _absorb(head, tail, total, dropped, body)
                 out = bytes(head) + bytes(tail)
-                return CommandResult(
-                    int(m.group(1)), out.decode(errors="replace"), total, dropped
-                )
+                return CommandResult(int(m.group(1)), out.decode(errors="replace"), total, dropped)
             # Keep enough unconsumed bytes to match a marker split across reads.
             keep = 64
             if len(pending) > keep:
@@ -306,7 +351,9 @@ class Sandbox:
             if remaining <= 0:
                 await self.kill()
                 out = bytes(head) + bytes(tail) + bytes(pending)
-                return CommandResult(None, out.decode(errors="replace"), total, dropped, timed_out=True)
+                return CommandResult(
+                    None, out.decode(errors="replace"), total, dropped, timed_out=True
+                )
             try:
                 chunk = await asyncio.wait_for(self.proc.stdout.read(65536), remaining)
             except TimeoutError:
@@ -314,7 +361,9 @@ class Sandbox:
             if not chunk:
                 await self.kill()
                 out = bytes(head) + bytes(tail) + bytes(pending)
-                return CommandResult(None, out.decode(errors="replace"), total, dropped, sandbox_died=True)
+                return CommandResult(
+                    None, out.decode(errors="replace"), total, dropped, sandbox_died=True
+                )
             pending += chunk
 
     async def kill(self) -> None:
@@ -338,7 +387,7 @@ class Sandbox:
                 await self.proc.stdin.drain()
                 self.proc.stdin.close()
                 await asyncio.wait_for(self.proc.wait(), 5)
-            except (TimeoutError, BrokenPipeError, ConnectionResetError):
+            except TimeoutError, BrokenPipeError, ConnectionResetError:
                 pass
         await self.kill()
 
@@ -380,7 +429,9 @@ def agent_env(agent_id: str) -> dict[str, str]:
     }
 
 
-def agent_spec(cfg: config.RunConfig, agent_id: str, search_port: int = config.SEARXNG_PORT) -> SandboxSpec:
+def agent_spec(
+    cfg: config.RunConfig, agent_id: str, search_port: int = config.SEARXNG_PORT
+) -> SandboxSpec:
     """Everyone's folders, the store, the channels, the deliverable and saved outputs read-only; its own
     folder read-write."""
     run_dir = cfg.run_dir

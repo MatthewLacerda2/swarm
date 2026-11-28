@@ -19,7 +19,13 @@ def _apply(cfg: config.RunConfig, overrides: list[str] | None) -> None:
         if not hasattr(cfg, key) or key == "run_id":
             raise SystemExit(f"unknown setting {key!r}; see RunConfig in taskswarm/config.py")
         current = getattr(cfg, key)
-        setattr(cfg, key, value.lower() in ("1", "true", "yes") if isinstance(current, bool) else type(current)(value))
+        setattr(
+            cfg,
+            key,
+            value.lower() in ("1", "true", "yes")
+            if isinstance(current, bool)
+            else type(current)(value),
+        )
 
 
 def _execute(run) -> int:
@@ -51,14 +57,20 @@ def cmd_run(args) -> int:
     run_id = args.id or time.strftime("%Y%m%d-%H%M%S")
     cfg = config.RunConfig(run_id=run_id)
     if (cfg.run_dir / "run.db").exists():
-        raise SystemExit(f"run {run_id} already exists; continue it with `task-swarm resume {run_id}`")
-    for role, name in (("plan_model", args.planner), ("lead_model", args.lead), ("worker_model", args.worker)):
+        raise SystemExit(
+            f"run {run_id} already exists; continue it with `task-swarm resume {run_id}`"
+        )
+    for role, name in (
+        ("plan_model", args.planner),
+        ("lead_model", args.lead),
+        ("worker_model", args.worker),
+    ):
         if name is not None:
             setattr(cfg, role, config.resolve_model(name))
     if args.data:
         cfg.data_dir = str(Path(args.data).resolve())
     if args.budget is not None:
-        cfg.scale_caps(max(1.0, args.budget / cfg.run_budget))     # the caps grow with the budget
+        cfg.scale_caps(max(1.0, args.budget / cfg.run_budget))  # the caps grow with the budget
         cfg.run_budget = args.budget
     _apply(cfg, args.set)
     run = runmod.open_run(cfg, llm.AnthropicLLM(config.read_api_key()), task)
@@ -73,14 +85,18 @@ def cmd_run(args) -> int:
         if not ok:
             run.db.conn.close()
             runmod.delete_run(cfg)
-            raise SystemExit(f"The plan in {args.plan} can't be used, so the run did not start.\n{text}")
+            raise SystemExit(
+                f"The plan in {args.plan} can't be used, so the run did not start.\n{text}"
+            )
     print(f"run {run_id} in {cfg.run_dir}")
     planner = cfg.plan_model if cfg.planner_fits() else "none (the lead plans)"
     if args.plan:
         planner = f"none (the plan was given: {args.plan})"
     print(f"  planner {planner}, lead {cfg.lead_model}, workers {cfg.worker_model}", flush=True)
-    print(f"  budget US$ {cfg.run_budget:.2f} (hard stop {cfg.hard_stop:.2f}); caps: lead {cfg.lead_budget:.2f}, "
-          f"each worker or reviewer {cfg.agent_budget:.2f}, each task with its sub-team {cfg.task_budget:.2f}")
+    print(
+        f"  budget US$ {cfg.run_budget:.2f} (hard stop {cfg.hard_stop:.2f}); caps: lead {cfg.lead_budget:.2f}, "
+        f"each worker or reviewer {cfg.agent_budget:.2f}, each task with its sub-team {cfg.task_budget:.2f}"
+    )
     return _execute(run)
 
 
@@ -134,9 +150,11 @@ def cmd_list(args) -> int:
     for d in sorted(config.RUNS_ROOT.iterdir()):
         if (d / "run.db").exists():
             db = sqlite3.connect(f"file:{d / 'run.db'}?mode=ro", uri=True)
-            meta = dict(db.execute("SELECT key, value FROM meta WHERE key IN ('status', 'task')").fetchall())
+            meta = dict(
+                db.execute("SELECT key, value FROM meta WHERE key IN ('status', 'task')").fetchall()
+            )
             task = " ".join(json.loads(meta.get("task", '""')).split())[:70]
-            print(f"{d.name:<24} {json.loads(meta.get('status', '\"?\"')):<16} {task}")
+            print(f"{d.name:<24} {json.loads(meta.get('status', '"?"')):<16} {task}")
     return 0
 
 
@@ -150,17 +168,41 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("task", nargs="*", help="the task, as text")
     p.add_argument("--file", help="read the task from a file")
     p.add_argument("--id", help="name of the run (default: date and time)")
-    p.add_argument("--budget", type=float, help="run budget in US$ (default 2.00); the per-agent caps grow with it")
+    p.add_argument(
+        "--budget",
+        type=float,
+        help="run budget in US$ (default 2.00); the per-agent caps grow with it",
+    )
     models = "haiku, sonnet, opus, fable or a full model id"
-    p.add_argument("--planner", metavar="MODEL", help=f"who drafts the plan: {models}, or none (default opus)")
-    p.add_argument("--lead", metavar="MODEL", help=f"who owns the plan and writes the deliverable: {models} "
-                                                   "(default haiku)")
-    p.add_argument("--worker", metavar="MODEL", help=f"who does and reviews the tasks: {models} (default haiku). "
-                                                     "No one hands work to a stronger model than its own")
-    p.add_argument("--data", metavar="DIR", help="a folder of yours every agent can read at /task/data")
-    p.add_argument("--plan", metavar="FILE", help="start from your own plan (JSON: goal, done_when, collections, "
-                                                  "tasks) instead of having one drafted; see `task-swarm plan`")
-    p.add_argument("--set", nargs="*", metavar="KEY=VALUE", help="override a RunConfig value, e.g. max_parallel=2")
+    p.add_argument(
+        "--planner", metavar="MODEL", help=f"who drafts the plan: {models}, or none (default opus)"
+    )
+    p.add_argument(
+        "--lead",
+        metavar="MODEL",
+        help=f"who owns the plan and writes the deliverable: {models} (default haiku)",
+    )
+    p.add_argument(
+        "--worker",
+        metavar="MODEL",
+        help=f"who does and reviews the tasks: {models} (default haiku). "
+        "No one hands work to a stronger model than its own",
+    )
+    p.add_argument(
+        "--data", metavar="DIR", help="a folder of yours every agent can read at /task/data"
+    )
+    p.add_argument(
+        "--plan",
+        metavar="FILE",
+        help="start from your own plan (JSON: goal, done_when, collections, "
+        "tasks) instead of having one drafted; see `task-swarm plan`",
+    )
+    p.add_argument(
+        "--set",
+        nargs="*",
+        metavar="KEY=VALUE",
+        help="override a RunConfig value, e.g. max_parallel=2",
+    )
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("resume", help="continue a run that was interrupted, paused or stalled")
@@ -173,7 +215,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("run_id")
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser("plan", help="print the plan a run started from, as JSON that `run --plan` accepts")
+    p = sub.add_parser(
+        "plan", help="print the plan a run started from, as JSON that `run --plan` accepts"
+    )
     p.add_argument("run_id")
     p.set_defaults(func=cmd_plan)
 

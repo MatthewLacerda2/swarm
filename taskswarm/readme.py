@@ -16,7 +16,7 @@ from .run import Run
 STATUS = {
     "done": "done: the final review passed",
     "done_with_gaps": "done, with gaps: the final review found the result right, but not everything asked for "
-                      "could be delivered",
+    "could be delivered",
     "done_unverified": "finished, but the final review did not pass",
     "paused": "paused at the hard stop; `task-swarm resume` continues it",
     "stalled": "stalled: the lead stopped acting",
@@ -36,7 +36,9 @@ def render(run: Run) -> str:
     reason = db.get_meta("status_reason")
     first = db.one("SELECT MIN(created) AS t FROM agents")["t"]
     models = f"lead {cfg.lead_model}, workers and reviewers {cfg.worker_model}"
-    others = sorted({t["model"] for t in db.tasks() if t["model"] and t["model"] != cfg.worker_model})
+    others = sorted(
+        {t["model"] for t in db.tasks() if t["model"] and t["model"] != cfg.worker_model}
+    )
     if others:
         models += f" (some tasks on {', '.join(others)}; the task list says which)"
     if db.agent("planner") is not None:
@@ -44,31 +46,48 @@ def render(run: Run) -> str:
     out = [
         f"# Run `{cfg.run_id}`",
         "Written by task-swarm each time the run starts or stops; edits are overwritten.",
-        "\n".join([
-            f"- Status: {STATUS.get(status, status)}" + (f" ({reason})" if reason else ""),
-            f"- Started: {_when(first) if first else 'not yet'}",
-            f"- Spent: US$ {db.total_spent():.3f} of a budget of US$ {cfg.run_budget:.2f}",
-            f"- Models: {models}",
-        ]),
+        "\n".join(
+            [
+                f"- Status: {STATUS.get(status, status)}" + (f" ({reason})" if reason else ""),
+                f"- Started: {_when(first) if first else 'not yet'}",
+                f"- Spent: US$ {db.total_spent():.3f} of a budget of US$ {cfg.run_budget:.2f}",
+                f"- Models: {models}",
+            ]
+        ),
         f"## The task, as the user gave it\n\n{db.get_meta('task')}",
     ]
     if goal := db.get_meta("goal"):
-        out.append(f"## What the team set out to deliver\n\nGoal: {goal}\n\nDone when: {db.get_meta('done_when')}")
+        out.append(
+            f"## What the team set out to deliver\n\nGoal: {goal}\n\nDone when: {db.get_meta('done_when')}"
+        )
 
     deliverable = db.get_meta("deliverable")
     where = []
     if deliverable:
         where.append(f"| `deliverable/{deliverable['file']}` | The result the lead handed in |")
-    where += [f"| `store/{name}.jsonl` | {n:,} records: {run.store.schema[name].get('description') or name} |"
-              for name, n in run.store.counts.items()]
+    where += [
+        f"| `store/{name}.jsonl` | {n:,} records: {run.store.schema[name].get('description') or name} |"
+        for name, n in run.store.counts.items()
+    ]
     if run.store.schema:
-        where.append("| `store/schema.json` | The fields of every collection, as declared in the plan |")
-        where.append(f"| `store/signals.jsonl` | {run.store.signals} records that conflicted with a stored one |")
-        where.append(f"| `store/changes.jsonl` | {run.store.changes} corrections: which records were updated or "
-                     "deleted, by whom and why |")
-    chans = db.all("SELECT c.name, c.created, c.created_by, COUNT(p.id) AS n FROM channels c"
-                   " LEFT JOIN posts p ON p.channel = c.name GROUP BY c.name ORDER BY c.created")
-    where += [f"| `channels/{c['name']}.jsonl` | {c['n']} tips agents posted for each other |" for c in chans]
+        where.append(
+            "| `store/schema.json` | The fields of every collection, as declared in the plan |"
+        )
+        where.append(
+            f"| `store/signals.jsonl` | {run.store.signals} records that conflicted with a stored one |"
+        )
+        where.append(
+            f"| `store/changes.jsonl` | {run.store.changes} corrections: which records were updated or "
+            "deleted, by whom and why |"
+        )
+    chans = db.all(
+        "SELECT c.name, c.created, c.created_by, COUNT(p.id) AS n FROM channels c"
+        " LEFT JOIN posts p ON p.channel = c.name GROUP BY c.name ORDER BY c.created"
+    )
+    where += [
+        f"| `channels/{c['name']}.jsonl` | {c['n']} tips agents posted for each other |"
+        for c in chans
+    ]
     where += [
         "| `work/<agent>/` | Each agent's own files: downloads, scripts, notes |",
         "| `outputs/<agent>/NNNN.txt` | The full output of every command an agent ran |",
@@ -82,7 +101,8 @@ def render(run: Run) -> str:
             "`source` (the URL it was read from), `retrieved` (the date) and optionally `quote` (the words on the "
             "page). The tool adds `_id` (the record's number), `_by` (the agent), `_task` and `_at` (when it was stored), "
             "and `_edited_by` and `_edited_at` on a record that was corrected.\n\n"
-            + run.store.describe())
+            + run.store.describe()
+        )
 
     tasks = db.tasks()
     if tasks:
@@ -90,7 +110,13 @@ def render(run: Run) -> str:
         for t in tasks:
             gaps = t["gaps"] if t["status"] in ("done", "partial") else None
             line = f"- `{t['id']}` ({t['status']}{', with gaps' if gaps and t['status'] == 'done' else ''}): {t['title']}"
-            note = t["summary"] if t["status"] == "done" else t["findings"] if t["status"] == "failed" else None
+            note = (
+                t["summary"]
+                if t["status"] == "done"
+                else t["findings"]
+                if t["status"] == "failed"
+                else None
+            )
             if note:
                 line += "\n  " + " ".join(note.split())[:400]
             if gaps:
@@ -98,17 +124,30 @@ def render(run: Run) -> str:
             if t["model"] and t["model"] != run.cfg.worker_model:
                 line += f"\n  Ran on {t['model']}."
             if t["checkpoint"]:
-                line += (f"\n  Checkpoint: {' '.join(t['checkpoint'].split())[:300]} Reviewer's answer: "
-                         f"{t['holds'] or 'none yet'}.")
-                rulings = [d for d in json.loads(t["decisions"] or "[]") if d.startswith("Ruling on the checkpoint: ")]
+                line += (
+                    f"\n  Checkpoint: {' '.join(t['checkpoint'].split())[:300]} Reviewer's answer: "
+                    f"{t['holds'] or 'none yet'}."
+                )
+                rulings = [
+                    d
+                    for d in json.loads(t["decisions"] or "[]")
+                    if d.startswith("Ruling on the checkpoint: ")
+                ]
                 if rulings:
                     line += " " + " ".join(rulings[-1].split())[:400]
             lines.append(line)
-        out.append("## Tasks\n\nA task's files are in `work/<task id>/` and its records have that `_task`.\n\n"
-                   + "\n".join(lines))
+        out.append(
+            "## Tasks\n\nA task's files are in `work/<task id>/` and its records have that `_task`.\n\n"
+            + "\n".join(lines)
+        )
     if chans:
-        out.append("## Channels\n\n" + "\n".join(
-            f"- `{c['name']}`: {c['n']} posts, created {_when(c['created'])} by `{c['created_by']}`" for c in chans))
+        out.append(
+            "## Channels\n\n"
+            + "\n".join(
+                f"- `{c['name']}`: {c['n']} posts, created {_when(c['created'])} by `{c['created_by']}`"
+                for c in chans
+            )
+        )
     if deliverable:
         out.append(f"## What the lead said about the result\n\n{deliverable['summary']}")
     if findings := db.get_meta("final_findings"):

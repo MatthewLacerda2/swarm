@@ -134,10 +134,14 @@ class DB:
         for column in ("parent", "decisions", "gaps", "reviewer", "checkpoint", "holds", "model"):
             if column not in have:
                 self.conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
-        if "fails" not in have:      # until then every review that didn't pass sent the work back
+        if "fails" not in have:  # until then every review that didn't pass sent the work back
             self.conn.execute("ALTER TABLE tasks ADD COLUMN fails INTEGER NOT NULL DEFAULT 0")
-            self.conn.execute("UPDATE tasks SET fails = MAX(0, attempts - (status IN ('reviewing', 'done')))")
-        if "asked" not in have:      # until then every report had its own reviewer, named after the report
+            self.conn.execute(
+                "UPDATE tasks SET fails = MAX(0, attempts - (status IN ('reviewing', 'done')))"
+            )
+        if (
+            "asked" not in have
+        ):  # until then every report had its own reviewer, named after the report
             self.conn.execute("ALTER TABLE tasks ADD COLUMN asked INTEGER NOT NULL DEFAULT 0")
             self.conn.execute("UPDATE tasks SET asked = attempts")
         if "seen_post" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(agents)")}:
@@ -173,7 +177,8 @@ class DB:
 
     def add_agent(self, agent_id: str, role: str, task: str | None = None) -> None:
         self.execute(
-            "INSERT INTO agents(id, role, task, created) VALUES(?, ?, ?, ?)", (agent_id, role, task, time.time())
+            "INSERT INTO agents(id, role, task, created) VALUES(?, ?, ?, ?)",
+            (agent_id, role, task, time.time()),
         )
         self.event(agent_id, "created", {"role": role, "task": task})
 
@@ -198,7 +203,8 @@ class DB:
         )
         start = last["id"] if last and last["id"] is not None else 0
         rows = self.all(
-            "SELECT role, content FROM messages WHERE agent = ? AND id >= ? ORDER BY id", (agent, start)
+            "SELECT role, content FROM messages WHERE agent = ? AND id >= ? ORDER BY id",
+            (agent, start),
         )
         return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
 
@@ -212,7 +218,10 @@ class DB:
 
     def update_task(self, task_id: str, **fields: Any) -> None:
         sets = ", ".join(f"{k} = ?" for k in fields)
-        self.execute(f"UPDATE tasks SET {sets}, updated = ? WHERE id = ?", (*fields.values(), time.time(), task_id))
+        self.execute(
+            f"UPDATE tasks SET {sets}, updated = ? WHERE id = ?",
+            (*fields.values(), time.time(), task_id),
+        )
 
     def children(self, parent: str | None) -> list[sqlite3.Row]:
         """The tasks one owner planned: the lead's (parent None) or a worker's sub-tasks."""
@@ -223,8 +232,10 @@ class DB:
 
     def tree_spent(self, root: str) -> float:
         """Spent by a top-level task, its reviewers and everything under it."""
-        row = self.one("SELECT COALESCE(SUM(spent), 0) AS s FROM agents WHERE task = ? OR task LIKE ?",
-                       (root, root + ".%"))
+        row = self.one(
+            "SELECT COALESCE(SUM(spent), 0) AS s FROM agents WHERE task = ? OR task LIKE ?",
+            (root, root + ".%"),
+        )
         return float(row["s"])
 
     # --- inbox ---------------------------------------------------------------------
@@ -236,9 +247,14 @@ class DB:
         )
 
     def take_inbox(self, agent: str) -> list[sqlite3.Row]:
-        rows = self.all("SELECT * FROM inbox WHERE to_agent = ? AND delivered = 0 ORDER BY id", (agent,))
+        rows = self.all(
+            "SELECT * FROM inbox WHERE to_agent = ? AND delivered = 0 ORDER BY id", (agent,)
+        )
         if rows:
-            self.execute("UPDATE inbox SET delivered = 1 WHERE to_agent = ? AND id <= ?", (agent, rows[-1]["id"]))
+            self.execute(
+                "UPDATE inbox SET delivered = 1 WHERE to_agent = ? AND id <= ?",
+                (agent, rows[-1]["id"]),
+            )
         return rows
 
     def waiting_mail(self) -> list[str]:

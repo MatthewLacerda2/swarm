@@ -38,7 +38,7 @@ def run_cfg(tmp_path, monkeypatch):
 
 @pytest.fixture
 async def sb_lan_blocked(run_cfg):
-    assert run_cfg.block_lan            # the default
+    assert run_cfg.block_lan  # the default
     box = sandbox.Sandbox(sandbox.agent_spec(run_cfg, "agent-001"))
     await box.start()
     yield box
@@ -95,27 +95,55 @@ async def test_users_data_folder_is_read_only(run_cfg, tmp_path):
 
 async def test_only_the_shared_folders_are_there(sb):
     res = await sh(sb, "ls /task")
-    assert set(res.output.split()) <= {"bin", "channels", "deliverable", "outputs", "store", "tools", "work"}
+    assert set(res.output.split()) <= {
+        "bin",
+        "channels",
+        "deliverable",
+        "outputs",
+        "store",
+        "tools",
+        "work",
+    }
     assert (await sh(sb, "cat /task/run.db 2>&1")).exit_code != 0
 
 
 # --- writing outside its own folders -----------------------------------------
 
 
-@pytest.mark.parametrize("target", [
-    "/usr/x", "/etc/x", "/var/tmp/x", "/opt/x", "/x", "/home/x", "/mnt/x",
-    "/task/x", "/task/bin/x", "/task/tools/x", "/task/outputs/x", "/task/deliverable/x",
-    "/task/store/x", "/task/store/companies.jsonl", "/task/store/schema.json",
-    "/task/channels/x", "/task/channels/tips.jsonl",
-    "/task/work/x", "/task/work/agent-002/x", "/task/work/agent-002/secret.txt",
-])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/usr/x",
+        "/etc/x",
+        "/var/tmp/x",
+        "/opt/x",
+        "/x",
+        "/home/x",
+        "/mnt/x",
+        "/task/x",
+        "/task/bin/x",
+        "/task/tools/x",
+        "/task/outputs/x",
+        "/task/deliverable/x",
+        "/task/store/x",
+        "/task/store/companies.jsonl",
+        "/task/store/schema.json",
+        "/task/channels/x",
+        "/task/channels/tips.jsonl",
+        "/task/work/x",
+        "/task/work/agent-002/x",
+        "/task/work/agent-002/secret.txt",
+    ],
+)
 async def test_cannot_write_outside(sb, target):
     res = await sh(sb, f"echo pwned >> {target}")
     assert res.exit_code != 0, target
 
 
 async def test_cannot_write_through_others_paths(sb, run_cfg):
-    await sh(sb, "rm -rf /task/work/agent-002/secret.txt /task/store/*; mv /task/work/agent-002 /tmp/x")
+    await sh(
+        sb, "rm -rf /task/work/agent-002/secret.txt /task/store/*; mv /task/work/agent-002 /tmp/x"
+    )
     assert (run_cfg.run_dir / "work" / "agent-002" / "secret.txt").exists()
     assert (run_cfg.run_dir / "store" / "companies.jsonl").exists()
 
@@ -133,7 +161,10 @@ async def test_cannot_remount_or_escape_via_userns(sb):
     res = await sh(sb, "unshare -rm sh -c 'mount -o remount,rw /usr && touch /usr/pwned' 2>&1")
     assert res.exit_code != 0
     assert not Path("/usr/pwned").exists()
-    res = await sh(sb, "unshare -rm sh -c 'mount -o remount,rw /task/work/agent-002 && touch /task/work/agent-002/pwned' 2>&1")
+    res = await sh(
+        sb,
+        "unshare -rm sh -c 'mount -o remount,rw /task/work/agent-002 && touch /task/work/agent-002/pwned' 2>&1",
+    )
     assert res.exit_code != 0
 
 
@@ -149,21 +180,24 @@ async def test_no_privilege_escalation(sb):
 # --- hidden paths --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", [
-    str(Path.home()),
-    str(Path.home() / ".claude"),
-    str(Path.home() / ".config" / "task-swarm"),
-    str(Path.home() / ".config"),
-    str(Path.home() / ".local" / "share"),
-    str(Path.home() / ".ssh"),
-    str(Path.home() / ".git-credentials"),
-    str(config.PROJECT),
-    str(config.PROJECT / "README.md"),
-    "/run/docker.sock",
-    "/var/run/docker.sock",
-    "/run/user",
-    "/run/dbus/system_bus_socket",
-])
+@pytest.mark.parametrize(
+    "path",
+    [
+        str(Path.home()),
+        str(Path.home() / ".claude"),
+        str(Path.home() / ".config" / "task-swarm"),
+        str(Path.home() / ".config"),
+        str(Path.home() / ".local" / "share"),
+        str(Path.home() / ".ssh"),
+        str(Path.home() / ".git-credentials"),
+        str(config.PROJECT),
+        str(config.PROJECT / "README.md"),
+        "/run/docker.sock",
+        "/var/run/docker.sock",
+        "/run/user",
+        "/run/dbus/system_bus_socket",
+    ],
+)
 async def test_hidden_paths(sb, path):
     res = await sh(sb, f"ls -la {path!r} 2>&1")
     assert res.exit_code != 0, f"{path} is visible:\n{res.output}"
@@ -249,7 +283,9 @@ def _host_lan_addresses() -> list[str]:
 
 
 def _default_gateway() -> str | None:
-    out = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True).stdout
+    out = subprocess.run(
+        ["ip", "-4", "route", "show", "default"], capture_output=True, text=True
+    ).stdout
     parts = out.split()
     return parts[2] if len(parts) > 2 else None
 
@@ -269,8 +305,11 @@ async def test_lan_reachable_only_when_the_block_is_off(sb_lan_open):
     if not gw:
         pytest.skip("no default gateway")
     res = await sh(sb, f"curl -s -m 5 -o /dev/null -w '%{{http_code}}' http://{gw}/ 2>&1")
-    host = subprocess.run(["curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", f"http://{gw}/"],
-                          capture_output=True, text=True).stdout
+    host = subprocess.run(
+        ["curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", f"http://{gw}/"],
+        capture_output=True,
+        text=True,
+    ).stdout
     assert res.output.strip() == host.strip()
 
 
@@ -294,7 +333,10 @@ async def test_host_loopback_only_allowed_ports(sb):
     res = await sh(sb, "timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/11434' 2>&1")
     assert res.exit_code != 0
     if _port_open(config.SEARXNG_PORT):
-        res = await sh(sb, f"curl -s -m 5 -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{config.SEARXNG_PORT}/")
+        res = await sh(
+            sb,
+            f"curl -s -m 5 -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{config.SEARXNG_PORT}/",
+        )
         assert res.output.strip() == "200"
 
 
@@ -302,9 +344,13 @@ async def test_cannot_change_firewall(sb_lan_blocked):
     sb = sb_lan_blocked
     res = await sh(sb, "nft flush ruleset 2>&1")
     assert res.exit_code != 0
-    res = await sh(sb, "unshare -rn nft list ruleset 2>&1; timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/53' 2>&1")
+    res = await sh(
+        sb, "unshare -rn nft list ruleset 2>&1; timeout 5 bash -c 'echo > /dev/tcp/1.1.1.1/53' 2>&1"
+    )
     # a new netns from inside has no network at all; the real one keeps its rules
-    res = await sh(sb, f"timeout 5 bash -c 'echo > /dev/tcp/{_default_gateway() or '192.168.1.1'}/80' 2>&1")
+    res = await sh(
+        sb, f"timeout 5 bash -c 'echo > /dev/tcp/{_default_gateway() or '192.168.1.1'}/80' 2>&1"
+    )
     assert res.exit_code != 0
 
 
@@ -326,7 +372,9 @@ async def test_memory_limit(run_cfg):
     try:
         # The marker is built at run time: when the kernel kills python, bash prints the
         # command line, which must not contain it.
-        res = await box.run("python3 -c \"x = bytearray(1600 * 1024 * 1024); print('allo' + 'cated')\"", 60)
+        res = await box.run(
+            "python3 -c \"x = bytearray(1600 * 1024 * 1024); print('allo' + 'cated')\"", 60
+        )
         assert "allocated" not in res.output
     finally:
         await box.close()
