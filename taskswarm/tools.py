@@ -10,34 +10,38 @@ from __future__ import annotations
 _TASK = {
     "type": "object",
     "properties": {
-        "id": {"type": "string", "description": "Short name, e.g. `prices-eu`: a-z, 0-9 and -, starting with a letter."},
+        "id": {
+            "type": "string",
+            "description": "Short name, e.g. `prices-eu`: a-z, 0-9 and -, starting with a letter.",
+        },
         "title": {"type": "string"},
         "brief": {
             "type": "string",
             "description": "All the worker will know. What to produce, what is already known or ruled out, which "
-                           "store collections or files the output goes to, and what is out of scope.",
+            "store collections or files the output goes to, and what is out of scope.",
         },
         "verify": {
             "type": "string",
             "description": "How a reviewer who hasn't seen the work checks it: what to open, sample, re-run or count.",
         },
         "blocked_by": {
-            "type": "array", "items": {"type": "string"},
+            "type": "array",
+            "items": {"type": "string"},
             "description": "Tasks that must pass review first. Their reports are handed to this task's worker.",
         },
         "model": {
             "type": "string",
             "description": "Optional: the model this task's worker and reviewer run on, by its short name "
-                           "(`haiku`, `sonnet`, ...). Leave it out for the run's default. It can be at most your "
-                           "own model, and a stronger model costs many times more per call: see Limits.",
+            "(`haiku`, `sonnet`, ...). Leave it out for the run's default. It can be at most your "
+            "own model, and a stronger model costs many times more per call: see Limits.",
         },
         "checkpoint": {
             "type": "string",
             "description": "Only for a task that tests something the tasks blocked by it rest on and that is not "
-                           "yet known to work: an estimate, a method, a source. Write it as a question with a yes or "
-                           "no answer (\"Can a shop's revenue be estimated from its listing better than a plain "
-                           "guess?\"). The reviewer answers it, and the tasks blocked by this one wait until you "
-                           "have read the result and ruled with `decide`: go on, or change the plan first.",
+            "yet known to work: an estimate, a method, a source. Write it as a question with a yes or "
+            "no answer (\"Can a shop's revenue be estimated from its listing better than a plain "
+            'guess?"). The reviewer answers it, and the tasks blocked by this one wait until you '
+            "have read the result and ruled with `decide`: go on, or change the plan first.",
         },
     },
     "required": ["id", "title", "brief", "verify"],
@@ -57,11 +61,14 @@ TOOLS = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "goal": {"type": "string", "description": "What the finished work is, in a sentence or two."},
+                "goal": {
+                    "type": "string",
+                    "description": "What the finished work is, in a sentence or two.",
+                },
                 "done_when": {
                     "type": "string",
                     "description": "What a reviewer holding only the deliverable and the store checks to decide the "
-                                   "goal is met.",
+                    "goal is met.",
                 },
                 "collections": {
                     "type": "object",
@@ -75,7 +82,11 @@ TOOLS = [
                     ),
                 },
                 "tasks": {"type": "array", "items": _TASK},
-                "cancel": {"type": "array", "items": {"type": "string"}, "description": "Ids of tasks to cancel."},
+                "cancel": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Ids of tasks to cancel.",
+                },
             },
         },
     },
@@ -105,8 +116,14 @@ TOOLS = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "channel": {"type": "string", "description": "The theme, e.g. `github-api`: a-z, 0-9 and -."},
-                "text": {"type": "string", "description": "Brief: one or two sentences is usually enough."},
+                "channel": {
+                    "type": "string",
+                    "description": "The theme, e.g. `github-api`: a-z, 0-9 and -.",
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Brief: one or two sentences is usually enough.",
+                },
             },
             "required": ["channel", "text"],
         },
@@ -140,13 +157,21 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "collection": {"type": "string"},
-                "ids": {"type": "array", "items": {"type": "integer"},
-                        "description": "The `_id` of each record, as stored."},
-                "where": {"type": "object",
-                          "description": "Field values a record must have, all of them, e.g. {\"shop\": \"Acme\"}. "
-                                         "Stamps work too: {\"_task\": \"prices\"}."},
+                "ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "The `_id` of each record, as stored.",
+                },
+                "where": {
+                    "type": "object",
+                    "description": 'Field values a record must have, all of them, e.g. {"shop": "Acme"}. '
+                    'Stamps work too: {"_task": "prices"}.',
+                },
                 "reason": {"type": "string", "description": "Why, in a sentence. It is logged."},
-                "set": {"type": "object", "description": "Field -> new value. null removes an optional field."},
+                "set": {
+                    "type": "object",
+                    "description": "Field -> new value. null removes an optional field.",
+                },
             },
             "required": ["collection", "set", "reason"],
         },
@@ -161,11 +186,16 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "collection": {"type": "string"},
-                "ids": {"type": "array", "items": {"type": "integer"},
-                        "description": "The `_id` of each record, as stored."},
-                "where": {"type": "object",
-                          "description": "Field values a record must have, all of them, e.g. {\"shop\": \"Acme\"}. "
-                                         "Stamps work too: {\"_task\": \"prices\"}."},
+                "ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "The `_id` of each record, as stored.",
+                },
+                "where": {
+                    "type": "object",
+                    "description": 'Field values a record must have, all of them, e.g. {"shop": "Acme"}. '
+                    'Stamps work too: {"_task": "prices"}.',
+                },
                 "reason": {"type": "string", "description": "Why, in a sentence. It is logged."},
             },
             "required": ["collection", "reason"],
@@ -183,13 +213,13 @@ TOOLS = [
                 "summary": {
                     "type": "string",
                     "description": "The result first, then what the lead needs to know to use it: where the output "
-                                   "is and what is uncertain.",
+                    "is and what is uncertain.",
                 },
                 "not_done": {
                     "type": "string",
                     "description": "Each thing the brief or `verify` asks for that you are not delivering, and why "
-                                   "it could not be done: what you tried and what stopped you. Leave it out when "
-                                   "everything asked for is delivered.",
+                    "it could not be done: what you tried and what stopped you. Leave it out when "
+                    "everything asked for is delivered.",
                 },
                 "how": {"type": "string", "description": "Optional, brief: how you went about it."},
             },
@@ -212,17 +242,17 @@ TOOLS = [
                 "accept": {
                     "type": "boolean",
                     "description": "true: the task is done as delivered; what is missing stays recorded on it and "
-                                   "is shown to the tasks that build on it and to the final reviewer. false: the "
-                                   "worker continues, under what you say in `note`.",
+                    "is shown to the tasks that build on it and to the final reviewer. false: the "
+                    "worker continues, under what you say in `note`.",
                 },
                 "note": {
                     "type": "string",
                     "description": "With accept false, required: what the worker should do instead (a smaller "
-                                   "target, another source, a different method). It is recorded on the task as your "
-                                   "decision and the next reviewer checks the work against it. With accept true, "
-                                   "optional: why what exists is enough. For a checkpoint it is required: your "
-                                   "ruling, which is what the tasks blocked by it are told. Say why the plan stands, "
-                                   "or how you changed it (change it with `plan` first).",
+                    "target, another source, a different method). It is recorded on the task as your "
+                    "decision and the next reviewer checks the work against it. With accept true, "
+                    "optional: why what exists is enough. For a checkpoint it is required: your "
+                    "ruling, which is what the tasks blocked by it are told. Say why the plan stands, "
+                    "or how you changed it (change it with `plan` first).",
                 },
             },
             "required": ["task", "accept"],
@@ -238,26 +268,26 @@ TOOLS = [
                     "type": "string",
                     "enum": ["pass", "partial", "fail"],
                     "description": "pass: it meets what was asked. fail: something is wrong, or missing and within "
-                                   "the worker's reach; it goes back to be fixed. partial: what was delivered is "
-                                   "right, but something asked for is missing and trying again would not get it; "
-                                   "whoever owns the work decides what happens next.",
+                    "the worker's reach; it goes back to be fixed. partial: what was delivered is "
+                    "right, but something asked for is missing and trying again would not get it; "
+                    "whoever owns the work decides what happens next.",
                 },
                 "findings": {
                     "type": "string",
                     "description": "What you checked and how. With fail: each problem, specific enough to fix "
-                                   "without asking you.",
+                    "without asking you.",
                 },
                 "missing": {
                     "type": "string",
                     "description": "With partial only: each thing asked for that is not delivered, and what you did "
-                                   "to check that it can't be.",
+                    "to check that it can't be.",
                 },
                 "holds": {
                     "type": "string",
                     "enum": ["yes", "no", "unclear"],
                     "description": "Only when the task is a checkpoint, with pass or partial: your answer to the "
-                                   "checkpoint's question, from the result. Work that is correct and shows the "
-                                   "answer is no still passes, with `no` here.",
+                    "checkpoint's question, from the result. Work that is correct and shows the "
+                    "answer is no still passes, with `no` here.",
                 },
             },
             "required": ["result", "findings"],
@@ -273,7 +303,10 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "The deliverable file, in your folder."},
-                "summary": {"type": "string", "description": "A few lines for the user: what was found and its limits."},
+                "summary": {
+                    "type": "string",
+                    "description": "A few lines for the user: what was found and its limits.",
+                },
             },
             "required": ["path", "summary"],
         },
@@ -282,9 +315,27 @@ TOOLS = [
 
 ALLOWED = {
     "planner": {"bash", "plan"},
-    "lead": {"bash", "plan", "decide", "send_message", "post", "store_write", "store_update", "store_delete",
-             "finish"},
-    "worker": {"bash", "plan", "decide", "send_message", "post", "store_write", "store_update", "store_delete",
-               "report"},
+    "lead": {
+        "bash",
+        "plan",
+        "decide",
+        "send_message",
+        "post",
+        "store_write",
+        "store_update",
+        "store_delete",
+        "finish",
+    },
+    "worker": {
+        "bash",
+        "plan",
+        "decide",
+        "send_message",
+        "post",
+        "store_write",
+        "store_update",
+        "store_delete",
+        "report",
+    },
     "reviewer": {"bash", "send_message", "post", "verdict"},
 }

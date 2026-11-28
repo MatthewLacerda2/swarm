@@ -52,7 +52,7 @@ def _news(run: Run, agent: str) -> list[str]:
 class _Box:
     """The agent's sandbox, started on the first command."""
 
-    def __init__(self, run: Run, agent: str):
+    def __init__(self, run: Run, agent: str) -> None:
         self.run, self.agent = run, agent
         self.box: sandbox.Sandbox | None = None
 
@@ -61,7 +61,9 @@ class _Box:
             await self.close()
             work_dir(self.run, self.agent)
             (self.run.cfg.run_dir / "outputs" / self.agent).mkdir(parents=True, exist_ok=True)
-            self.box = sandbox.Sandbox(sandbox.agent_spec(self.run.cfg, self.agent, self.run.search_port))
+            self.box = sandbox.Sandbox(
+                sandbox.agent_spec(self.run.cfg, self.agent, self.run.search_port)
+            )
             await self.box.start()
         return self.box
 
@@ -112,8 +114,11 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
     est += sum(llm.estimate_tokens(p) for p in parts)
 
     if est >= cfg.compaction_trigger and messages:
-        if content[0].get("type") == "tool_result":      # close the open tool calls before summarizing
-            closing = {"role": "user", "content": [b for b in content if b.get("type") == "tool_result"]}
+        if content[0].get("type") == "tool_result":  # close the open tool calls before summarizing
+            closing: dict = {
+                "role": "user",
+                "content": [b for b in content if b.get("type") == "tool_result"],
+            }
             messages.append(closing)
             db.add_message(agent, "user", closing["content"])
             content = [b for b in content if b.get("type") != "tool_result"]
@@ -126,14 +131,19 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
     db.add_message(agent, "user", content)
 
     nudges = cut_off = calls = 0
-    limit = cfg.plan_max_calls if role == "planner" else cfg.max_calls      # for this assignment; a hard stop
+    limit = (
+        cfg.plan_max_calls if role == "planner" else cfg.max_calls
+    )  # for this assignment; a hard stop
     seq = db.one("SELECT COUNT(*) AS n FROM commands WHERE agent = ?", (agent,))["n"]
     while True:
         if est >= cfg.compaction_trigger:
             messages, est = await _compact(run, agent, messages, est)
             if messages is None:
                 return Outcome("failed", reason="context")
-            note = {"role": "user", "content": [_text_block(prompts.compacted_note(agent, role))]}
+            note: dict = {
+                "role": "user",
+                "content": [_text_block(prompts.compacted_note(agent, role))],
+            }
             messages.append(note)
             db.add_message(agent, "user", note["content"])
         if est > cfg.refuse_above:
@@ -148,7 +158,11 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             return Outcome("failed", reason=why)
         calls += 1
         mark = config.notice_mark(100 * (calls - 1) / limit, 100 * calls / limit)
-        running_low = [prompts.calls_notice(role, calls, limit, mark)] if mark and calls < limit and not closed else []
+        running_low = (
+            [prompts.calls_notice(role, calls, limit, mark)]
+            if mark and calls < limit and not closed
+            else []
+        )
         messages.append({"role": "assistant", "content": resp.content})
         db.add_message(agent, "assistant", resp.content)
         est = resp.usage.prompt_tokens + resp.usage.output_tokens
@@ -164,16 +178,23 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             if resp.stop_reason == "max_tokens" and cut_off < 2:
                 # All thinking, no action: say so instead of ending the turn silently.
                 cut_off += 1
-                note = (f"Your reply hit the {cfg.max_tokens:,}-token limit before you did anything. "
-                        "Think in smaller steps and act sooner.")
+                note = (
+                    f"Your reply hit the {cfg.max_tokens:,}-token limit before you did anything. "
+                    "Think in smaller steps and act sooner."
+                )
             # Ending a turn is how the lead waits, and how a worker waits for its sub-team.
-            may_wait = role == "lead" or closed or (
-                role == "worker" and any(t["status"] in OPEN for t in db.children(agent)))
+            may_wait = (
+                role == "lead"
+                or closed
+                or (role == "worker" and any(t["status"] in OPEN for t in db.children(agent)))
+            )
             if note is None and not may_wait and nudges < 2:
                 nudges += 1
                 tool = {"worker": "report", "reviewer": "verdict", "planner": "plan"}[role]
-                note = (f"You ended your turn without handing in. Carry on, and call `{tool}` when you are done; "
-                        "if you can't finish, hand in anyway and say why.")
+                note = (
+                    f"You ended your turn without handing in. Carry on, and call `{tool}` when you are done; "
+                    "if you can't finish, hand in anyway and say why."
+                )
             mail = _mail(run, agent)
             if note is None and not mail:
                 if may_wait:
@@ -191,18 +212,28 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         outcome: Outcome | None = None
         for tu in tool_uses:
             if resp.stop_reason == "max_tokens":
-                out, err = (f"Not run: your reply hit the {cfg.max_tokens:,}-token limit and was cut off. "
-                            "Write long files in several smaller commands."), True
+                out, err = (
+                    (
+                        f"Not run: your reply hit the {cfg.max_tokens:,}-token limit and was cut off. "
+                        "Write long files in several smaller commands."
+                    ),
+                    True,
+                )
             elif outcome is not None:
                 out, err = "Not run: you had already handed in.", True
             elif tu["name"] == "bash":
                 seq += 1
                 out, err = await _execute(run, agent, seq, box, tu, per_output)
             else:
-                out, err, outcome = await handlers.handle(run, agent, closed, tu["name"], tu.get("input"))
+                out, err, outcome = await handlers.handle(
+                    run, agent, closed, tu["name"], tu.get("input")
+                )
             results.append(_tool_result(tu["id"], out, err))
-        blocks = results + ([] if outcome else
-                            [_text_block(t) for t in running_low + _mail(run, agent) + _news(run, agent)])
+        blocks = results + (
+            []
+            if outcome
+            else [_text_block(t) for t in running_low + _mail(run, agent) + _news(run, agent)]
+        )
         messages.append({"role": "user", "content": blocks})
         db.add_message(agent, "user", blocks)
         est += sum(llm.estimate_tokens(b.get("content") or b.get("text") or "") for b in blocks)
@@ -223,25 +254,33 @@ def _waiting_command(run: Run, agent: str, cmd: str) -> str | None:
     open_tasks = plan.moving(run, None if agent == "lead" else agent)
     if not open_tasks:
         return None
-    return (f"Not run: this command sleeps {max(waits):g} seconds while you have tasks open ({', '.join(open_tasks)}). "
-            "End your turn instead: you are woken the moment one of them settles, and a sleeping command can't be.")
+    return (
+        f"Not run: this command sleeps {max(waits):g} seconds while you have tasks open ({', '.join(open_tasks)}). "
+        "End your turn instead: you are woken the moment one of them settles, and a sleeping command can't be."
+    )
 
 
 def _save_est(run: Run, agent: str, est: int) -> None:
     run.db.execute("UPDATE agents SET context_est = ? WHERE id = ?", (est, agent))
 
 
-async def _call(run: Run, agent: str, messages: list[dict], est: int) -> tuple[llm.LLMResponse | None, str]:
+async def _call(
+    run: Run, agent: str, messages: list[dict], est: int
+) -> tuple[llm.LLMResponse | None, str]:
     """One sampling call under the budget and the concurrency limit: (response, "") or (None, why not)."""
     model, effort, long_cache = run.call_settings(agent)
-    res = run.budget.reserve(agent, llm.worst_case_cost(config.prices(model), est + 2000, run.cfg.max_tokens))
+    res = run.budget.reserve(
+        agent, llm.worst_case_cost(config.prices(model), est + 2000, run.cfg.max_tokens)
+    )
     if isinstance(res, str):
         run.db.event(agent, "stopped", {"reason": res})
         run.wake.set()
         return None, res
     try:
         async with run.semaphore:
-            resp = await run.llm.sample(run.system, messages, run.cfg.max_tokens, model, effort, long_cache)
+            resp = await run.llm.sample(
+                run.system, messages, run.cfg.max_tokens, model, effort, long_cache
+            )
     except asyncio.CancelledError:
         run.budget.release(res)
         raise
@@ -252,7 +291,7 @@ async def _call(run: Run, agent: str, messages: list[dict], est: int) -> tuple[l
     before = run.budget.percent
     run.budget.settle(res, resp.usage.cost)
     if config.notice_mark(before, run.budget.percent):
-        run.wake.set()                  # a budget mark was passed: those who are told hear it now
+        run.wake.set()  # a budget mark was passed: those who are told hear it now
     _record_usage(run, agent, resp)
     return resp, ""
 
@@ -263,26 +302,43 @@ def _record_usage(run: Run, agent: str, resp: llm.LLMResponse) -> None:
         "INSERT INTO usage(agent, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens,"
         " prompt_tokens, compaction, cost, latency, stop_reason, raw, created)"
         " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (agent, u.input_tokens, u.cache_write_tokens, u.cache_read_tokens, u.output_tokens,
-         u.prompt_tokens, int(u.compaction), u.cost, resp.latency, resp.stop_reason,
-         json.dumps(resp.raw_usage), time.time()),
+        (
+            agent,
+            u.input_tokens,
+            u.cache_write_tokens,
+            u.cache_read_tokens,
+            u.output_tokens,
+            u.prompt_tokens,
+            int(u.compaction),
+            u.cost,
+            resp.latency,
+            resp.stop_reason,
+            json.dumps(resp.raw_usage),
+            time.time(),
+        ),
     )
 
 
-async def _compact(run: Run, agent: str, messages: list[dict], est: int):
+async def _compact(
+    run: Run, agent: str, messages: list[dict], est: int
+) -> tuple[list[dict] | None, int]:
     """On-demand compaction. Returns (new history, estimate), or (None, est) if the agent must stop."""
     if est > run.cfg.refuse_above:
         run.db.event(agent, "stopped", {"reason": "context", "estimate": est})
         return None, est
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
-        res = run.budget.reserve(agent, llm.worst_case_cost(config.prices(model), est, run.cfg.max_tokens))
+        res = run.budget.reserve(
+            agent, llm.worst_case_cost(config.prices(model), est, run.cfg.max_tokens)
+        )
         if isinstance(res, str):
             run.db.event(agent, "stopped", {"reason": res})
             return None, est
         try:
             async with run.semaphore:
-                resp = await run.llm.compact(run.system, messages, run.cfg.max_tokens, model, effort, long_cache)
+                resp = await run.llm.compact(
+                    run.system, messages, run.cfg.max_tokens, model, effort, long_cache
+                )
         except asyncio.CancelledError:
             run.budget.release(res)
             raise
@@ -293,18 +349,26 @@ async def _compact(run: Run, agent: str, messages: list[dict], est: int):
         run.budget.settle(res, resp.usage.cost)
         _record_usage(run, agent, resp)
         blocks = resp.content
-        if resp.stop_reason == "compaction" and len(blocks) == 1 and blocks[0].get("type") == "compaction":
+        if (
+            resp.stop_reason == "compaction"
+            and len(blocks) == 1
+            and blocks[0].get("type") == "compaction"
+        ):
             run.db.add_message(agent, "assistant", blocks, kind="compaction")
             run.db.event(agent, "compacted", {"before": est})
             new_est = llm.estimate_tokens(blocks[0].get("content") or "") + 4000
             _save_est(run, agent, new_est)
             return [{"role": "assistant", "content": blocks}], new_est
-        run.db.event(agent, "compaction_error", {"attempt": attempt, "stop_reason": resp.stop_reason})
+        run.db.event(
+            agent, "compaction_error", {"attempt": attempt, "stop_reason": resp.stop_reason}
+        )
     run.db.event(agent, "stopped", {"reason": "compaction_failed", "estimate": est})
     return None, est
 
 
-async def _execute(run: Run, agent: str, seq: int, box: _Box, tool_use: dict, max_chars: int) -> tuple[str, bool]:
+async def _execute(
+    run: Run, agent: str, seq: int, box: _Box, tool_use: dict, max_chars: int
+) -> tuple[str, bool]:
     """Run one bash tool call. Returns (text for the model, is_error)."""
     inp = tool_use.get("input") or {}
     if inp.get("restart"):
@@ -328,21 +392,34 @@ async def _execute(run: Run, agent: str, seq: int, box: _Box, tool_use: dict, ma
     run.db.execute(
         "INSERT INTO commands(agent, cmd, exit_code, seconds, output_bytes, output_path, timed_out, created)"
         " VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-        (agent, cmd, res.exit_code, seconds, res.total_bytes, str(out_path), int(res.timed_out), time.time()),
+        (
+            agent,
+            cmd,
+            res.exit_code,
+            seconds,
+            res.total_bytes,
+            str(out_path),
+            int(res.timed_out),
+            time.time(),
+        ),
     )
 
     text = res.output
     parts = []
     if len(text) > max_chars:
-        parts.append(f"[output cut: last {max_chars:,} of {len(text):,} characters; full output in {inside_path}]")
+        parts.append(
+            f"[output cut: last {max_chars:,} of {len(text):,} characters; full output in {inside_path}]"
+        )
         text = text[-max_chars:]
     if res.dropped_bytes:
         parts.append(f"[{res.dropped_bytes:,} bytes from the middle of the output were not kept]")
     parts.append(text)
     is_error = False
     if res.timed_out:
-        parts.append(f"[timed out after {run.cfg.command_timeout} s: the terminal was restarted, so "
-                     "running processes, the current directory and variables were lost]")
+        parts.append(
+            f"[timed out after {run.cfg.command_timeout} s: the terminal was restarted, so "
+            "running processes, the current directory and variables were lost]"
+        )
         is_error = True
         run.db.event(agent, "command_timeout", {"cmd": cmd[:500]})
     elif res.sandbox_died:

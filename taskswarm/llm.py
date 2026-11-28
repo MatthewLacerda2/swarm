@@ -19,10 +19,13 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, Unpack
 
 from . import config
 from .tools import TOOLS
+
+if TYPE_CHECKING:
+    from .db import DB
 
 BETAS = ["compact-2026-09-04"]
 CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
@@ -38,7 +41,7 @@ class CallUsage:
     cache_write_tokens: int = 0
     cache_read_tokens: int = 0
     output_tokens: int = 0
-    prompt_tokens: int = 0          # size of the context the model saw (last message iteration)
+    prompt_tokens: int = 0  # size of the context the model saw (last message iteration)
     compaction: bool = False
     cost: float = 0.0
 
@@ -46,9 +49,17 @@ class CallUsage:
 def _iteration_cost(p: config.Prices, inp: int, cw5: int, cw1: int, cr: int, out: int) -> float:
     prompt = inp + cw5 + cw1 + cr
     mult = p.long_multiplier if prompt > p.long_prompt else 1
-    return mult * (
-        inp * p.input + cw5 * p.cache_write_5m + cw1 * p.cache_write_1h + cr * p.cache_read + out * p.output
-    ) / 1_000_000
+    return (
+        mult
+        * (
+            inp * p.input
+            + cw5 * p.cache_write_5m
+            + cw1 * p.cache_write_1h
+            + cr * p.cache_read
+            + out * p.output
+        )
+        / 1_000_000
+    )
 
 
 def _cache_split(u: dict) -> tuple[int, int]:
@@ -56,7 +67,9 @@ def _cache_split(u: dict) -> tuple[int, int]:
     total = u.get("cache_creation_input_tokens") or 0
     cc = u.get("cache_creation") or {}
     if cc:
-        return cc.get("ephemeral_5m_input_tokens", 0) or 0, cc.get("ephemeral_1h_input_tokens", 0) or 0
+        return cc.get("ephemeral_5m_input_tokens", 0) or 0, cc.get(
+            "ephemeral_1h_input_tokens", 0
+        ) or 0
     return 0, total  # we only ever ask for 1h; price conservatively
 
 
@@ -110,7 +123,7 @@ class Budget:
     spending past the hard stop. Nothing here awaits, so no lock is needed.
     """
 
-    def __init__(self, db, cfg: config.RunConfig):
+    def __init__(self, db: DB, cfg: config.RunConfig) -> None:
         self.db = db
         self.cfg = cfg
         self.hard_stop = cfg.hard_stop
@@ -128,7 +141,9 @@ class Budget:
         return self.spent >= self.cfg.run_budget
 
     def agent_limit(self, agent: str) -> float:
-        return {"lead": self.cfg.lead_budget, "planner": self.cfg.planner_budget}.get(agent, self.cfg.agent_budget)
+        return {"lead": self.cfg.lead_budget, "planner": self.cfg.planner_budget}.get(
+            agent, self.cfg.agent_budget
+        )
 
     def agent_left(self, agent: str) -> float:
         return self.agent_limit(agent) - self.agent_spent.get(agent, 0.0)
@@ -163,7 +178,10 @@ class Budget:
         self.reserved -= res.amount
         self.spent += actual
         self.agent_spent[res.agent] = self.agent_spent.get(res.agent, 0.0) + actual
-        self.db.execute("UPDATE agents SET spent = spent + ?, calls = calls + 1 WHERE id = ?", (actual, res.agent))
+        self.db.execute(
+            "UPDATE agents SET spent = spent + ?, calls = calls + 1 WHERE id = ?",
+            (actual, res.agent),
+        )
 
     def release(self, res: Reservation) -> None:
         self.reserved -= res.amount
@@ -190,24 +208,54 @@ class LLMResponse:
 
 
 class LLM(Protocol):
-    async def sample(self, system: list[dict], messages: list[dict], max_tokens: int, model: str,
-                     effort: str = "medium", long_cache: bool = True) -> LLMResponse: ...
-    async def compact(self, system: list[dict], messages: list[dict], max_tokens: int, model: str,
-                      effort: str = "medium", long_cache: bool = True) -> LLMResponse: ...
+    async def sample(
+        self,
+        system: list[dict],
+        messages: list[dict],
+        max_tokens: int,
+        model: str,
+        effort: str = "medium",
+        long_cache: bool = True,
+    ) -> LLMResponse: ...
+    async def compact(
+        self,
+        system: list[dict],
+        messages: list[dict],
+        max_tokens: int,
+        model: str,
+        effort: str = "medium",
+        long_cache: bool = True,
+    ) -> LLMResponse: ...
 
 
 def system_blocks(text: str) -> list[dict]:
     return [{"type": "text", "text": text, "cache_control": CACHE_1H}]
 
 
+class _StreamArgs(TypedDict):
+    """What `sample` and `compact` add to a request."""
+
+    messages: list[dict]
+    max_tokens: int
+    compaction: NotRequired[dict]
+
+
 class AnthropicLLM:
-    def __init__(self, api_key: str, max_retries: int = 8):
+    def __init__(self, api_key: str, max_retries: int = 8) -> None:
         import anthropic
 
-        self.client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=max_retries, timeout=600)
+        self.client = anthropic.AsyncAnthropic(
+            api_key=api_key, max_retries=max_retries, timeout=600
+        )
 
-    async def _stream(self, model: str, effort: str, long_cache: bool, system: list[dict],
-                      **kwargs: Any) -> LLMResponse:
+    async def _stream(
+        self,
+        model: str,
+        effort: str,
+        long_cache: bool,
+        system: list[dict],
+        **kwargs: Unpack[_StreamArgs],
+    ) -> LLMResponse:
         cache = CACHE_1H if long_cache else CACHE_5M
         t0 = time.monotonic()
         async with self.client.beta.messages.stream(
@@ -230,16 +278,39 @@ class AnthropicLLM:
             latency=time.monotonic() - t0,
         )
 
-    async def sample(self, system: list[dict], messages: list[dict], max_tokens: int, model: str,
-                     effort: str = "medium", long_cache: bool = True) -> LLMResponse:
-        return await self._stream(model, effort, long_cache, system, messages=messages, max_tokens=max_tokens)
+    async def sample(
+        self,
+        system: list[dict],
+        messages: list[dict],
+        max_tokens: int,
+        model: str,
+        effort: str = "medium",
+        long_cache: bool = True,
+    ) -> LLMResponse:
+        return await self._stream(
+            model, effort, long_cache, system, messages=messages, max_tokens=max_tokens
+        )
 
-    async def compact(self, system: list[dict], messages: list[dict], max_tokens: int, model: str,
-                      effort: str = "medium", long_cache: bool = True) -> LLMResponse:
+    async def compact(
+        self,
+        system: list[dict],
+        messages: list[dict],
+        max_tokens: int,
+        model: str,
+        effort: str = "medium",
+        long_cache: bool = True,
+    ) -> LLMResponse:
         # The summarizer reads the history from the agent's cache, which costs about a
         # fifth of sending it uncached.
-        return await self._stream(model, effort, long_cache, system, messages=messages, max_tokens=max_tokens,
-                                  compaction={"type": "summarize"})
+        return await self._stream(
+            model,
+            effort,
+            long_cache,
+            system,
+            messages=messages,
+            max_tokens=max_tokens,
+            compaction={"type": "summarize"},
+        )
 
 
 def estimate_tokens(text: str) -> int:

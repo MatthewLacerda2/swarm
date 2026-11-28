@@ -10,7 +10,11 @@ import json
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Literal
+
+# A value json.dumps can write and json.loads gives back.
+type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -122,7 +126,7 @@ OPEN = ("pending", "running", "reviewing", "partial", "held")
 
 
 class DB:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
@@ -134,10 +138,14 @@ class DB:
         for column in ("parent", "decisions", "gaps", "reviewer", "checkpoint", "holds", "model"):
             if column not in have:
                 self.conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
-        if "fails" not in have:      # until then every review that didn't pass sent the work back
+        if "fails" not in have:  # until then every review that didn't pass sent the work back
             self.conn.execute("ALTER TABLE tasks ADD COLUMN fails INTEGER NOT NULL DEFAULT 0")
-            self.conn.execute("UPDATE tasks SET fails = MAX(0, attempts - (status IN ('reviewing', 'done')))")
-        if "asked" not in have:      # until then every report had its own reviewer, named after the report
+            self.conn.execute(
+                "UPDATE tasks SET fails = MAX(0, attempts - (status IN ('reviewing', 'done')))"
+            )
+        if (
+            "asked" not in have
+        ):  # until then every report had its own reviewer, named after the report
             self.conn.execute("ALTER TABLE tasks ADD COLUMN asked INTEGER NOT NULL DEFAULT 0")
             self.conn.execute("UPDATE tasks SET asked = attempts")
         if "seen_post" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(agents)")}:
@@ -154,16 +162,17 @@ class DB:
     def all(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
         return self.conn.execute(sql, params).fetchall()
 
-    def transaction(self):
+    def transaction(self) -> _Tx:
         return _Tx(self.conn)
 
     # --- meta ----------------------------------------------------------------------
 
-    def get_meta(self, key: str, default: Any = None) -> Any:
+    # Any, as from json.loads: what a key holds is up to the code that set it.
+    def get_meta(self, key: str, default: Json = None) -> Any:  # noqa: ANN401
         row = self.one("SELECT value FROM meta WHERE key = ?", (key,))
         return default if row is None else json.loads(row["value"])
 
-    def set_meta(self, key: str, value: Any) -> None:
+    def set_meta(self, key: str, value: Json) -> None:
         self.execute(
             "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, json.dumps(value)),
@@ -173,7 +182,8 @@ class DB:
 
     def add_agent(self, agent_id: str, role: str, task: str | None = None) -> None:
         self.execute(
-            "INSERT INTO agents(id, role, task, created) VALUES(?, ?, ?, ?)", (agent_id, role, task, time.time())
+            "INSERT INTO agents(id, role, task, created) VALUES(?, ?, ?, ?)",
+            (agent_id, role, task, time.time()),
         )
         self.event(agent_id, "created", {"role": role, "task": task})
 
@@ -185,7 +195,9 @@ class DB:
 
     # --- messages ------------------------------------------------------------------
 
-    def add_message(self, agent: str, role: str, content: Any, kind: str = "normal") -> None:
+    def add_message(
+        self, agent: str, role: str, content: str | list[dict], kind: str = "normal"
+    ) -> None:
         self.execute(
             "INSERT INTO messages(agent, role, kind, content, created) VALUES(?, ?, ?, ?, ?)",
             (agent, role, kind, json.dumps(content, ensure_ascii=False), time.time()),
@@ -198,7 +210,8 @@ class DB:
         )
         start = last["id"] if last and last["id"] is not None else 0
         rows = self.all(
-            "SELECT role, content FROM messages WHERE agent = ? AND id >= ? ORDER BY id", (agent, start)
+            "SELECT role, content FROM messages WHERE agent = ? AND id >= ? ORDER BY id",
+            (agent, start),
         )
         return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
 
@@ -210,9 +223,12 @@ class DB:
     def task(self, task_id: str) -> sqlite3.Row | None:
         return self.one("SELECT * FROM tasks WHERE id = ?", (task_id,))
 
-    def update_task(self, task_id: str, **fields: Any) -> None:
+    def update_task(self, task_id: str, **fields: str | int | float | None) -> None:
         sets = ", ".join(f"{k} = ?" for k in fields)
-        self.execute(f"UPDATE tasks SET {sets}, updated = ? WHERE id = ?", (*fields.values(), time.time(), task_id))
+        self.execute(
+            f"UPDATE tasks SET {sets}, updated = ? WHERE id = ?",
+            (*fields.values(), time.time(), task_id),
+        )
 
     def children(self, parent: str | None) -> list[sqlite3.Row]:
         """The tasks one owner planned: the lead's (parent None) or a worker's sub-tasks."""
@@ -223,8 +239,10 @@ class DB:
 
     def tree_spent(self, root: str) -> float:
         """Spent by a top-level task, its reviewers and everything under it."""
-        row = self.one("SELECT COALESCE(SUM(spent), 0) AS s FROM agents WHERE task = ? OR task LIKE ?",
-                       (root, root + ".%"))
+        row = self.one(
+            "SELECT COALESCE(SUM(spent), 0) AS s FROM agents WHERE task = ? OR task LIKE ?",
+            (root, root + ".%"),
+        )
         return float(row["s"])
 
     # --- inbox ---------------------------------------------------------------------
@@ -236,9 +254,14 @@ class DB:
         )
 
     def take_inbox(self, agent: str) -> list[sqlite3.Row]:
-        rows = self.all("SELECT * FROM inbox WHERE to_agent = ? AND delivered = 0 ORDER BY id", (agent,))
+        rows = self.all(
+            "SELECT * FROM inbox WHERE to_agent = ? AND delivered = 0 ORDER BY id", (agent,)
+        )
         if rows:
-            self.execute("UPDATE inbox SET delivered = 1 WHERE to_agent = ? AND id <= ?", (agent, rows[-1]["id"]))
+            self.execute(
+                "UPDATE inbox SET delivered = 1 WHERE to_agent = ? AND id <= ?",
+                (agent, rows[-1]["id"]),
+            )
         return rows
 
     def waiting_mail(self) -> list[str]:
@@ -248,7 +271,7 @@ class DB:
 
     # --- events and spending -------------------------------------------------------
 
-    def event(self, agent: str | None, kind: str, detail: Any = None) -> None:
+    def event(self, agent: str | None, kind: str, detail: dict | str | None = None) -> None:
         self.execute(
             "INSERT INTO events(agent, kind, detail, created) VALUES(?, ?, ?, ?)",
             (agent, kind, json.dumps(detail) if detail is not None else None, time.time()),
@@ -260,13 +283,18 @@ class DB:
 
 
 class _Tx:
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
 
-    def __enter__(self):
+    def __enter__(self) -> sqlite3.Connection:
         self.conn.execute("BEGIN IMMEDIATE")
         return self.conn
 
-    def __exit__(self, exc_type, exc, tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> Literal[False]:
         self.conn.execute("ROLLBACK" if exc_type else "COMMIT")
         return False

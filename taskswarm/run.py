@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import config, llm
 from .db import DB
@@ -22,11 +23,15 @@ class Run:
     system: list[dict]
     store: Store
     semaphore: asyncio.Semaphore
-    wake: asyncio.Event = field(default_factory=asyncio.Event)        # something changed: look again
-    active: set[str] = field(default_factory=set)                     # agents inside a model/command loop now
-    locks: dict[str, asyncio.Lock] = field(default_factory=dict)      # one conversation is never run twice at once
-    mail: dict[str, asyncio.Event] = field(default_factory=dict)      # set when a message for that agent arrives
-    search_port: int = config.SEARXNG_PORT                            # the search gate's, once the run is going
+    wake: asyncio.Event = field(default_factory=asyncio.Event)  # something changed: look again
+    active: set[str] = field(default_factory=set)  # agents inside a model/command loop now
+    locks: dict[str, asyncio.Lock] = field(
+        default_factory=dict
+    )  # one conversation is never run twice at once
+    mail: dict[str, asyncio.Event] = field(
+        default_factory=dict
+    )  # set when a message for that agent arrives
+    search_port: int = config.SEARXNG_PORT  # the search gate's, once the run is going
 
     def send(self, to: str, sender: str, body: str, quiet: bool = False) -> None:
         """Put a message in an agent's inbox. `quiet` waits for its next turn instead of waking it."""
@@ -78,7 +83,10 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
     else:
         cfg = config.RunConfig.from_dict(stored)
     run = Run(
-        cfg=cfg, db=db, budget=llm.Budget(db, cfg), llm=client,
+        cfg=cfg,
+        db=db,
+        budget=llm.Budget(db, cfg),
+        llm=client,
         system=llm.system_blocks(prompts.system_prompt(cfg)),
         store=Store(cfg.run_dir / "store"),
         semaphore=asyncio.Semaphore(cfg.concurrency),
@@ -87,7 +95,7 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
     return run
 
 
-def work_dir(run: Run, agent: str):
+def work_dir(run: Run, agent: str) -> Path:
     path = run.cfg.run_dir / "work" / agent
     path.mkdir(parents=True, exist_ok=True)
     return path

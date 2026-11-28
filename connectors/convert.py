@@ -152,7 +152,7 @@ def cadastur() -> None:
     for row in rows:
         if row[1] is None:
             continue
-        for h, v in zip(header, row):
+        for h, v in zip(header, row, strict=False):
             cols[h].append(None if v is None else str(v))
     con.register("raw", pa.table(cols))
     write(
@@ -194,7 +194,7 @@ def ans() -> None:
                MODALIDADE as modalidade, CIDADE as municipio, UF as uf, CEP as cep,
                REGIAO_DE_COMERCIALIZACAO as regiao_de_comercializacao,
                try_cast(DATA_REGISTRO_ANS as date) as data_registro_ans
-        from {csv(RAW / 'ans-operadoras/Relatorio_cadop.csv')}
+        from {csv(RAW / "ans-operadoras/Relatorio_cadop.csv")}
         """,
         out_dir / "operadoras_2026-11.parquet",
     )
@@ -216,7 +216,7 @@ def ans() -> None:
                    sum(QT_BENEFICIARIO_ATIVO::bigint) as beneficiarios,
                    sum(QT_BENEFICIARIO_ADERIDO::bigint) as aderidos_no_mes,
                    sum(QT_BENEFICIARIO_CANCELADO::bigint) as cancelados_no_mes
-            from {csv(TMP / 'ans-benef' / (name + '.csv'))}
+            from {csv(TMP / "ans-benef" / (name + ".csv"))}
             group by all
             """,
             part,
@@ -237,7 +237,7 @@ def ans() -> None:
                    CD_CONTA_CONTABIL as conta, DESCRICAO as descricao,
                    replace(VL_SALDO_INICIAL, ',', '.')::double as saldo_inicial,
                    replace(VL_SALDO_FINAL, ',', '.')::double as saldo_final
-            from {csv(TMP / 'ans-contas' / (q + '.csv'))}
+            from {csv(TMP / "ans-contas" / (q + ".csv"))}
             """,
             out,
         )
@@ -286,19 +286,37 @@ def cnes() -> None:
     out_dir = LIB / "cnes-saude"
     month = "202610"
     names = [
-        "tbEstabelecimento", "rlEstabComplementar", "rlEstabEquipamento", "tbLeito", "tbEquipamento",
-        "tbTipoUnidade", "tbTipoEquipamento", "tbMunicipio", "tbNaturezaJuridica", "tbCargaHorariaSus",
+        "tbEstabelecimento",
+        "rlEstabComplementar",
+        "rlEstabEquipamento",
+        "tbLeito",
+        "tbEquipamento",
+        "tbTipoUnidade",
+        "tbTipoEquipamento",
+        "tbMunicipio",
+        "tbNaturezaJuridica",
+        "tbCargaHorariaSus",
     ]
-    done = all((out_dir / f).exists() for f in (
-        "estabelecimentos_2026-10.parquet", "leitos_2026-10.parquet", "equipamentos_2026-10.parquet"))
+    done = all(
+        (out_dir / f).exists()
+        for f in (
+            "estabelecimentos_2026-10.parquet",
+            "leitos_2026-10.parquet",
+            "equipamentos_2026-10.parquet",
+        )
+    )
     if done:
         print("  skip cnes (exists)")
         return
     d = TMP / "cnes"
     if not all((d / f"{n}{month}.csv").exists() for n in names):
         d.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["unzip", "-o", "-q", str(RAW / f"cnes/BASE_DE_DADOS_CNES_{month}.ZIP")]
-                       + [f"{n}{month}.csv" for n in names] + ["-d", str(d)], check=True)
+        subprocess.run(
+            ["unzip", "-o", "-q", str(RAW / f"cnes/BASE_DE_DADOS_CNES_{month}.ZIP")]
+            + [f"{n}{month}.csv" for n in names]
+            + ["-d", str(d)],
+            check=True,
+        )
 
     def t(n: str) -> str:
         return csv(d / f"{n}{month}.csv", ", encoding='latin-1'")
@@ -308,9 +326,9 @@ def cnes() -> None:
         select c.CO_UNIDADE as co_unidade, e.CO_CNES as cnes, c.CO_LEITO as co_leito,
                trim(l.DS_LEITO) as leito, l.TP_LEITO as tipo_leito,
                c.QT_EXIST::int as leitos_existentes, c.QT_SUS::int as leitos_sus
-        from {t('rlEstabComplementar')} c
-        join {t('tbEstabelecimento')} e using (CO_UNIDADE)
-        left join {t('tbLeito')} l using (CO_LEITO)
+        from {t("rlEstabComplementar")} c
+        join {t("tbEstabelecimento")} e using (CO_UNIDADE)
+        left join {t("tbLeito")} l using (CO_LEITO)
         where e.TP_PFPJ = '3'
         """,
         out_dir / "leitos_2026-10.parquet",
@@ -320,11 +338,11 @@ def cnes() -> None:
         select q.CO_UNIDADE as co_unidade, e.CO_CNES as cnes, q.CO_EQUIPAMENTO as co_equipamento,
                trim(k.DS_EQUIPAMENTO) as equipamento, trim(tk.DS_TIPO_EQUIPAMENTO) as tipo_equipamento,
                q.QT_EXISTENTE::int as existentes, q.QT_USO::int as em_uso
-        from {t('rlEstabEquipamento')} q
-        join {t('tbEstabelecimento')} e using (CO_UNIDADE)
-        left join {t('tbEquipamento')} k
+        from {t("rlEstabEquipamento")} q
+        join {t("tbEstabelecimento")} e using (CO_UNIDADE)
+        left join {t("tbEquipamento")} k
                on k.CO_EQUIPAMENTO = q.CO_EQUIPAMENTO and trim(k.CO_TIPO_EQUIPAMENTO) = trim(q.CO_TIPO_EQUIPAMENTO)
-        left join {t('tbTipoEquipamento')} tk on trim(tk.CO_TIPO_EQUIPAMENTO) = trim(q.CO_TIPO_EQUIPAMENTO)
+        left join {t("tbTipoEquipamento")} tk on trim(tk.CO_TIPO_EQUIPAMENTO) = trim(q.CO_TIPO_EQUIPAMENTO)
         where e.TP_PFPJ = '3'
         """,
         out_dir / "equipamentos_2026-10.parquet",
@@ -335,7 +353,7 @@ def cnes() -> None:
             select CO_UNIDADE, count(distinct CO_PROFISSIONAL_SUS) as profissionais,
                    count(distinct CO_PROFISSIONAL_SUS) filter (CO_CBO like '225%') as medicos,
                    count(distinct CO_PROFISSIONAL_SUS) filter (CO_CBO like '2235%') as enfermeiros
-            from {t('tbCargaHorariaSus')} group by 1
+            from {t("tbCargaHorariaSus")} group by 1
         ),
         beds as (select co_unidade as CO_UNIDADE, sum(leitos_existentes) as leitos, sum(leitos_sus) as leitos_sus
                  from '{out_dir}/leitos_2026-10.parquet' group by 1),
@@ -360,10 +378,10 @@ def cnes() -> None:
                coalesce(eq.equipamentos_imagem, 0) as equipamentos_imagem,
                coalesce(staff.profissionais, 0) as profissionais,
                coalesce(staff.medicos, 0) as medicos, coalesce(staff.enfermeiros, 0) as enfermeiros
-        from {t('tbEstabelecimento')} e
-        left join {t('tbMunicipio')} m on m.CO_MUNICIPIO = e.CO_MUNICIPIO_GESTOR
-        left join {t('tbTipoUnidade')} tu on tu.CO_TIPO_UNIDADE = e.TP_UNIDADE
-        left join {t('tbNaturezaJuridica')} nj on nj.CO_NATUREZA_JUR = e.CO_NATUREZA_JUR
+        from {t("tbEstabelecimento")} e
+        left join {t("tbMunicipio")} m on m.CO_MUNICIPIO = e.CO_MUNICIPIO_GESTOR
+        left join {t("tbTipoUnidade")} tu on tu.CO_TIPO_UNIDADE = e.TP_UNIDADE
+        left join {t("tbNaturezaJuridica")} nj on nj.CO_NATUREZA_JUR = e.CO_NATUREZA_JUR
         left join beds using (CO_UNIDADE) left join eq using (CO_UNIDADE) left join staff using (CO_UNIDADE)
         where e.TP_PFPJ = '3'
         """,

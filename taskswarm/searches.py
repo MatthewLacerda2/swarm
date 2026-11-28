@@ -19,14 +19,24 @@ import asyncio
 import json
 import urllib.error
 import urllib.request
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 from . import config
 
+if TYPE_CHECKING:
+    from .run import Run
+
 UPSTREAM = f"http://127.0.0.1:{config.SEARXNG_PORT}/search"
 UPSTREAM_TIMEOUT = 40
-REASONS = {200: "OK", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed",
-           429: "Too Many Requests", 502: "Bad Gateway"}
+REASONS = {
+    200: "OK",
+    400: "Bad Request",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    429: "Too Many Requests",
+    502: "Bad Gateway",
+}
 JSON = "application/json"
 
 
@@ -44,7 +54,11 @@ def _unanswered(body: bytes) -> bool:
         data = json.loads(body)
     except ValueError:
         return False
-    return isinstance(data, dict) and not data.get("results") and bool(data.get("unresponsive_engines"))
+    return (
+        isinstance(data, dict)
+        and not data.get("results")
+        and bool(data.get("unresponsive_engines"))
+    )
 
 
 def _error(text: str) -> bytes:
@@ -52,12 +66,12 @@ def _error(text: str) -> bytes:
 
 
 class SearchGate:
-    def __init__(self, run):
+    def __init__(self, run: Run) -> None:
         self.run = run
         self.db = run.db
-        self.limit = run.cfg.max_searches       # 0: counted, never refused
+        self.limit = run.cfg.max_searches  # 0: counted, never refused
         self.server: asyncio.Server | None = None
-        self.port = config.SEARXNG_PORT         # until started, a sandbox talks to SearXNG itself
+        self.port = config.SEARXNG_PORT  # until started, a sandbox talks to SearXNG itself
 
     @property
     def used(self) -> int:
@@ -90,7 +104,13 @@ class SearchGate:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
             method, target, _ = head.split(b"\r\n", 1)[0].decode("latin-1").split(" ", 2)
             status, body, kind = await self._answer(method, target)
-        except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError, ConnectionError):
+        except (
+            TimeoutError,
+            asyncio.IncompleteReadError,
+            asyncio.LimitOverrunError,
+            ValueError,
+            ConnectionError,
+        ):
             status, body, kind = 400, _error("not a request this gate understands"), JSON
         lines = [
             f"HTTP/1.1 {status} {REASONS.get(status, 'Error')}",
@@ -126,10 +146,12 @@ class SearchGate:
         except OSError as e:
             status, body, kind = 502, _error(f"the search service did not answer: {e}"), JSON
         if status != 200 or _unanswered(body):
-            self.db.set_meta("searches", self.used - 1)     # nothing was searched: not counted
+            self.db.set_meta("searches", self.used - 1)  # nothing was searched: not counted
             return status, body, kind
         query = " ".join(parse_qs(url.query).get("q", []))
         self.db.event(None, "search", {"q": query[:300]})
-        if self.limit and config.notice_mark(100 * used / self.limit, 100 * (used + 1) / self.limit):
-            self.run.wake.set()                             # the orchestrator tells the team
+        if self.limit and config.notice_mark(
+            100 * used / self.limit, 100 * (used + 1) / self.limit
+        ):
+            self.run.wake.set()  # the orchestrator tells the team
         return status, body, kind

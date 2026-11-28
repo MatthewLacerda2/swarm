@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from conftest import COLLECTIONS, task
+
 from taskswarm import plan
 
-GOAL = {"goal": "A list of the companies that make the thing.", "done_when": "Every company has a source that names it."}
+GOAL = {
+    "goal": "A list of the companies that make the thing.",
+    "done_when": "Every company has a source that names it.",
+}
 
 
 def test_first_plan(make_run):
     run, _ = make_run({})
-    ok, text = plan.apply(run, GOAL | {"collections": COLLECTIONS, "tasks": [task("a"), task("b", ["a"])]})
+    ok, text = plan.apply(
+        run, GOAL | {"collections": COLLECTIONS, "tasks": [task("a"), task("b", ["a"])]}
+    )
     assert ok, text
     assert plan.ready(run) == ["a"]
     assert "companies" in run.store.schema and "blocked by a" in text
@@ -20,25 +26,41 @@ def test_first_plan(make_run):
 
 def test_problems_are_all_reported_and_nothing_changes(make_run):
     run, _ = make_run({})
-    ok, text = plan.apply(run, {"tasks": [
-        task("a", ["ghost"]),
-        task("Bad Id"),
-        task("lead"),
-        task("c", brief="do it"),
-        task("d", verify=""),
-        task("e", ["e"]),
-    ], "collections": {"companies": {"fields": {}}}})
+    ok, text = plan.apply(
+        run,
+        {
+            "tasks": [
+                task("a", ["ghost"]),
+                task("Bad Id"),
+                task("lead"),
+                task("c", brief="do it"),
+                task("d", verify=""),
+                task("e", ["e"]),
+            ],
+            "collections": {"companies": {"fields": {}}},
+        },
+    )
     assert not ok
-    for needle in ("`goal` is missing", "`done_when` is missing", "`ghost`, which doesn't exist", "tasks[1]",
-                   "tasks[2]", "too short to stand alone", "`verify` is missing", "blocked by itself",
-                   "at least one field"):
+    for needle in (
+        "`goal` is missing",
+        "`done_when` is missing",
+        "`ghost`, which doesn't exist",
+        "tasks[1]",
+        "tasks[2]",
+        "too short to stand alone",
+        "`verify` is missing",
+        "blocked by itself",
+        "at least one field",
+    ):
         assert needle in text, needle
     assert run.db.tasks() == [] and run.db.get_meta("goal") is None and run.store.schema == {}
 
 
 def test_cycle(make_run):
     run, _ = make_run({})
-    ok, text = plan.apply(run, GOAL | {"tasks": [task("a", ["c"]), task("b", ["a"]), task("c", ["b"])]})
+    ok, text = plan.apply(
+        run, GOAL | {"tasks": [task("a", ["c"]), task("b", ["a"]), task("c", ["b"])]}
+    )
     assert not ok and "in a circle" in text
 
 

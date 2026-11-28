@@ -35,9 +35,9 @@ import os
 import re
 import threading
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable
 from urllib.parse import urlparse
 
 TYPES = ("string", "integer", "number", "boolean", "date", "url")
@@ -47,7 +47,7 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 UNIVERSAL = {
     "source": {"type": "url"},
     "retrieved": {"type": "date"},
-    "quote": {"type": "string", "max_length": 500},   # the words on the page that support the record
+    "quote": {"type": "string", "max_length": 500},  # the words on the page that support the record
 }
 STAMPS = ("_id", "_by", "_task", "_at", "_edited_by", "_edited_at")
 MAX_REASONS = 10
@@ -61,14 +61,18 @@ def schema_problems(collections: object) -> list[str]:
     for name, c in collections.items():
         where = f"collection `{name}`"
         if not isinstance(name, str) or not NAME_RE.match(name) or name in ("signals", "schema"):
-            out.append(f"{where}: the name must be lowercase letters, digits and _ (start with a letter), "
-                       "and not `signals` or `schema`")
+            out.append(
+                f"{where}: the name must be lowercase letters, digits and _ (start with a letter), "
+                "and not `signals` or `schema`"
+            )
         if not isinstance(c, dict):
             out.append(f"{where}: must be an object with `fields`")
             continue
         unknown = set(c) - {"description", "fields", "key", "derived"}
         if unknown:
-            out.append(f"{where}: unknown settings {sorted(unknown)}; allowed: description, fields, key, derived")
+            out.append(
+                f"{where}: unknown settings {sorted(unknown)}; allowed: description, fields, key, derived"
+            )
         fields = c.get("fields")
         if not isinstance(fields, dict) or not fields:
             out.append(f"{where}: `fields` must list at least one field")
@@ -76,16 +80,22 @@ def schema_problems(collections: object) -> list[str]:
         for fname, spec in fields.items():
             fwhere = f"{where}, field `{fname}`"
             if not isinstance(fname, str) or not NAME_RE.match(fname):
-                out.append(f"{fwhere}: the name must be lowercase letters, digits and _ (start with a letter)")
+                out.append(
+                    f"{fwhere}: the name must be lowercase letters, digits and _ (start with a letter)"
+                )
             elif fname in UNIVERSAL:
-                out.append(f"{fwhere}: every record already has `source`, `retrieved` and `quote`; don't declare them")
+                out.append(
+                    f"{fwhere}: every record already has `source`, `retrieved` and `quote`; don't declare them"
+                )
             if not isinstance(spec, dict) or spec.get("type") not in TYPES:
                 out.append(f"{fwhere}: needs a `type`, one of {', '.join(TYPES)}")
                 continue
             unknown = set(spec) - {"type", "required", "enum", "min", "max", "description"}
             if unknown:
-                out.append(f"{fwhere}: unknown settings {sorted(unknown)}; allowed: type, required, enum, min, max, "
-                           "description")
+                out.append(
+                    f"{fwhere}: unknown settings {sorted(unknown)}; allowed: type, required, enum, min, max, "
+                    "description"
+                )
             if "enum" in spec and (not isinstance(spec["enum"], list) or not spec["enum"]):
                 out.append(f"{fwhere}: `enum` must be a non-empty list")
         key = c.get("key", [])
@@ -107,7 +117,11 @@ def _value_problem(value: object, spec: dict) -> str | None:
         if isinstance(value, bool) or not isinstance(value, int):
             return "must be an integer"
     elif t == "number":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
             return "must be a number"
     elif t == "boolean":
         if not isinstance(value, bool):
@@ -160,7 +174,9 @@ def record_problem(record: object, collection: dict, today: dt.date) -> str | No
             continue
         if problem := _value_problem(value, spec):
             return f"`{name}` {problem}"
-    if record.get("retrieved") and dt.date.fromisoformat(record["retrieved"]) > today + dt.timedelta(days=1):
+    if record.get("retrieved") and dt.date.fromisoformat(
+        record["retrieved"]
+    ) > today + dt.timedelta(days=1):
         return "`retrieved` is in the future"
     return None
 
@@ -175,12 +191,16 @@ class WriteResult:
     examples: list[str] = field(default_factory=list)
 
     def text(self, collection: str) -> str:
-        lines = [f"{collection}: {self.accepted} accepted, {self.rejected} rejected, "
-                 f"{self.duplicates} already there, {self.conflicts} in conflict with an existing record."]
+        lines = [
+            f"{collection}: {self.accepted} accepted, {self.rejected} rejected, "
+            f"{self.duplicates} already there, {self.conflicts} in conflict with an existing record."
+        ]
         if self.conflicts:
-            lines.append("A conflict is a record with the same key as a stored one and different values. The stored "
-                         "one was kept and both were logged in /task/store/signals.jsonl. If the stored one is the "
-                         "wrong one, correct it with `store_update`; otherwise say so in your report.")
+            lines.append(
+                "A conflict is a record with the same key as a stored one and different values. The stored "
+                "one was kept and both were logged in /task/store/signals.jsonl. If the stored one is the "
+                "wrong one, correct it with `store_update`; otherwise say so in your report."
+            )
         if self.rejected:
             lines.append("Rejected (nothing was written for these):")
             lines += [f"- {n} x {reason}" for reason, n in self.reasons.most_common(MAX_REASONS)]
@@ -191,11 +211,13 @@ class WriteResult:
 @dataclass
 class ChangeResult:
     changed: int = 0
-    problems: list[str] = field(default_factory=list)      # why nothing was changed
+    problems: list[str] = field(default_factory=list)  # why nothing was changed
 
     def text(self, collection: str, action: str) -> str:
         if self.problems:
-            return "Nothing was changed:\n" + "\n".join(f"- {p}" for p in self.problems[:MAX_REASONS + 2])
+            return "Nothing was changed:\n" + "\n".join(
+                f"- {p}" for p in self.problems[: MAX_REASONS + 2]
+            )
         done = "deleted" if action == "delete" else "updated"
         return f"{collection}: {self.changed} records {done}. Logged in /task/store/changes.jsonl."
 
@@ -205,7 +227,7 @@ def _now() -> str:
 
 
 class Store:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path) -> None:
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
@@ -216,7 +238,7 @@ class Store:
         # collection -> key tuple -> digest of the declared fields
         self.keys: dict[str, dict[tuple, str]] = {}
         self.counts: Counter = Counter()
-        self.last_id: Counter = Counter()        # collection -> the highest `_id` given so far
+        self.last_id: Counter = Counter()  # collection -> the highest `_id` given so far
         self.signals = self.changes = 0
         for name in self.schema:
             self._load(name)
@@ -226,18 +248,20 @@ class Store:
                 with log.open() as f:
                     setattr(self, attr, sum(1 for _ in f))
         log = root / "changes.jsonl"
-        if log.exists():           # a deleted record's number is never given again
+        if log.exists():  # a deleted record's number is never given again
             for line in log.read_text().splitlines():
                 try:
                     entry = json.loads(line)
-                    self.last_id[entry["collection"]] = max(self.last_id[entry["collection"]], *entry["ids"])
-                except (ValueError, KeyError, TypeError):
+                    self.last_id[entry["collection"]] = max(
+                        self.last_id[entry["collection"]], *entry["ids"]
+                    )
+                except ValueError, KeyError, TypeError:
                     continue
 
     def _path(self, collection: str) -> Path:
         return self.root / f"{collection}.jsonl"
 
-    def _records(self, name: str):
+    def _records(self, name: str) -> Iterator[dict]:
         path = self._path(name)
         if not path.exists():
             return
@@ -246,7 +270,7 @@ class Store:
                 try:
                     yield json.loads(line)
                 except ValueError:
-                    continue   # a line cut short by a crash
+                    continue  # a line cut short by a crash
 
     def _rewrite(self, name: str, records: Iterable[dict]) -> None:
         """Replace a collection's file in one step, so a reader sees the old file or the new one."""
@@ -268,13 +292,15 @@ class Store:
                 unnumbered = True
             if key := self._key(name, rec):
                 self.keys[name][key] = self._digest(name, rec)
-        if unnumbered:         # a store written before records were numbered
-            def numbered():
+        if unnumbered:  # a store written before records were numbered
+
+            def numbered() -> Iterator[dict]:
                 for rec in self._records(name):
                     if "_id" not in rec:
                         self.last_id[name] += 1
                         rec = {**rec, "_id": self.last_id[name]}
                     yield rec
+
             self._rewrite(name, list(numbered()))
 
     def _key(self, name: str, rec: dict) -> tuple | None:
@@ -282,8 +308,14 @@ class Store:
         return tuple(_norm(rec.get(k)) for k in key) if key else None
 
     def _digest(self, name: str, rec: dict) -> str:
-        body = {k: _norm(rec.get(k)) for k in sorted(self.schema[name]["fields"]) if rec.get(k) is not None}
-        return hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        body = {
+            k: _norm(rec.get(k))
+            for k in sorted(self.schema[name]["fields"])
+            if rec.get(k) is not None
+        }
+        return hashlib.sha1(
+            json.dumps(body, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
 
     # --- schema ----------------------------------------------------------------------
 
@@ -297,8 +329,12 @@ class Store:
             if not old or not self.counts[name]:
                 continue
             where = f"collection `{name}` already holds {self.counts[name]} records, so"
-            if (old.get("key") or []) != (new.get("key") or []) or bool(old.get("derived")) != bool(new.get("derived")):
-                out.append(f"{where} its `key` and `derived` can't change; make a new collection instead")
+            if (old.get("key") or []) != (new.get("key") or []) or bool(old.get("derived")) != bool(
+                new.get("derived")
+            ):
+                out.append(
+                    f"{where} its `key` and `derived` can't change; make a new collection instead"
+                )
             for fname, spec in old["fields"].items():
                 if fname not in new["fields"]:
                     out.append(f"{where} field `{fname}` can't be removed")
@@ -321,13 +357,19 @@ class Store:
 
     # --- writes ----------------------------------------------------------------------
 
-    def write(self, collection: str, records: Iterable[object], agent: str, task: str | None) -> WriteResult:
+    def write(
+        self, collection: str, records: Iterable[object], agent: str, task: str | None
+    ) -> WriteResult:
         """Append the records that pass the gates. Raises KeyError for an unknown collection."""
         spec = self.schema[collection]
         res = WriteResult()
         today = dt.datetime.now(dt.UTC).date()
         now = _now()
-        with self.lock, self._path(collection).open("a") as out, (self.root / "signals.jsonl").open("a") as sig:
+        with (
+            self.lock,
+            self._path(collection).open("a") as out,
+            (self.root / "signals.jsonl").open("a") as sig,
+        ):
             for rec in records:
                 if isinstance(rec, dict):
                     rec = {k: v for k, v in rec.items() if k not in STAMPS}
@@ -339,15 +381,30 @@ class Store:
                     continue
                 key = self._key(collection, rec)
                 digest = self._digest(collection, rec)
-                stamped = rec | {"_id": self.last_id[collection] + 1, "_by": agent, "_task": task, "_at": now}
+                stamped = rec | {
+                    "_id": self.last_id[collection] + 1,
+                    "_by": agent,
+                    "_task": task,
+                    "_at": now,
+                }
                 if key is not None and key in self.keys[collection]:
                     if self.keys[collection][key] == digest:
                         res.duplicates += 1
                     else:
                         res.conflicts += 1
                         self.signals += 1
-                        sig.write(json.dumps({"kind": "conflict", "collection": collection, "key": list(key),
-                                              "not_stored": stamped}, ensure_ascii=False) + "\n")
+                        sig.write(
+                            json.dumps(
+                                {
+                                    "kind": "conflict",
+                                    "collection": collection,
+                                    "key": list(key),
+                                    "not_stored": stamped,
+                                },
+                                ensure_ascii=False,
+                            )
+                            + "\n"
+                        )
                     continue
                 out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
                 self.last_id[collection] += 1
@@ -359,8 +416,16 @@ class Store:
 
     # --- corrections -----------------------------------------------------------------
 
-    def change(self, collection: str, agent: str, may_change: Callable[[dict], bool], reason: str,
-               ids: list | None = None, where: dict | None = None, new_values: dict | None = None) -> ChangeResult:
+    def change(
+        self,
+        collection: str,
+        agent: str,
+        may_change: Callable[[dict], bool],
+        reason: str,
+        ids: list | None = None,
+        where: dict | None = None,
+        new_values: dict | None = None,
+    ) -> ChangeResult:
         """Update (`new_values` given) or delete the records picked by `ids` or by `where`.
 
         `where` maps a field to the value it must have; all must match. `may_change` says
@@ -373,10 +438,14 @@ class Store:
         known = set(spec["fields"]) | set(UNIVERSAL)
         if where is not None:
             if unknown := sorted(set(where) - known - set(STAMPS)):
-                res.problems.append(f"`where` names fields the collection doesn't have: {', '.join(unknown)}")
+                res.problems.append(
+                    f"`where` names fields the collection doesn't have: {', '.join(unknown)}"
+                )
         if new_values is not None:
             if unknown := sorted(set(new_values) - known):
-                res.problems.append(f"`set` names fields the collection doesn't declare: {', '.join(unknown)}")
+                res.problems.append(
+                    f"`set` names fields the collection doesn't declare: {', '.join(unknown)}"
+                )
         if res.problems:
             return res
         wanted = set(ids) if ids is not None else None
@@ -395,13 +464,16 @@ class Store:
                 res.problems.append("no stored record matches")
                 return res
             if wanted is not None and (missing := sorted(wanted - {r["_id"] for r in hits})):
-                res.problems.append(f"there is no record with `_id` {', '.join(map(str, missing[:10]))}")
+                res.problems.append(
+                    f"there is no record with `_id` {', '.join(map(str, missing[:10]))}"
+                )
             others = Counter(str(r.get("_task") or r.get("_by")) for r in hits if not may_change(r))
             if others:
                 res.problems.append(
                     f"{sum(others.values())} of the {len(hits)} matching records were written under other tasks "
                     f"({', '.join(sorted(others))}). You can change records you wrote and records written by tasks "
-                    "you own; `lead` can change any. Ask with `send_message`.")
+                    "you own; `lead` can change any. Ask with `send_message`."
+                )
             new: dict[int, dict] = {}
             if action == "update" and not res.problems:
                 # keys held by the records that stay as they are
@@ -417,8 +489,10 @@ class Store:
                         continue
                     key = self._key(collection, body)
                     if key is not None and (key in taken or key in seen):
-                        res.problems.append(f"record {r['_id']}: another record already has the key "
-                                            f"{', '.join(map(str, key))}")
+                        res.problems.append(
+                            f"record {r['_id']}: another record already has the key "
+                            f"{', '.join(map(str, key))}"
+                        )
                         continue
                     if key is not None:
                         seen[key] = r["_id"]
@@ -427,12 +501,23 @@ class Store:
             if res.problems:
                 return res
             gone = {r["_id"] for r in hits}
-            self._rewrite(collection, (new[r["_id"]] if r.get("_id") in new else r
-                                       for r in self._records(collection)
-                                       if action == "update" or r.get("_id") not in gone))
+            self._rewrite(
+                collection,
+                (
+                    new[r["_id"]] if r.get("_id") in new else r
+                    for r in self._records(collection)
+                    if action == "update" or r.get("_id") not in gone
+                ),
+            )
             with (self.root / "changes.jsonl").open("a") as log:
-                entry = {"at": now, "by": agent, "collection": collection, "action": action,
-                         "ids": sorted(gone), "reason": reason}
+                entry = {
+                    "at": now,
+                    "by": agent,
+                    "collection": collection,
+                    "action": action,
+                    "ids": sorted(gone),
+                    "reason": reason,
+                }
                 if action == "update":
                     entry["fields"] = sorted(new_values)
                 log.write(json.dumps(entry, ensure_ascii=False) + "\n")
