@@ -27,7 +27,7 @@ name: CI
 # and reopen it, to get one.
 on:
   push:
-    branches: [main, infra/gates-ci]
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   # Every night, `main` in full. The tests start real sandboxes, and those
