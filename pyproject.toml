@@ -11,7 +11,7 @@ dependencies = [
 task-swarm = "taskswarm.__main__:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff==0.17.3"]
 
 [build-system]
 requires = ["hatchling"]
@@ -24,3 +24,21 @@ packages = ["taskswarm"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+# F: pyflakes, E/W: pycodestyle, B: bugbear, I: isort, UP: pyupgrade, ANN: annotations.
+select = ["F", "E", "W", "B", "I", "UP", "ANN"]
+# E501 (line length) is owned by the formatter, not the linter.
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests do not need annotations on every fixture and test function.
+"**/tests/**" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "B008"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
