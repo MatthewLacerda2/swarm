@@ -6,14 +6,21 @@ what it does and how to run it.
 
 ## Where things are
 
-- `taskswarm/orchestrator.py`: the schedule and the hand-offs (planner, work, review,
-  rework, sub-teams, final review). No judgment lives here.
-- `taskswarm/agent.py`: one agent's loop of model calls and tools.
-- `taskswarm/plan.py`, `taskswarm/store.py`: the gates on the plan and on store writes.
+- `taskswarm/orchestrator.py`: the schedule and the hand-offs. No judgment lives here.
+  `task_job.py` is one task from start to settled (work, review, rework, the owner's
+  decision), `final_review.py` the review of the deliverable, `progress.py` what can
+  start and what waits.
+- `taskswarm/agent.py`: one agent's loop of model calls and tools. `terminal.py`: its
+  bash tool and its sandbox's lifetime. `outcome.py`: how an assignment ends.
+- `taskswarm/plan.py`: the gates on the plan. `taskswarm/store.py`, `schema.py`: the
+  store, and the gates a record passes.
 - `taskswarm/channels.py`: channels, where agents post tips for each other.
-- `taskswarm/tools.py`, `taskswarm/handlers.py`: the tools and what each does.
-- `taskswarm/prompts/system.md`: what every agent is told.
-- `taskswarm/sandbox.py`, `taskswarm/safeio.py`: what keeps agents inside their folder.
+- `taskswarm/tools.py`: the tools every agent has. `handlers.py`, `hand_in.py`,
+  `store_tools.py`: what each does, and who may do it.
+- `taskswarm/prompts/system.md`: what every agent is told. `prompts.py`,
+  `assignments.py`: the texts built for one agent and one assignment.
+- `taskswarm/sandbox.py`, `confinement.py`, `safeio.py`: what keeps agents inside their
+  folder.
 - `connectors/`: scripts that turn regulators' open files into the tables a run gets
   with `--data`, and a description of each table. Not part of the tool; no data here.
 - `Makefile`: every gate. `tools/`: the checks and the merge queue behind its targets.
@@ -191,7 +198,7 @@ assign the user and tell them.
 This file holds the rules and the reasons. Where they disagree, this file is right
 and the skill is fixed in the change that finds it.
 
-### Pull requests
+### Pull Requests
 
 - A pull request that closes an issue says `Closes #N`, with the number checked.
   **A fix carries a test that fails without it.**
@@ -223,8 +230,8 @@ and the skill is fixed in the change that finds it.
 - **Committing and pushing are your call; merging is not.** Commit and push when a
   meaningful part is done and its gates are green, on your own branch, never on
   `main`.
-- **One worktree per branch**, made off the latest `main` and pushed under the same
-  name. Each worktree has its own `.venv` (`uv sync`).
+- **One worktree per branch**, under `.claude/worktrees/<name>`, made off the latest
+  `main` and pushed under the same name. Each worktree has its own `.venv` (`uv sync`).
 - **Don't multiply Markdown.** No new Markdown file without asking the user first.
 - **A convention a machine can check is a gate, not a sentence.** It is the tool's
   first rule applied to developing it. A new convention ships with its check; the
@@ -242,7 +249,11 @@ One `Makefile` defines every gate, and CI runs those exact targets. No check run
 only in CI or only locally.
 
 ```
-make check       # everything: lint, house lint, the tools' own tests, the project's tests
+make check       # everything: lint, tools, test
+make lint        # ruff, the formatter, and the house lint (file and test length, markers)
+make tools       # the repository tools' own tests, and the docs lint
+make test        # the project's tests
+make fix         # apply the formatter and the safe lint fixes
 make setup       # once per clone: each commit then runs the lint gates
 make live-check  # not a gate: one small paid run against the real API, asked first
 ```

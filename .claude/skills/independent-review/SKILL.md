@@ -26,15 +26,18 @@ restates how to review: that part would go stale here and stay current there.
 
 Before the merge, when the pull request hits any **trigger**:
 
-- **The sandbox and file safety**: `taskswarm/sandbox.py`, `taskswarm/safeio.py`,
-  `tests/test_sandbox_escape.py`, the agents' commands in `agent_bin/`, and the
-  sandboxes' slice in `deploy/`.
-- **The gates on the plan and the store**: `taskswarm/plan.py` and
-  `taskswarm/store.py`.
-- **The schedule and the money**: `taskswarm/orchestrator.py`, `taskswarm/run.py`,
-  `taskswarm/config.py`, `taskswarm/llm.py` and `taskswarm/searches.py`.
-- **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py` and
-  `taskswarm/tools.py`.
+- **The sandbox and file safety**: `taskswarm/sandbox.py`, `taskswarm/confinement.py`,
+  `taskswarm/terminal.py`, `taskswarm/safeio.py`, `tests/test_sandbox_escape.py`, the
+  agents' commands in `agent_bin/`, and the sandboxes' slice in `deploy/`.
+- **The gates on the plan and the store**: `taskswarm/plan.py`, `taskswarm/store.py`,
+  `taskswarm/schema.py`, and the tools that enforce who may do what:
+  `taskswarm/handlers.py`, `taskswarm/hand_in.py` and `taskswarm/store_tools.py`.
+- **The schedule and the money**: `taskswarm/orchestrator.py`, `taskswarm/task_job.py`,
+  `taskswarm/final_review.py`, `taskswarm/progress.py`, `taskswarm/run.py`,
+  `taskswarm/config.py`, `taskswarm/llm.py`, `taskswarm/searches.py`, and
+  `taskswarm/db.py`, which holds what a killed run resumes from.
+- **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py`,
+  `taskswarm/assignments.py` and `taskswarm/tools.py`.
 - **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/` and
   `pyproject.toml`.
 - **A refactor**: the `refactor` label, on the pull request or on an issue it closes,
