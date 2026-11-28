@@ -1,0 +1,177 @@
+name: CI
+
+# Every ready pull request and every push to `main` gets a run, and every run
+# ends in **`CI ok`**: the one check the `main` ruleset requires
+# (.github/rulesets/main.json). It passes only when every other job passed or
+# was skipped by design. A required check that never reports leaves a pull
+# request pending forever, so this workflow has no `paths:` filter.
+#
+# Each job runs one or more of the Makefile's targets and nothing else, so CI
+# and `make check` cannot drift apart. What a change skips is a **job**: the
+# first one, `changes`, diffs the change and asks `tools/ci_paths.py`, which
+# holds the one path list. `test` runs only when it printed `test=true`, so a
+# change to Markdown alone runs `changes`, `lint`, `tools` and `CI ok` and no
+# sandbox. `lint` and `tools` run on every change: they are seconds.
+#
+# A job added to this file is gated only once it is listed under `CI ok`'s
+# `needs:`. `tools/tests/test_ci_workflow.py` fails until it is.
+#
+# Drafts run nothing: every job is skipped (`changes`, `lint` and `tools`
+# carry the draft condition, `test` skips with `changes`, and `CI ok` carries
+# it too). A draft cannot merge, so there is nothing to check yet.
+# `ready_for_review` in `types:` is what brings the run that counts, and
+# leaving it out fails open: a draft marked ready with no new push would never
+# get a run, and its skipped checks would read as passing. `edited` is left
+# out, since every title or body edit would re-run CI. The cost is that
+# retargeting a pull request's base brings no new run; push a commit, or close
+# and reopen it, to get one.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Every night, `main` in full. The tests start real sandboxes, and those
+  # depend on the runner's image (its kernel, AppArmor, systemd, bwrap and
+  # pasta), which GitHub updates with nothing in any diff of ours. A night
+  # that goes red with no change merged is the image, and it is found before
+  # the next pull request is blamed for it. `schedule:` runs on the default
+  # branch only. Off the hour, when GitHub's scheduler is least busy.
+  schedule:
+    - cron: "37 4 * * *"
+
+permissions:
+  contents: read
+
+# A push to a pull request cancels the run of the head it replaced. That run's
+# `CI ok` then reports red, on a commit that is no longer the head and cannot
+# merge. Pushes to `main` get a group per commit and are never cancelled, so
+# every commit on `main` carries a real verdict and a red one always means a
+# job failed. `CI ok` keeps `always()` rather than `!cancelled()`: a cancelled
+# run must not leave the head with a skipped `CI ok`, which reads as passing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+# `ubuntu-24.04` and not `ubuntu-latest`, in every job. The sandboxes are
+# built from what the image ships: the kernel's user namespaces, the AppArmor
+# rule that restricts them, the systemd that runs each sandbox's scope, and
+# the bwrap, pasta and nft that .github/actions/sandbox-host installs from its
+# archive. `ubuntu-latest` is a moving label: when GitHub moves it to the next
+# release, all of that changes at once with nothing in any diff to say so.
+# Moving to a new image is a change of its own, made on purpose, in one pull
+# request.
+jobs:
+  # Whether this change runs the tests. The diff is of what would land: on a
+  # pull request the checkout is GitHub's merge commit, whose first parent is
+  # the base branch's tip, so `HEAD^1..HEAD` is exactly the change; on `main`
+  # it is the push's `before..HEAD`. `--no-renames` lists both ends of a
+  # rename. A diff that cannot be read (the nightly, which has no `before`; a
+  # `before` outside the shallow fetch; a force push) runs every job rather
+  # than guessing.
+  changes:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    outputs:
+      test: ${{ steps.diff.outputs.test || 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+
+      - name: Decide which jobs run
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          # core.quotePath=false: a non-ASCII path comes out as itself, not
+          # as a quoted octal escape that matches no pattern.
+          if [ -n "$BASE" ] && files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD); then
+            printf '%s\n' "$files"
+            printf '%s\n' "$files" | python tools/ci_paths.py | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "No diff to read against '$BASE'; running every job."
+            echo "test=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # ruff and the house lint, on every change.
+  lint:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Run the lint gate
+        run: make lint TOOLS_PYTHON=python
+
+  # The repository's own tools and their tests, on every change: stdlib only,
+  # so nothing is installed.
+  tools:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+
+      - name: Run the tools gate
+        run: make tools TOOLS_PYTHON=python
+
+  # Every test, the sandbox escape tests included, on real sandboxes. The
+  # runner is made able to start them first, in the one place any job that
+  # runs tests shares (.github/actions/sandbox-host). No API key and no
+  # SearXNG: the model is scripted (tests/conftest.py), and the test that
+  # needs SearXNG checks it only when one answers.
+  test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/sandbox-host
+
+      # No setup-python here: uv reads .python-version, as it does on a
+      # developer's machine, and fetches that Python if the image lacks it.
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Run the tests
+        run: make test
+
+  # The one check the ruleset requires: its `name:` is the context string the
+  # ruleset names, so renaming it unguards `main`. `always()` so it reports
+  # when a job it needs failed or was cancelled; a skipped required check reads
+  # to GitHub as a satisfied one. `failure` or `cancelled` anywhere fails it;
+  # `skipped` is a job `changes` said had nothing to check (or one that waited
+  # on a failure, which fails this on its own).
+  ok:
+    name: CI ok
+    needs: [changes, lint, tools, test]
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job passed, or had nothing to check
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          if ! jq -e 'length > 0 and all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::CI is not ok: a job failed or was cancelled."
+            exit 1
+          fi

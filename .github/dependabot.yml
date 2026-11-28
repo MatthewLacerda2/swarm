@@ -1,0 +1,28 @@
+# Keeps every pinned version current without anyone having to remember to.
+# Minor and patch bumps arrive as one grouped pull request per ecosystem a
+# week; a major bump arrives on its own, since that is the one that can need
+# code changes. Every one runs the same gates as any other pull request, so a
+# green `CI ok` is the merge signal.
+version: 2
+
+updates:
+  # pyproject.toml's ranges and uv.lock's pins, the dev group's (pytest, ruff)
+  # included. A bump of ruff can bring a new rule or a new format: it goes red
+  # on `lint`, and `make fix` on its branch is the change it needs.
+  - package-ecosystem: uv
+    directory: /
+    schedule: { interval: weekly }
+    labels: [dependencies]
+    groups:
+      uv-minor:
+        update-types: [minor, patch]
+
+  # The actions .github/workflows/ uses. The composite action in
+  # .github/actions/ uses none of its own: list its folder here once it does.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    labels: [dependencies]
+    groups:
+      actions-minor:
+        update-types: [minor, patch]

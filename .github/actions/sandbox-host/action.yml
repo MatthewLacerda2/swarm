@@ -1,0 +1,98 @@
+name: Sandbox host
+description: >-
+  Makes a GitHub ubuntu-24.04 runner able to start task-swarm's sandboxes
+  (systemd-run --user, pasta, bwrap, nft), the way README.md's Requirements
+  ask of a developer's machine. Any job that runs the tests uses it, after
+  actions/checkout.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the sandbox's programs
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends bubblewrap passt nftables dbus-user-session
+
+    # Ubuntu 24.04 lets a program create a user namespace only if an AppArmor
+    # profile allows it, and bwrap has none. Every sandbox is one, so this
+    # turns the restriction off for the runner, which is thrown away after
+    # the job.
+    - name: Allow unprivileged user namespaces
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+    # Every sandbox is a scope under the user's systemd (`systemd-run
+    # --user`), and the runner's user has no login session, so no user
+    # manager runs. Lingering starts one. Its address goes into the job's
+    # environment, for the steps after this one. A user manager that does not
+    # come up fails here, saying so, rather than later as a D-Bus error in a
+    # test. `degraded` (a user unit failed) still runs scopes, so it passes.
+    - name: Start a user systemd for the runner's user
+      shell: bash
+      run: |
+        sudo loginctl enable-linger "$USER"
+        runtime="/run/user/$(id -u)"
+        for _ in $(seq 30); do
+          [ -S "$runtime/bus" ] && [ -S "$runtime/systemd/private" ] && break
+          sleep 1
+        done
+        for socket in bus systemd/private; do
+          if [ ! -S "$runtime/$socket" ]; then
+            echo "::error::The user systemd for $USER did not come up: no $runtime/$socket after 30 seconds."
+            systemctl status "user@$(id -u).service" --no-pager || true
+            exit 1
+          fi
+        done
+        state=$(XDG_RUNTIME_DIR="$runtime" timeout 60 systemctl --user is-system-running --wait || true)
+        case "$state" in
+          running | degraded) echo "The user systemd for $USER is $state." ;;
+          *)
+            echo "::error::The user systemd for $USER is '${state:-not answering after 60 seconds}', not running."
+            exit 1
+            ;;
+        esac
+        echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >> "$GITHUB_ENV"
+
+    - name: Install the sandboxes' slice
+      shell: bash
+      run: |
+        mkdir -p ~/.config/systemd/user
+        cp deploy/task-swarm.slice ~/.config/systemd/user/
+        systemctl --user daemon-reload
+
+    # A sandbox reads the host's /etc/resolv.conf, and on this image that
+    # fails twice. It is a symlink into /run/systemd/resolve/, and a sandbox's
+    # /run is its own empty one, so inside it points at nothing. And what it
+    # names is systemd-resolved's stub, 127.0.0.53: a loopback address, while
+    # the sandbox has a network namespace of its own, whose loopback has
+    # nothing listening. Either way no name resolves inside, and
+    # test_internet_works fails. A plain file with the servers the stub
+    # forwards to works the same inside and out. A developer machine set up
+    # the same way needs the same change (README.md, Requirements).
+    - name: Make /etc/resolv.conf a file that names the real name servers
+      shell: bash
+      run: |
+        sudo cp --remove-destination /run/systemd/resolve/resolv.conf /etc/resolv.conf
+        grep '^nameserver' /etc/resolv.conf
+
+    # One sandbox the way taskswarm/sandbox.py starts them, minus the rules,
+    # so a runner that cannot start one, or whose sandboxes cannot reach the
+    # internet, fails here, with the programs' versions, rather than in every
+    # test.
+    - name: Start one sandbox
+      shell: bash
+      run: |
+        uname -r
+        bwrap --version
+        dpkg-query -W passt
+        nft --version
+        systemctl --version | head -n 1
+        systemd-run --user --scope --quiet --collect --slice=task-swarm.slice -p MemoryMax=1G -- \
+          pasta --quiet --foreground --config-net --no-map-gw -t none -u none -U none -- \
+          bwrap --unshare-user --unshare-pid --die-with-parent --cap-drop ALL \
+            --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/lib /lib \
+            --symlink usr/lib64 /lib64 --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp -- \
+            curl -sS -m 10 -o /dev/null -w 'from inside a sandbox, https://example.com answers %{http_code}\n' \
+            https://example.com
