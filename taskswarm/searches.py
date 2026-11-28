@@ -1,7 +1,7 @@
 """The run's web searches: counted, announced as they run out, refused past the run's limit.
 
 The sandbox's loopback port for `search` is forwarded to this gate and not to SearXNG
-itself (sandbox.full_command). So a search made any other way (curl, a script) counts
+itself (confinement.full_command). So a search made any other way (curl, a script) counts
 the same, and nothing inside a sandbox reaches SearXNG around the gate.
 
     GET /search?q=...   one search: passed on to SearXNG and counted if it answered

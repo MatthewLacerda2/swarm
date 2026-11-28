@@ -4,13 +4,19 @@ An agent can plant symlinks in its own folder. The orchestrator runs with the
 user's full permissions, so following one could read a hidden file (the API key)
 and hand it back. Every read of agent-controlled paths goes through here: each
 path component is opened with O_NOFOLLOW, and only regular files are read.
+
+An agent names a file by its path inside the sandbox; `_own_file` maps that to the
+agent's folder on the host and refuses any path outside it.
 """
 
 from __future__ import annotations
 
 import os
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from . import sandbox
+from .run import Run, work_dir
 
 
 class UnsafePath(Exception):
@@ -60,3 +66,21 @@ def read_beneath(root: Path, rel: str | Path, max_bytes: int) -> bytes:
         return data
     finally:
         os.close(fd)
+
+
+def _own_file(run: Run, agent: str, path: object) -> tuple[Path, str]:
+    """(agent's host folder, path relative to it) for a path the agent gave."""
+    if not isinstance(path, str) or not path.strip():
+        raise UnsafePath("`path` is missing")
+    home = PurePosixPath(sandbox.ROOT) / "work" / agent
+    p = PurePosixPath(path.strip())
+    if not p.is_absolute():
+        p = home / p
+    parts = [x for x in p.parts if x != "."]
+    if (
+        ".." in parts
+        or tuple(parts[: len(home.parts)]) != home.parts
+        or len(parts) == len(home.parts)
+    ):
+        raise UnsafePath(f"the file must be inside your folder, {home}")
+    return work_dir(run, agent), str(PurePosixPath(*parts[len(home.parts) :]))

@@ -96,7 +96,7 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   it says but could not be made complete ends the run as `done_with_gaps`, with what
   is missing listed.
 - **The store is structured before the work starts.** The lead declares collections
-  and fields in the plan; every write is checked (`taskswarm/store.py`). A record
+  and fields in the plan; every write is checked (`taskswarm/schema.py`). A record
   with an undeclared field, a wrong type or no `source` and `retrieved` date is
   refused with the reason. Two records with the same key and different values are a
   conflict: the first is kept and both are logged as a signal.

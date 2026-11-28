@@ -3,24 +3,24 @@ hands in (report, verdict, finish), ends its turn, or can't go on.
 
 The history is append-only. The only time it is shortened is an on-demand
 compaction, after which it restarts at the returned compaction block.
+
+The `bash` tool, and the sandbox it runs in, are in terminal.py; every other tool call
+goes to handlers.handle.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import re
 import time
 
-from . import channels, config, handlers, llm, plan, prompts, sandbox
+from . import channels, config, handlers, llm, prompts, sandbox
 from .db import OPEN
-from .handlers import Outcome
-from .run import Run, work_dir
+from .outcome import Outcome
+from .run import Run
+from .terminal import _Box, _execute
 
 RESUMED = "[The run was interrupted and has resumed. Carry on from where you were.]"
-# `sleep 120`, `time.sleep(120)`: a wait, as opposed to a short pause between requests.
-WAIT_RE = re.compile(r"\bsleep\b[\s(]*(\d+(?:\.\d+)?)")
-WAIT_SECONDS = 15
 
 
 def _text_block(text: str) -> dict:
@@ -47,30 +47,6 @@ def _news(run: Run, agent: str) -> list[str]:
     (a command's result, the text that woke it), so a post never costs it a call."""
     text = channels.unread(run, agent)
     return [text] if text else []
-
-
-class _Box:
-    """The agent's sandbox, started on the first command."""
-
-    def __init__(self, run: Run, agent: str) -> None:
-        self.run, self.agent = run, agent
-        self.box: sandbox.Sandbox | None = None
-
-    async def get(self) -> sandbox.Sandbox:
-        if self.box is None or not self.box.alive:
-            await self.close()
-            work_dir(self.run, self.agent)
-            (self.run.cfg.run_dir / "outputs" / self.agent).mkdir(parents=True, exist_ok=True)
-            self.box = sandbox.Sandbox(
-                sandbox.agent_spec(self.run.cfg, self.agent, self.run.search_port)
-            )
-            await self.box.start()
-        return self.box
-
-    async def close(self) -> None:
-        if self.box is not None:
-            await self.box.close()
-            self.box = None
 
 
 async def run_agent(run: Run, agent: str, text: str = "", closed: bool = False) -> Outcome:
@@ -242,24 +218,6 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             return outcome
 
 
-def _waiting_command(run: Run, agent: str, cmd: str) -> str | None:
-    """Refuse a command that sleeps while the agent has tasks open under it.
-
-    Whoever owns open tasks waits by ending its turn: it is woken the moment one
-    settles. Inside a sleeping command it hears nothing until the command returns.
-    """
-    waits = [float(n) for n in WAIT_RE.findall(cmd)]
-    if not waits or max(waits) < WAIT_SECONDS:
-        return None
-    open_tasks = plan.moving(run, None if agent == "lead" else agent)
-    if not open_tasks:
-        return None
-    return (
-        f"Not run: this command sleeps {max(waits):g} seconds while you have tasks open ({', '.join(open_tasks)}). "
-        "End your turn instead: you are woken the moment one of them settles, and a sleeping command can't be."
-    )
-
-
 def _save_est(run: Run, agent: str, est: int) -> None:
     run.db.execute("UPDATE agents SET context_est = ? WHERE id = ?", (est, agent))
 
@@ -364,69 +322,3 @@ async def _compact(
         )
     run.db.event(agent, "stopped", {"reason": "compaction_failed", "estimate": est})
     return None, est
-
-
-async def _execute(
-    run: Run, agent: str, seq: int, box: _Box, tool_use: dict, max_chars: int
-) -> tuple[str, bool]:
-    """Run one bash tool call. Returns (text for the model, is_error)."""
-    inp = tool_use.get("input") or {}
-    if inp.get("restart"):
-        await box.close()
-        await box.get()
-        return "The terminal was restarted.", False
-    cmd = inp.get("command")
-    if not isinstance(cmd, str) or not cmd.strip():
-        return "Error: the bash tool needs a non-empty `command`.", True
-    if refusal := _waiting_command(run, agent, cmd):
-        return refusal, True
-
-    sb = await box.get()
-    t0 = time.monotonic()
-    res = await sb.run(cmd, run.cfg.command_timeout)
-    seconds = time.monotonic() - t0
-
-    out_path = run.cfg.run_dir / "outputs" / agent / f"{seq:04d}.txt"
-    out_path.write_text(res.output)
-    inside_path = f"{sandbox.ROOT}/outputs/{agent}/{out_path.name}"
-    run.db.execute(
-        "INSERT INTO commands(agent, cmd, exit_code, seconds, output_bytes, output_path, timed_out, created)"
-        " VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            agent,
-            cmd,
-            res.exit_code,
-            seconds,
-            res.total_bytes,
-            str(out_path),
-            int(res.timed_out),
-            time.time(),
-        ),
-    )
-
-    text = res.output
-    parts = []
-    if len(text) > max_chars:
-        parts.append(
-            f"[output cut: last {max_chars:,} of {len(text):,} characters; full output in {inside_path}]"
-        )
-        text = text[-max_chars:]
-    if res.dropped_bytes:
-        parts.append(f"[{res.dropped_bytes:,} bytes from the middle of the output were not kept]")
-    parts.append(text)
-    is_error = False
-    if res.timed_out:
-        parts.append(
-            f"[timed out after {run.cfg.command_timeout} s: the terminal was restarted, so "
-            "running processes, the current directory and variables were lost]"
-        )
-        is_error = True
-        run.db.event(agent, "command_timeout", {"cmd": cmd[:500]})
-    elif res.sandbox_died:
-        parts.append("[the shell exited: the terminal was restarted]")
-        is_error = True
-    elif res.exit_code:
-        parts.append(f"[exit code {res.exit_code}]")
-    if res.timed_out or res.sandbox_died:
-        await box.close()
-    return "\n".join(p for p in parts if p) or "(no output)", is_error

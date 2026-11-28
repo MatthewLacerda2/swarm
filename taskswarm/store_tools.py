@@ -1,0 +1,155 @@
+"""The store's tools: `store_write` adds records, given in the call or as a JSON Lines
+file in the agent's own folder, and `store_update` and `store_delete` correct them. A
+record may be changed by the agent that wrote it, by the owner of the task that wrote
+it, or by the lead. The checks every record passes are in schema.py, and the store
+itself, which applies a change whole or not at all, in store.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sqlite3
+from collections.abc import Iterator
+
+from . import safeio
+from .db import Json
+from .outcome import Handler, Result
+from .run import Run
+from .safeio import _own_file
+
+REASON_MIN = 10
+
+
+def _jsonl(fd: int, bad: list[int]) -> Iterator[Json]:
+    with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as f:
+        for n, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            try:
+                yield json.loads(line)
+            except ValueError:
+                bad.append(n)
+                yield None
+
+
+async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
+    collection = inp.get("collection")
+    if collection not in run.store.schema:
+        have = ", ".join(f"`{c}`" for c in run.store.schema) or "none yet"
+        return (
+            (
+                f"There is no collection `{collection}` (collections: {have}). Only the lead can add one, with "
+                "`plan`; ask with `send_message` if the task needs it."
+            ),
+            True,
+            None,
+        )
+    records, path = inp.get("records"), inp.get("path")
+    if (records is None) == (path is None):
+        return "Give either `records` or `path`, not both.", True, None
+    task = row["task"]
+    bad_lines: list[int] = []
+    if path is not None:
+        try:
+            root, rel = _own_file(run, agent, path)
+            fd = safeio.open_beneath(root, rel)
+        except safeio.UnsafePath as e:
+            return f"Can't read that file: {e}", True, None
+        if os.fstat(fd).st_size > run.cfg.import_max_mb * 1024 * 1024:
+            os.close(fd)
+            return f"The file is larger than {run.cfg.import_max_mb:,} MB; split it.", True, None
+        source = _jsonl(fd, bad_lines)
+    elif isinstance(records, list):
+        source = iter(records)
+    else:
+        return "`records` must be a list of objects.", True, None
+    res = await asyncio.to_thread(run.store.write, collection, source, agent, task)
+    text = res.text(collection)
+    if bad_lines:
+        text += f"\n{len(bad_lines)} of the rejected lines are not valid JSON (first: line {bad_lines[0]})."
+    run.db.event(
+        agent,
+        "store_write",
+        {
+            "collection": collection,
+            "accepted": res.accepted,
+            "rejected": res.rejected,
+            "duplicates": res.duplicates,
+            "conflicts": res.conflicts,
+        },
+    )
+    return text, res.accepted == 0 and res.rejected > 0, None
+
+
+def _store_change(action: str) -> Handler:
+    """store_update and store_delete: the same picking, the same owners, the same log."""
+
+    async def handler(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
+        collection = inp.get("collection")
+        if collection not in run.store.schema:
+            have = ", ".join(f"`{c}`" for c in run.store.schema) or "none yet"
+            return f"There is no collection `{collection}` (collections: {have}).", True, None
+        if row["role"] == "worker" and (closed or run.db.task(agent)["status"] != "running"):
+            return (
+                (
+                    "Your task is handed in, so what it stored is what is being checked and can't change now. If the "
+                    "review sends it back you can correct it then; otherwise tell `lead` what is wrong."
+                ),
+                True,
+                None,
+            )
+        reason = inp.get("reason")
+        if not isinstance(reason, str) or len(reason.strip()) < REASON_MIN:
+            return (
+                "`reason` is missing: say in a sentence why these records change. It is logged.",
+                True,
+                None,
+            )
+        ids, where, new_values = inp.get("ids"), inp.get("where"), inp.get("set")
+        if (ids is None) == (where is None):
+            return "Pick the records with either `ids` or `where`, not both.", True, None
+        if ids is not None and not (
+            isinstance(ids, list) and ids and all(type(i) is int for i in ids)
+        ):
+            return "`ids` must be a list of record numbers (the `_id` of each record).", True, None
+        if where is not None and not (isinstance(where, dict) and where):
+            return (
+                (
+                    "`where` must name at least one field and its value. To pick everything a task stored, use "
+                    '{"_task": "<task id>"}.'
+                ),
+                True,
+                None,
+            )
+        if action == "update" and not (isinstance(new_values, dict) and new_values):
+            return "`set` must map at least one field to its new value.", True, None
+
+        # A record belongs to whoever wrote it. A task's owner may also change what its tasks wrote:
+        # the lead any record, a worker the records of its sub-tasks.
+        def may_change(rec: dict) -> bool:
+            return (
+                row["role"] == "lead"
+                or rec.get("_by") == agent
+                or str(rec.get("_task") or "").startswith(agent + ".")
+            )
+
+        res = await asyncio.to_thread(
+            run.store.change,
+            collection,
+            agent,
+            may_change,
+            reason.strip(),
+            ids,
+            where,
+            new_values if action == "update" else None,
+        )
+        run.db.event(
+            agent,
+            f"store_{action}",
+            {"collection": collection, "changed": res.changed, "refused": bool(res.problems)},
+        )
+        return res.text(collection, action), bool(res.problems), None
+
+    return handler
