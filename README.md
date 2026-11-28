@@ -150,6 +150,13 @@ Linux with user namespaces, `bwrap`, `pasta` (passt), `nft`, systemd (user sessi
 Python 3.14 and `uv`, an Anthropic API key. Docker for SearXNG, which is what the
 agents' `search` command talks to.
 
+Every sandbox is a user namespace. Ubuntu 23.10 and later let a program make one only
+under an AppArmor profile that allows it, and bwrap has none by default, so turn the restriction
+off before the first sandbox starts:
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (and put
+`kernel.apparmor_restrict_unprivileged_userns = 0` in a file under `/etc/sysctl.d/` to
+keep it after a reboot).
+
 A sandbox reads the host's `/etc/resolv.conf` but has its own `/run` and its own
 loopback. Where that file is systemd-resolved's link to its stub on 127.0.0.53 (the
 Ubuntu default), no name resolves inside a sandbox and `test_internet_works` fails.
@@ -210,8 +217,11 @@ make live-check   # one small real run, against the API; it says what it costs a
 The tests need what the Requirements above list, and no API key and no SearXNG.
 `make live-check` is the only target that spends money: it is never part of
 `make check`, and no CI job, test or agent runs it. `LIVE_BUDGET=` and `LIVE_TASK=` change
-the run; without a terminal to answer it refuses unless `YES=1`. Every real run gets an
-entry in `smoke-log.local.md`.
+the run. It sends nothing unless a person types `y` at a terminal; without a terminal it
+refuses. Every real run gets an entry in `smoke-log.local.md`.
+
+The lint and the tools run on a plain `python3.14` on `PATH` (`uv python install 3.14`
+puts one in `~/.local/bin`), never on the project's virtualenv.
 
 ## Where results go
 

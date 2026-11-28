@@ -6,18 +6,36 @@
 # when uv.lock no longer matches pyproject.toml, instead of quietly updating it:
 # a gate that judges a different set of packages than the lock names judges
 # nothing.
-UV_RUN ?= uv run --locked
+UV ?= uv
+UV_RUN ?= $(UV) run --locked
+# The one Python every gate runs on, here and in CI: uv reads .python-version
+# for the project's environment, CI's setup-python reads it too, and so does
+# this file.
+PYTHON_VERSION := $(strip $(file < .python-version))
 # tools/ is stdlib only, so its tests and the house lint run on a plain
-# interpreter, with nothing installed. CI passes TOOLS_PYTHON=python.
-TOOLS_PYTHON ?= python3.14
+# interpreter, with nothing installed and never the project's virtualenv.
+# CI passes TOOLS_PYTHON=python.
+TOOLS_PYTHON ?= python$(PYTHON_VERSION)
 
 .DEFAULT_GOAL := check
 
 # ---------------------------------------------------------------------------
 # Gates  (`make check` before a push; CI runs each of them)
 # ---------------------------------------------------------------------------
-.PHONY: check lint tools test
+.PHONY: check lint tools test tools-python
 check: lint tools test
+
+# The interpreter the tools run on is there and is the pinned version, or the
+# gate says what is missing and how to get it, rather than "not found".
+tools-python:
+	@$(TOOLS_PYTHON) -c 'import sys; sys.exit("%d.%d" % sys.version_info[:2] != sys.argv[1])' \
+		$(PYTHON_VERSION) 2>/dev/null || { \
+		echo "make: TOOLS_PYTHON=$(TOOLS_PYTHON) is not a Python $(PYTHON_VERSION) on PATH, and tools/ runs on one." >&2; \
+		echo "make: install it from your distribution, or run 'uv python install $(PYTHON_VERSION)', which puts" >&2; \
+		echo "make: python$(PYTHON_VERSION) in ~/.local/bin (have that on PATH); or pass TOOLS_PYTHON=/path/to/it." >&2; \
+		exit 1; }
+
+lint tools: tools-python
 
 # ruff (its rules are in pyproject.toml), then the house lint: file and test
 # length and marker comments (tools/house_lint.py says why). Seconds; the
@@ -62,9 +80,10 @@ setup:
 	@echo "setup: hooks in .git/hooks no longer run, and a branch without .githooks/ runs none."
 	@echo "setup: to commit work in progress anyway, use 'git commit --no-verify'."
 
-# What `make lint` reads, as git pathspecs: every Python file and ruff's
-# settings.
-LINT_READS := '*.py' pyproject.toml
+# What `make lint` reads, as git pathspecs: every Python file, ruff's
+# settings, the lock `uv run --locked` holds them to, the Python they run on,
+# and the recipe itself.
+LINT_READS := '*.py' pyproject.toml uv.lock .python-version Makefile
 
 # The hook runs this while git's environment still points at the index being
 # committed, and passes what it prints to `pre-commit`: `lint`, or `skip` when
@@ -90,7 +109,10 @@ pre-commit-scope:
 PRE_COMMIT_SCOPE ?= lint
 pre-commit:
 	@if [ "$(PRE_COMMIT_SCOPE)" = skip ]; then \
-		echo "pre-commit: lint skipped, the commit stages no Python file and no pyproject.toml."; \
+		echo "pre-commit: lint skipped, the commit stages none of $(LINT_READS)."; \
+	elif ! $(UV) lock --check >/dev/null 2>&1; then \
+		echo "pre-commit: uv.lock does not match pyproject.toml, so every gate refuses to run. Fix: uv lock, and stage uv.lock."; \
+		exit 1; \
 	elif ! $(MAKE) --no-print-directory lint; then \
 		echo "pre-commit: lint failed. Fix: make fix (file length, test length and marker comments by hand)."; \
 		exit 1; \
@@ -105,8 +127,8 @@ pre-commit:
 # cannot show. It spends the person's money, so it is never part of `check`,
 # and no CI job, test or agent runs it. It says what it will run and the most
 # it can cost (the run's hard stop, worked out by RunConfig itself), and sends
-# nothing unless the person types `y`. With stdin not a terminal nobody can
-# answer, so it refuses unless YES=1; under CI it refuses whatever is set.
+# nothing unless a person types `y` at a terminal: that is the only way it
+# sends anything, on purpose. Without a terminal, or under CI, it refuses.
 # LIVE_BUDGET and LIVE_TASK change the run.
 LIVE_BUDGET ?= 0.30
 LIVE_TASK ?= For Qdrant, Milvus and Weaviate, find the latest stable release: store each \
@@ -127,13 +149,10 @@ live-check:
 		echo "live-check: SearXNG is not answering on 127.0.0.1:8888, so the agents' searches will fail (README.md, Quick start)."; \
 	echo "live-check: the project's rule: every real run gets an entry in smoke-log.local.md (CLAUDE.md): the command,"; \
 	echo "live-check: the setup, the cost per agent and what it showed. Keep the run's folder."; \
-	if [ "$(YES)" = 1 ]; then \
-		echo "live-check: YES=1, so not asking."; \
-	elif [ -t 0 ]; then \
-		printf 'live-check: send it? Type y to run, anything else stops: '; read -r answer; \
-		[ "$$answer" = y ] || { echo "live-check: nothing was sent."; exit 1; }; \
-	else \
-		echo "live-check: stdin is not a terminal, so nobody can answer. Nothing was sent; YES=1 runs it without asking." >&2; \
+	if [ ! -t 0 ]; then \
+		echo "live-check: stdin is not a terminal, so no person is there to agree to the spending. Nothing was sent." >&2; \
 		exit 1; \
 	fi; \
+	printf 'live-check: send it? Type y to run, anything else stops: '; read -r answer; \
+	[ "$$answer" = y ] || { echo "live-check: nothing was sent."; exit 1; }; \
 	"$$@" "$$LIVE_TASK"

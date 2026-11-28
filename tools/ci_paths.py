@@ -51,6 +51,7 @@ JOBS: dict[str, tuple[str, ...]] = {
         "Makefile",
         "pyproject.toml",
         "uv.lock",
+        ".python-version",
     ),
 }
 

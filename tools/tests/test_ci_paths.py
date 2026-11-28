@@ -42,6 +42,7 @@ class WhatAChangeRuns(unittest.TestCase):
             "Makefile",
             "pyproject.toml",
             "uv.lock",
+            ".python-version",
         ):
             self.assertEqual(runs(path), {"test": True}, path)
 
