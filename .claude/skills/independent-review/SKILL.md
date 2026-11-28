@@ -38,8 +38,8 @@ Before the merge, when the pull request hits any **trigger**:
   `taskswarm/db.py`, which holds what a killed run resumes from.
 - **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py`,
   `taskswarm/assignments.py` and `taskswarm/tools.py`.
-- **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/` and
-  `pyproject.toml`.
+- **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/`,
+  `pyproject.toml` and `.python-version`.
 - **A refactor**: the `refactor` label, on the pull request or on an issue it closes,
   or more than 1,000 lines added.
 
