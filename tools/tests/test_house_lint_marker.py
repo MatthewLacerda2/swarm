@@ -34,8 +34,12 @@ class Markers(unittest.TestCase):
         self.assertEqual(markers(source), [])
 
     def test_an_allow_on_the_line_or_directly_above_passes(self) -> None:
-        self.assertEqual(markers("# TODO is the format  lint: allow(marker) it names the word\n"), [])
-        self.assertEqual(markers("# lint: allow(marker) `TODO` is quoted below\n# - TODO: ...\n"), [])
+        self.assertEqual(
+            markers("# TODO is the format  lint: allow(marker) it names the word\n"), []
+        )
+        self.assertEqual(
+            markers("# lint: allow(marker) `TODO` is quoted below\n# - TODO: ...\n"), []
+        )
 
     def test_an_allow_excuses_only_the_line_below_it(self) -> None:
         source = "# lint: allow(marker) a reason\n# TODO\n# XXX\nx = 1  # FIXME\n"

@@ -56,7 +56,9 @@ class FileLength(unittest.TestCase):
         self.assertEqual(house_lint.check_source(APP, source), [])
 
     def test_the_marker_counts_only_near_the_top(self) -> None:
-        source = f"{lines_of(20)}{house_lint.DATA_FILE_MARKER}\n{lines_of(house_lint.MAX_FILE_LINES)}"
+        source = (
+            f"{lines_of(20)}{house_lint.DATA_FILE_MARKER}\n{lines_of(house_lint.MAX_FILE_LINES)}"
+        )
         self.assertNotEqual(house_lint.check_source(APP, source), [])
 
     def test_files_under_tests_are_exempt(self) -> None:
@@ -90,7 +92,9 @@ class TestLength(unittest.TestCase):
     def test_a_test_method_in_a_class_counts_the_same(self) -> None:
         over = house_lint.check_source(TEST, a_test_method(house_lint.MAX_TEST_LINES + 1))
         self.assertTrue(any("test 'test_big'" in v for v in over))
-        self.assertEqual(house_lint.check_source(TEST, a_test_method(house_lint.MAX_TEST_LINES)), [])
+        self.assertEqual(
+            house_lint.check_source(TEST, a_test_method(house_lint.MAX_TEST_LINES)), []
+        )
 
     def test_async_tests_count_too(self) -> None:
         source = a_test_function(house_lint.MAX_TEST_LINES + 1).replace("def ", "async def ", 1)
@@ -112,7 +116,9 @@ class CountingLines(unittest.TestCase):
 
     def test_non_ascii_docstrings_are_still_found(self) -> None:
         # ast counts columns in UTF-8 bytes, tokenize in characters: `é` is 2 bytes.
-        source = 'def café(): """doc\ncontinued."""\n\ndef g():\n    """Résumé é."""\n    return 1\n'
+        source = (
+            'def café(): """doc\ncontinued."""\n\ndef g():\n    """Résumé é."""\n    return 1\n'
+        )
         self.assertEqual(house_lint.code_lines(source, ast.parse(source)), {1, 4, 6})
 
     def test_a_string_under_an_attribute_still_counts(self) -> None:

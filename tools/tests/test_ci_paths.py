@@ -23,8 +23,9 @@ def runs(*files: str) -> dict[str, bool]:
 
 class WhatAChangeRuns(unittest.TestCase):
     def test_markdown_only_skips_the_tests(self) -> None:
-        self.assertEqual(runs("README.md", "CLAUDE.md", "connectors/tables/anp-postos.md"),
-                         {"test": False})
+        self.assertEqual(
+            runs("README.md", "CLAUDE.md", "connectors/tables/anp-postos.md"), {"test": False}
+        )
 
     def test_the_system_prompt_runs_the_tests(self) -> None:
         # Markdown, but it is what every agent is told, and the tests check that.

@@ -72,8 +72,11 @@ class CiOk(unittest.TestCase):
 
     def test_every_answer_is_an_output_of_changes(self) -> None:
         for key in decide([]):
-            self.assertIn(f"      {key}: ${{{{ steps.diff.outputs.{key} || 'true' }}}}",
-                          self.jobs["changes"], key)
+            self.assertIn(
+                f"      {key}: ${{{{ steps.diff.outputs.{key} || 'true' }}}}",
+                self.jobs["changes"],
+                key,
+            )
 
     def test_the_diff_keeps_non_ascii_paths_readable(self) -> None:
         self.assertIn("git -c core.quotePath=false diff", self.jobs["changes"])
@@ -98,7 +101,9 @@ class EachJobRunsMakeTargets(unittest.TestCase):
         found = set()
         for name, block in jobs(WORKFLOW.read_text(encoding="utf-8")).items():
             for target in re.findall(r"^        run: make ([\w-]+)", block, flags=re.MULTILINE):
-                self.assertIn(target, targets, f"{name} runs make {target}, which the Makefile lacks")
+                self.assertIn(
+                    target, targets, f"{name} runs make {target}, which the Makefile lacks"
+                )
                 found.add(target)
         self.assertEqual(found, gates)
         check = re.search(r"^check: (.+)$", MAKEFILE.read_text(), flags=re.MULTILINE)
