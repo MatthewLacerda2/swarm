@@ -136,7 +136,7 @@ class FakeClone:
         pass
 
     def changed(self, head):
-        return self.paths.get(head, ["taskswarm/channels.py"])
+        return self.paths.get(head, ["taskswarm/status.py"])
 
     def file(self, rev, path):
         return self.files.get(path)

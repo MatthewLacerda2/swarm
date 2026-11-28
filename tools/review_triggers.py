@@ -40,8 +40,9 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "agent_bin/**",
         "deploy/**",
     ),
-    # The checks every plan and every store write passes, and the tools that
-    # enforce who may do what.
+    # The checks every plan and every store write passes, the tools that
+    # enforce who may do what, and the channels (a post wakes nobody and
+    # changes no task).
     "the gates on the plan and the store": (
         "taskswarm/plan.py",
         "taskswarm/store.py",
@@ -49,11 +50,14 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "taskswarm/handlers.py",
         "taskswarm/hand_in.py",
         "taskswarm/store_tools.py",
+        "taskswarm/channels.py",
     ),
-    # Who runs when, on what model, what it may spend, and what a killed run
+    # Who runs when, on what model, what it may spend (an agent's calls limit
+    # and the reservation before each call among it), and what a killed run
     # resumes from.
     "the schedule and the money": (
         "taskswarm/orchestrator.py",
+        "taskswarm/agent.py",
         "taskswarm/task_job.py",
         "taskswarm/final_review.py",
         "taskswarm/progress.py",

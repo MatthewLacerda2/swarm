@@ -4,12 +4,14 @@ the skill's *When* names no path the list misses."""
 from __future__ import annotations
 
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
 from tools import review_triggers
 
-SKILL = Path(__file__).resolve().parents[2] / ".claude/skills/independent-review/SKILL.md"
+ROOT = Path(__file__).resolve().parents[2]
+SKILL = ROOT / ".claude/skills/independent-review/SKILL.md"
 
 
 def hit(*paths: str, **more) -> list[str]:
@@ -48,8 +50,27 @@ class Triggers(unittest.TestCase):
         self.assertEqual(hit("pyproject.toml"), ["CI and the gates"])
 
     def test_everything_else_owes_nothing(self) -> None:
-        paths = ("README.md", "taskswarm/channels.py", "tests/test_store.py", "connectors/x.py")
+        paths = ("README.md", "tests/test_store.py", "connectors/x.py", "services/x.yml")
         self.assertEqual(hit(*paths), [])
+
+    def test_the_agent_loop_and_the_channels_owe_a_review(self) -> None:
+        self.assertEqual(hit("taskswarm/agent.py"), ["the schedule and the money"])
+        self.assertEqual(hit("taskswarm/channels.py"), ["the gates on the plan and the store"])
+
+    def test_every_file_of_the_package_is_on_a_list_or_off_on_purpose(self) -> None:
+        # The run folder's README, the status report, a run's outcome line,
+        # the command line, the empty package file and the example settings
+        # enforce no rule: a change to them owes no review. A new module is
+        # placed on a list, or here with its reason.
+        off = {"readme.py", "status.py", "outcome.py", "__main__.py", "__init__.py"}
+        off.add("config.local.example.toml")
+        listed = subprocess.run(
+            ["git", "ls-files", "taskswarm"], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout.split()
+        for path in listed:
+            with self.subTest(path=path):
+                name = path.removeprefix("taskswarm/")
+                self.assertEqual(hit(path) == [], name in off, f"place {path}")
 
     def test_a_folder_pattern_covers_what_is_nested_in_it(self) -> None:
         self.assertEqual(hit("tools/merge_queue/repo.py"), ["CI and the gates"])
@@ -95,7 +116,7 @@ class SkillPaths(unittest.TestCase):
         "# Independent review\n\n## When\n\n"
         "- **The sandbox**: `taskswarm/sandbox.py` and `agent_bin/`, in `make tools`.\n"
         "- **CI**: the `Makefile` and `.github/`.\n\n"
-        "## Dispatch\n\n- `taskswarm/channels.py` is named outside *When*.\n"
+        "## Dispatch\n\n- `taskswarm/status.py` is named outside *When*.\n"
     )
 
     def test_only_the_when_section_is_read_and_only_paths(self) -> None:
@@ -110,8 +131,8 @@ class SkillPaths(unittest.TestCase):
         self.assertIn(".python-version", skill_paths("# S\n## When\n\n`.python-version`\n"))
 
     def test_a_path_no_trigger_covers_is_named(self) -> None:
-        found = uncovered(["taskswarm/channels.py", "agent_bin/"])
-        self.assertEqual(found, ["taskswarm/channels.py"])
+        found = uncovered(["taskswarm/status.py", "agent_bin/"])
+        self.assertEqual(found, ["taskswarm/status.py"])
 
 
 class CommandLine(unittest.TestCase):
