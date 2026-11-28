@@ -237,8 +237,8 @@ def worker(*records_, summary="Stored the makers I found."):
 
 def stored(run, name="companies") -> list[dict]:
     return [
-        json.loads(l)
-        for l in (run.cfg.run_dir / "store" / f"{name}.jsonl").read_text().splitlines()
+        json.loads(line)
+        for line in (run.cfg.run_dir / "store" / f"{name}.jsonl").read_text().splitlines()
     ]
 
 

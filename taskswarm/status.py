@@ -148,7 +148,7 @@ def first_plan(run_id: str) -> dict:
             for b in json.loads(r["content"]):
                 if b.get("type") == "tool_use" and b["name"] == "plan" and b["id"] not in refused:
                     return b.get("input") or {}
-    if given := db.execute("SELECT 1 FROM meta WHERE key = 'plan_from'").fetchone():
+    if db.execute("SELECT 1 FROM meta WHERE key = 'plan_from'").fetchone():
         raise SystemExit(f"run {run_id} started from a plan file; no agent set its plan")
     raise SystemExit(f"run {run_id} has no accepted plan")
 

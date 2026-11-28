@@ -17,7 +17,7 @@ def make(tmp_path, collections=COLLECTIONS) -> Store:
 
 
 def lines(store: Store, name: str) -> list[dict]:
-    return [json.loads(l) for l in (store.root / f"{name}.jsonl").read_text().splitlines()]
+    return [json.loads(line) for line in (store.root / f"{name}.jsonl").read_text().splitlines()]
 
 
 def test_good_record_is_stored_and_stamped(tmp_path):
@@ -139,11 +139,13 @@ def test_schema_cannot_break_stored_records(tmp_path):
 
 # --- correcting and removing records ------------------------------------------------------
 
-ANYONE = lambda rec: True
+
+def ANYONE(rec: dict) -> bool:
+    return True
 
 
 def changes(store: Store) -> list[dict]:
-    return [json.loads(l) for l in (store.root / "changes.jsonl").read_text().splitlines()]
+    return [json.loads(line) for line in (store.root / "changes.jsonl").read_text().splitlines()]
 
 
 def test_records_are_numbered_and_can_be_updated(tmp_path):
@@ -266,7 +268,10 @@ def test_only_the_allowed_records_change(tmp_path):
     store = make(tmp_path)
     store.write("companies", [record("Acme")], "a", "a")
     store.write("companies", [record("Bolt")], "b", "b")
-    mine = lambda rec: rec["_by"] == "a"
+
+    def mine(rec: dict) -> bool:
+        return rec["_by"] == "a"
+
     res = store.change("companies", "a", mine, "cleaning up", where={"retrieved": "2026-11-01"})
     assert (
         res.changed == 0

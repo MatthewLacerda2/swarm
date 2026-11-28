@@ -152,7 +152,7 @@ def cadastur() -> None:
     for row in rows:
         if row[1] is None:
             continue
-        for h, v in zip(header, row):
+        for h, v in zip(header, row, strict=False):
             cols[h].append(None if v is None else str(v))
     con.register("raw", pa.table(cols))
     write(

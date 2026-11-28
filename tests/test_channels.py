@@ -16,8 +16,8 @@ TIP = "api.github.com allows 60 requests an hour without a login; read the web p
 
 def lines(run, name) -> list[dict]:
     return [
-        json.loads(l)
-        for l in (run.cfg.run_dir / "channels" / f"{name}.jsonl").read_text().splitlines()
+        json.loads(line)
+        for line in (run.cfg.run_dir / "channels" / f"{name}.jsonl").read_text().splitlines()
     ]
 
 
