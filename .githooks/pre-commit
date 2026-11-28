@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs before every commit (and, through pre-merge-commit, every merge that
-# makes one): `make pre-commit`, the lint gate, when the commit stages a file
-# lint reads. No tests: an agent commits many times per task, and the tests
+# makes one): `make pre-commit`, which runs the docs lint on every commit and
+# the lint gate when the commit stages a file lint reads. No tests: an agent commits many times per task, and the tests
 # start real sandboxes for minutes. They are `make check`, before a push.
 #
 # This folder is committed, and `make setup` (once per clone) points git at it

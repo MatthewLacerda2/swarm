@@ -111,11 +111,15 @@ pre-commit-scope:
 		exit 1; \
 	fi; echo lint
 
-# What .githooks/pre-commit runs: the lint gate, never the tests. An agent
-# commits many times per task, and the tests take minutes; they are `make
-# check`, before a push. By hand, `make pre-commit` lints whatever is on disk.
+# What .githooks/pre-commit runs: the docs lint, then the lint gate, never
+# the tests. An agent commits many times per task, and the tests take minutes;
+# they are `make check`, before a push. The docs lint runs on every commit,
+# one that stages only Markdown included: it is how a new or grown CLAUDE.md
+# or skill is judged when it is committed. It reads the docs on disk, which
+# pre-commit-scope does not compare with the index. By hand, `make
+# pre-commit` lints whatever is on disk.
 PRE_COMMIT_SCOPE ?= lint
-pre-commit:
+pre-commit: docs-lint
 	@if [ "$(PRE_COMMIT_SCOPE)" = skip ]; then \
 		echo "pre-commit: lint skipped, the commit stages none of $(LINT_READS)."; \
 	elif ! $(UV) lock --check >/dev/null 2>&1; then \
