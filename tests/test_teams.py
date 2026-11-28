@@ -18,7 +18,7 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, orchestrator, plan
+from taskswarm import config, orchestrator, plan, progress
 from taskswarm import run as runmod
 
 OPUS = "claude-opus-5-5"
@@ -105,7 +105,7 @@ def test_gates_on_splitting(make_run):
 
     ok, text = plan.apply(run, {"tasks": [task("x"), task("y", ["x"])]}, owner="a")
     assert ok and "`a.x` pending" in text and "blocked by a.x" in text
-    assert plan.ready(run) == ["other", "a.x"]
+    assert progress.ready(run) == ["other", "a.x"]
     # a piece can't be split again, and its names work with or without the owner's prefix
     run.db.update_task("a.x", status="running")
     ok, text = plan.apply(run, {"tasks": [task("deep"), task("deeper")]}, owner="a.x")
@@ -138,9 +138,9 @@ def test_pieces_start_only_while_their_task_is_at_work(make_run):
     assert plan.apply(run, GOAL | {"tasks": [task("a")]})[0]
     run.db.update_task("a", status="running")
     assert plan.apply(run, {"tasks": [task("x"), task("y")]}, owner="a")[0]
-    assert plan.ready(run) == ["a.x", "a.y"]
+    assert progress.ready(run) == ["a.x", "a.y"]
     run.db.update_task("a", status="reviewing")
-    assert plan.ready(run) == []
+    assert progress.ready(run) == []
 
 
 async def test_a_failed_task_takes_its_pieces_with_it(make_run):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import COLLECTIONS, task
 
-from taskswarm import plan
+from taskswarm import plan, progress
 
 GOAL = {
     "goal": "A list of the companies that make the thing.",
@@ -18,10 +18,10 @@ def test_first_plan(make_run):
         run, GOAL | {"collections": COLLECTIONS, "tasks": [task("a"), task("b", ["a"])]}
     )
     assert ok, text
-    assert plan.ready(run) == ["a"]
+    assert progress.ready(run) == ["a"]
     assert "companies" in run.store.schema and "blocked by a" in text
     run.db.update_task("a", status="done")
-    assert plan.ready(run) == ["b"]
+    assert progress.ready(run) == ["b"]
 
 
 def test_problems_are_all_reported_and_nothing_changes(make_run):
@@ -80,12 +80,12 @@ def test_cancel_and_failed_blockers(make_run):
     ok, text = plan.apply(run, {"cancel": ["a"]})
     assert not ok and "blocked by `a`, which is cancelled" in text
     run.db.update_task("a", status="failed")
-    assert plan.stuck(run) == ["b"]
+    assert progress.stuck(run) == ["b"]
     ok, text = plan.apply(run, {"tasks": [task("b", ["a"])]})
     assert not ok and "will never unblock" in text
     ok, text = plan.apply(run, {"tasks": [task("a2"), task("b", ["a2"])], "cancel": ["c"]})
     assert ok, text
-    assert plan.stuck(run) == [] and run.db.task("c")["status"] == "cancelled"
+    assert progress.stuck(run) == [] and run.db.task("c")["status"] == "cancelled"
 
 
 def test_task_limit(make_run):

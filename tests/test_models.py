@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from conftest import GOAL, call, lead_script, task, texts_of, tool_calls, worker
 
-from taskswarm import config, orchestrator, plan, prompts, status
+from taskswarm import config, orchestrator, plan, progress, prompts, status
 from taskswarm.__main__ import main
 
 HAIKU, SONNET, OPUS, FABLE = config.RANK
@@ -329,7 +329,7 @@ async def test_a_task_runs_on_the_model_the_plan_gives_it(make_run):
     )
     assert cost["judge"] > 5 * cost["count"]
     # the plan, the status and the run's README say which task ran on what
-    assert "`judge` done: Task judge [sonnet]" in plan.overview(run)
+    assert "`judge` done: Task judge [sonnet]" in progress.overview(run)
     assert "[sonnet]" in status.render(run.cfg.run_id)
     readme = (run.cfg.run_dir / "README.md").read_text()
     assert "some tasks on claude-sonnet-5-5" in readme and "Ran on claude-sonnet-5-5." in readme
