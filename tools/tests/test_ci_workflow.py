@@ -92,22 +92,86 @@ class CiOk(unittest.TestCase):
         self.assertLess(prepare, steps.index("run: make test"))
 
 
-class EachJobRunsMakeTargets(unittest.TestCase):
-    """A `run:` that is not `make <target>` is a check only CI has."""
+# The steps that run a command and are not a gate, by job and step name: the
+# decision which jobs run, and `CI ok`'s reading of the others. Anything else a
+# job runs must be one make target, or it is a check only CI has.
+NOT_GATES = {
+    ("changes", "Decide which jobs run"),
+    ("ok", "Every job passed, or had nothing to check"),
+}
+GATES = {"lint", "tools", "test"}
+# One make target, with variables only: `make lint TOOLS_PYTHON=python`.
+ONE_TARGET = re.compile(r"make ([\w-]+)(?: [A-Z_]+=[^\s;&|]+)*")
 
-    def test_every_gate_step_is_a_make_target(self) -> None:
-        targets = set(re.findall(r"^([a-z][\w-]*):", MAKEFILE.read_text(), flags=re.MULTILINE))
-        gates = {"lint", "tools", "test"}
-        found = set()
-        for name, block in jobs(WORKFLOW.read_text(encoding="utf-8")).items():
-            for target in re.findall(r"^        run: make ([\w-]+)", block, flags=re.MULTILINE):
-                self.assertIn(
-                    target, targets, f"{name} runs make {target}, which the Makefile lacks"
+
+def steps(block: str) -> list[tuple[str, str | None]]:
+    """Each step of a job's block: its name (or its `uses:`) and its command."""
+    out = []
+    for step in re.split(r"^      - ", block, flags=re.MULTILINE)[1:]:
+        name = re.search(r"^(?:\s*)name: (.+)$", step, flags=re.MULTILINE)
+        uses = re.search(r"^(?:\s*)uses: (.+)$", step, flags=re.MULTILINE)
+        run = re.search(r"^\s*run: (.*)$((?:\n {10,}.*|\n\s*$)*)", step, flags=re.MULTILINE)
+        command = None
+        if run:
+            command = run.group(2) if run.group(1).strip() in ("|", ">", ">-") else run.group(1)
+            command = command.strip()
+        out.append(((name or uses).group(1).strip(), command))
+    return out
+
+
+class EachJobRunsMakeTargets(unittest.TestCase):
+    """A `run:` that is not one `make <target>` is a check only CI has."""
+
+    def setUp(self) -> None:
+        self.jobs = jobs(WORKFLOW.read_text(encoding="utf-8"))
+        self.targets = set(re.findall(r"^([a-z][\w-]*):", MAKEFILE.read_text(), flags=re.MULTILINE))
+
+    def gate_targets(self, workflow_jobs: dict[str, str]) -> list[str]:
+        """The make target of every command step, failing on any step that is not one."""
+        found = []
+        for job, block in workflow_jobs.items():
+            for name, command in steps(block):
+                if command is None or (job, name) in NOT_GATES:
+                    continue
+                one = ONE_TARGET.fullmatch(command)
+                self.assertIsNotNone(
+                    one,
+                    f"{job} / {name} runs {command!r}: a gate step is one make target "
+                    "(put the check in the Makefile), or, for a step that is not a gate, "
+                    "name it in NOT_GATES in tools/tests/test_ci_workflow.py",
                 )
-                found.add(target)
-        self.assertEqual(found, gates)
+                self.assertIn(one.group(1), self.targets, f"{job} runs a target the Makefile lacks")
+                found.append(one.group(1))
+        return found
+
+    def test_every_command_step_is_one_make_target(self) -> None:
+        self.assertEqual(set(self.gate_targets(self.jobs)), GATES)
+
+    def test_make_check_runs_what_ci_runs(self) -> None:
         check = re.search(r"^check: (.+)$", MAKEFILE.read_text(), flags=re.MULTILINE)
-        self.assertEqual(set(check.group(1).split()), gates, "make check runs what CI runs")
+        self.assertEqual(set(check.group(1).split()), GATES)
+
+    def test_every_step_named_as_not_a_gate_still_exists(self) -> None:
+        named = {(job, name) for job, block in self.jobs.items() for name, _ in steps(block)}
+        self.assertLessEqual(NOT_GATES, named, "remove the stale entry from NOT_GATES")
+
+    def test_a_command_beside_the_target_is_flagged(self) -> None:
+        for command in (
+            "make test && pytest -k x",
+            "uv run mypy .",
+            "make lint; ruff check .",
+            "make lint tools",
+        ):
+            block = f"    steps:\n      - name: Gate\n        run: {command}\n"
+            with self.subTest(command=command), self.assertRaises(AssertionError):
+                self.gate_targets({"lint": block})
+
+    def test_a_command_in_a_block_is_read_whole(self) -> None:
+        block = "    steps:\n      - name: Gate\n        run: |\n          make test\n          pytest\n"
+        with self.assertRaises(AssertionError):
+            self.gate_targets({"test": block})
+        one = "    steps:\n      - name: Gate\n        run: |\n          make test\n"
+        self.assertEqual(self.gate_targets({"test": one}), ["test"])
 
 
 class EveryReadyPullRequestGetsARun(unittest.TestCase):
