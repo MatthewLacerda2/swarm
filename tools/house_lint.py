@@ -210,14 +210,22 @@ def iter_python_files(root: Path) -> list[Path]:
 
 def scan(root: Path) -> list[str]:
     """Every finding in the tree under ``root``. A root that is missing, or holds
-    no Python file, is one: a scan of nothing passes nothing."""
+    no Python file, is one: a scan of nothing passes nothing.
+
+    Whether a file is under ``tests/`` is read from its path inside the tree,
+    the root's own name included, so a scan of the repository and a scan of
+    ``tests`` alone judge a test file the same way. The folders above the root
+    never count: a checkout that happens to sit under a ``tests`` folder is not
+    a test.
+    """
     files = iter_python_files(root) if root.is_dir() else []
     if not files:
         return [f"{root}: no Python files to scan: is it the right folder?"]
+    name = Path(root.resolve().name)
     violations: list[str] = []
     for path in files:
         source = path.read_text(encoding="utf-8")
-        violations.extend(check_source(path, source, in_tree=path.relative_to(root)))
+        violations.extend(check_source(path, source, in_tree=name / path.relative_to(root)))
     return violations
 
 

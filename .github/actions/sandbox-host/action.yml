@@ -46,17 +46,19 @@ runs:
         cp deploy/task-swarm.slice ~/.config/systemd/user/
         systemctl --user daemon-reload
 
-    # A sandbox reads the host's /etc/resolv.conf, and on this image it names
-    # only systemd-resolved's stub, 127.0.0.53. That is a loopback address,
-    # and the sandbox has a network namespace of its own, whose loopback has
-    # nothing listening: no name resolves inside, and test_internet_works
-    # fails. The file systemd-resolved keeps with the servers it forwards to
-    # works the same inside and out. A developer machine with the stub needs
-    # the same change (README.md, Requirements).
-    - name: Point /etc/resolv.conf at the real name servers
+    # A sandbox reads the host's /etc/resolv.conf, and on this image that
+    # fails twice. It is a symlink into /run/systemd/resolve/, and a sandbox's
+    # /run is its own empty one, so inside it points at nothing. And what it
+    # names is systemd-resolved's stub, 127.0.0.53: a loopback address, while
+    # the sandbox has a network namespace of its own, whose loopback has
+    # nothing listening. Either way no name resolves inside, and
+    # test_internet_works fails. A plain file with the servers the stub
+    # forwards to works the same inside and out. A developer machine set up
+    # the same way needs the same change (README.md, Requirements).
+    - name: Make /etc/resolv.conf a file that names the real name servers
       shell: bash
       run: |
-        sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+        sudo cp --remove-destination /run/systemd/resolve/resolv.conf /etc/resolv.conf
         grep '^nameserver' /etc/resolv.conf
 
     # One sandbox the way taskswarm/sandbox.py starts them, minus the rules,

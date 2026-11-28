@@ -159,6 +159,24 @@ class Scanning(unittest.TestCase):
         (root / "big.py").write_text(lines_of(house_lint.MAX_FILE_LINES + 1))
         self.assertTrue(any("big.py: file has" in v for v in house_lint.scan(root)))
 
+    def test_tests_are_exempt_from_file_length_in_a_scan_of_the_whole_tree(self) -> None:
+        for folder in ("tests", "tools/tests"):
+            (self.root / folder).mkdir(parents=True)
+            (self.root / folder / "test_big.py").write_text(lines_of(400))
+        self.assertEqual(house_lint.scan(self.root), [])
+
+    def test_a_scan_of_the_tests_folder_itself_judges_them_as_tests(self) -> None:
+        tests = self.root / "tests"
+        tests.mkdir()
+        (tests / "test_big.py").write_text(lines_of(400))
+        self.assertEqual(house_lint.scan(tests), [])
+        (tests / "test_long.py").write_text(a_test_function(house_lint.MAX_TEST_LINES + 1))
+        self.assertEqual(len(house_lint.scan(tests)), 1)
+
+    def test_the_repositorys_tests_are_never_held_to_the_file_length(self) -> None:
+        findings = house_lint.scan(house_lint.REPO)
+        self.assertEqual([f for f in findings if "/tests/" in f and "file has" in f], [])
+
     def test_a_missing_or_empty_root_fails(self) -> None:
         for root in (self.root / "missing", self.root):
             self.assertEqual(self.run_main(str(root))[0], 1, root)
