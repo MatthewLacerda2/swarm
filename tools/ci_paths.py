@@ -58,11 +58,12 @@ JOBS: dict[str, tuple[str, ...]] = {
 # on every change (`changes`, `lint`, `tools`, `CI ok`). `tools/` and
 # `connectors/` are here because the tests import neither: the `tools` job
 # tests tools/, and the `lint` job lints both. `.githooks/` runs only on a
-# developer's commit.
+# developer's commit, and `.git-blame-ignore-revs` only in `git blame`.
 UNGATED = (
     "**/*.md",
     "LICENSE",
     ".gitignore",
+    ".git-blame-ignore-revs",
     ".githooks/**",
     ".github/dependabot.yml",
     ".github/rulesets/**",

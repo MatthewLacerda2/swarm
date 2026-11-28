@@ -150,6 +150,12 @@ Linux with user namespaces, `bwrap`, `pasta` (passt), `nft`, systemd (user sessi
 Python 3.14 and `uv`, an Anthropic API key. Docker for SearXNG, which is what the
 agents' `search` command talks to.
 
+A sandbox reads the host's `/etc/resolv.conf` but has its own `/run` and its own
+loopback. Where that file is systemd-resolved's link to its stub on 127.0.0.53 (the
+Ubuntu default), no name resolves inside a sandbox and `test_internet_works` fails.
+Make it a plain file that names the real servers:
+`sudo cp --remove-destination /run/systemd/resolve/resolv.conf /etc/resolv.conf`.
+
 ## Quick start
 
 ```bash
@@ -162,7 +168,8 @@ mkdir -p ~/.config/task-swarm && chmod 700 ~/.config/task-swarm
 # put your API key (only the key) in ~/.config/task-swarm/anthropic.key, then:
 chmod 600 ~/.config/task-swarm/anthropic.key
 
-uv run pytest                                  # sandbox escape tests and the rest
+make setup                                     # once per clone: each commit runs the lint
+make check                                     # every gate: lint, tools, the tests (sandbox escapes included)
 
 uv run task-swarm run --budget 0.60 "Market survey of open-source vector databases: ..."
 uv run task-swarm run --budget 5 --lead sonnet --worker haiku --data ~/datasets "..."
@@ -184,6 +191,26 @@ incomplete (`done_with_gaps`); anything else is 1.
 start and every problem is listed. The lead owns it from the first minute and can
 still change it. This is the cheapest way to a good run: think the task through
 beforehand, with a model or without, and hand in the result.
+
+## Working on task-swarm
+
+One `Makefile` holds every gate, and CI runs those same targets
+(`.github/workflows/ci.yml`), so nothing is checked only in one place.
+
+```bash
+make check        # everything below; run it before a push
+make lint         # ruff check, ruff format --check, the house lint (tools/house_lint.py)
+make tools        # the repository's own tools and their tests (stdlib only)
+make test         # uv run pytest: whole runs with a scripted model, on real sandboxes
+make fix          # the formatter and ruff's safe fixes
+make setup        # once per clone: each commit runs `make pre-commit` (the lint, never the tests)
+make live-check   # one small real run, against the API; it says what it costs and asks first
+```
+
+The tests need what the Requirements above list, and no API key and no SearXNG.
+`make live-check` is the only target that spends money: it is never part of
+`make check`, and no CI job, test or agent runs it. Every real run gets an entry in
+`smoke-log.local.md`.
 
 ## Where results go
 
