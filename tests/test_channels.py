@@ -6,6 +6,7 @@ import json
 import re
 
 from conftest import GOAL, bash, call, lead_script, task, worker
+
 from taskswarm import channels, orchestrator, status
 from taskswarm import run as runmod
 

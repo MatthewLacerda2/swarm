@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from conftest import (
     COLLECTIONS,
     GOAL,
@@ -18,6 +17,7 @@ from conftest import (
     tool_calls,
     worker,
 )
+
 from taskswarm import config, orchestrator, plan
 from taskswarm import run as runmod
 

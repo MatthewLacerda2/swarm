@@ -9,6 +9,7 @@ it. Skips files that exist. LIBRARY_DATA is the library's data folder (default
 
 import os
 from pathlib import Path
+
 import duckdb
 
 L = Path(os.environ.get("LIBRARY_DATA", "library/data")).resolve()

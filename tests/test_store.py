@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from conftest import COLLECTIONS, record
+
 from taskswarm.store import Store, schema_problems
 
 

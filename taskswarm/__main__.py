@@ -44,7 +44,8 @@ def _execute(run) -> int:
 
 
 def cmd_run(args) -> int:
-    from . import llm, run as runmod
+    from . import llm
+    from . import run as runmod
 
     if args.file:
         task = Path(args.file).read_text().strip()
@@ -101,7 +102,8 @@ def cmd_run(args) -> int:
 
 
 def cmd_resume(args) -> int:
-    from . import llm, run as runmod
+    from . import llm
+    from . import run as runmod
 
     cfg = config.RunConfig(run_id=args.run_id)
     if not (cfg.run_dir / "run.db").exists():

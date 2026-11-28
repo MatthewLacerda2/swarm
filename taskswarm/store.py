@@ -35,9 +35,9 @@ import os
 import re
 import threading
 from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable
 from urllib.parse import urlparse
 
 TYPES = ("string", "integer", "number", "boolean", "date", "url")

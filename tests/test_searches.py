@@ -9,8 +9,8 @@ import urllib.error
 import urllib.request
 
 import pytest
-
 from conftest import COLLECTIONS, GOAL, bash, call, lead_script, task
+
 from taskswarm import config, orchestrator, prompts, searches, status
 
 

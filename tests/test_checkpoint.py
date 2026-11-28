@@ -4,6 +4,7 @@ answer, nothing blocked by it starts until its owner has ruled."""
 from __future__ import annotations
 
 from conftest import COLLECTIONS, GOAL, call, lead_script, task, worker
+
 from taskswarm import orchestrator, plan, status
 
 QUESTION = "Can a maker's size be estimated from its website better than always guessing the most common size?"

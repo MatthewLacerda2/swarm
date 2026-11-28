@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from conftest import COLLECTIONS, task
+
 from taskswarm import plan
 
 GOAL = {

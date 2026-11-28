@@ -185,7 +185,7 @@ class RunConfig:
         return round(self.run_budget * self.hard_stop_ratio, 2)
 
     @classmethod
-    def from_dict(cls, data: dict) -> "RunConfig":
+    def from_dict(cls, data: dict) -> RunConfig:
         """A stored config, including one written by an older version."""
         data = dict(data)
         if "model" in data:  # one model for the whole team
