@@ -1,11 +1,12 @@
 """Every human check left unrun on a pull request merged since a moment, in one list.
 
-A check only a person can do (the page in a real browser, how it looks) never
-keeps a pull request a draft: it goes in the description as a checklist under
-`## For a human`, and the pull request merges. That keeps merging fast and
-scatters the checks across every description that merged. This gathers them,
-as Markdown ready to paste into a report: a heading per pull request with its
-unticked items, then a one-line total.
+A check only a person can do (a run against the real API, which spends money,
+or reading what a run left in its folder) never keeps a pull request a draft:
+it goes in the description as a checklist under `## For a human`, and the pull
+request merges. That keeps merging fast and scatters the checks across every
+description that merged. This gathers them, as Markdown ready to paste into a
+report: a heading per pull request with its unticked items, then a one-line
+total.
 
 Only two things in a description are read:
 

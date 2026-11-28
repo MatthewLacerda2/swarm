@@ -1,9 +1,8 @@
 """`named-path`: a path or a `make` target that a doc or a comment names exists.
 
 A pointer to a file that moved, or to a target that was renamed, still reads
-as true, and sends the next agent to nothing. In a template it is worse: every
-project made from it moves things. So what an agent reads as description is
-scanned for what it names, and each name is looked up:
+as true, and sends the next agent to nothing. So what an agent reads as
+description is scanned for what it names, and each name is looked up:
 
 - **What is read** (`reads`): every line outside a code fence of the Markdown
   under `docs/` or `.claude/` and of every `CLAUDE.md` and `README.md`; and
@@ -19,16 +18,13 @@ scanned for what it names, and each name is looked up:
   and a `?query`. A `:12` or `::symbol` after it is not part of it. A token
   still holding a template or glob character (`<name>`, `*`, `{a,b}`, `…`,
   `$`, `~`, `%`) or a `..` names no one file and is skipped, and an absolute
-  path starts with no root.
-- **Inside a layer** (`LAYERS`): in a file under `backend/` or `frontend/`, a
-  token is also read from the folders that layer's own docs and comments write
-  paths from (`backend/`; `frontend/src/` and `frontend/`), when it starts
-  with one of their folders (`tools/house_lint.py`, `lib/api/client.ts`). It
-  passes if any reading exists.
+  path starts with no root. A path is read from the repository's root,
+  wherever it is named.
 - **What exists** (`core.Tree`): a file git tracks or would track (so a new
   file counts before `git add`, and a deleted one does not), a directory
   holding one, or a path git ignores whose directory exists (`.env`,
-  `backend/.venv/`): made on a machine, never committed, so named on purpose.
+  `taskswarm/config.local.toml`): made on a machine, never committed, so named
+  on purpose.
 - **A `make` target** is read in a code span (`` `make docs-lint` ``), where
   `make` is the command and not the verb, and on a line of a code fence that
   starts with `make` (paths in a fence stay unread: a fence holds examples).
@@ -36,8 +32,7 @@ scanned for what it names, and each name is looked up:
   target of the root `Makefile`.
 
 A path named on purpose though absent from the tree (a file a command creates,
-a path in a project made from this template) is excused where it is named, with
-the reason: an HTML comment `<!-- lint: allow(named-path) <why> -->` on the
+a file a sibling branch adds) is excused where it is named, with the reason: an HTML comment `<!-- lint: allow(named-path) <why> -->` on the
 line or in the run of them just above it in Markdown, and a comment
 `lint: allow(named-path) <why>` on the line or the one just above it in code.
 """
@@ -51,29 +46,13 @@ from tools.docs_lint.core import Doc, Violation, allowed_line, violation
 
 RULE = "named-path"
 
-# The top-level folders a named path may start with: this template's, with
-# `docs`, which its docs name before it exists. A project made from it adds its
-# own. The list is fixed, not read from the tree, so the names into a folder
-# that is deleted still fail.
+# The top-level folders a named path may start with. The list is fixed, not
+# read from the tree, so the names into a folder that is deleted still fail; a
+# new top-level folder is added here.
 ROOTS = frozenset(
-    {"backend", "frontend", "tools", "docs", "docker", ".github", ".claude", ".githooks"}
+    {"taskswarm", "tests", "tools", "connectors", "agent_bin", "deploy", "services"}
+    | {".github", ".claude", ".githooks"}
 )
-
-# For a file under each layer, the folders its paths may be written from, and
-# the folders there a path may start with. Fixed for the same reason as ROOTS;
-# a folder added later is read too, while it exists.
-LAYERS = {
-    "backend": {
-        "backend": frozenset(
-            {"api", "core", "models", "repositories", "schemas", "services", "tests"}
-            | {"tools", "utils"}
-        ),
-    },
-    "frontend": {
-        "frontend/src": frozenset({"components", "i18n", "lib", "routes"}),
-        "frontend": frozenset({"eslint-rules", "scripts", "src"}),
-    },
-}
 
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".sh"})
 MARKDOWN_NAMES = frozenset({"CLAUDE.md", "README.md"})
@@ -139,27 +118,10 @@ def _path_of(token: str) -> str | None:
     return token
 
 
-def _readings(path: str, doc: Doc) -> list[str]:
-    """Where `path`, named in `doc`, may point, read from the root: from the
-    root when it starts with a root, and from each folder of `doc`'s layer
-    where it starts with a folder there."""
-    first = path.split("/", 1)[0]
-    found = [path] if first in ROOTS else []
-    for base, folders in LAYERS.get(doc.path.parts[0], {}).items():
-        if first in folders or f"{base}/{first}" in doc.tree.dirs:
-            found.append(f"{base}/{path}")
-    return found
-
-
-def named_in(text: str, doc: Doc) -> list[tuple[str, list[str]]]:
-    """Each path `text` names, with where it may point."""
-    found = []
-    for token in _TOKEN.findall(text):
-        path = _path_of(token)
-        readings = _readings(path, doc) if path else []
-        if path and readings:
-            found.append((path, readings))
-    return found
+def named_in(text: str) -> list[str]:
+    """Each path `text` names that starts with one of the `ROOTS`."""
+    paths = (_path_of(token) for token in _TOKEN.findall(text))
+    return [path for path in paths if path and path.split("/", 1)[0] in ROOTS]
 
 
 def targets_in(command: str) -> list[str]:
@@ -202,8 +164,8 @@ def _missing(doc: Doc) -> list[tuple[int, str]]:
             "remove it (or allow it, saying why it is named on purpose)",
         )
         for index, text in _texts(doc)
-        for path, readings in named_in(text, doc)
-        if not any(doc.tree.has(reading) for reading in readings)
+        for path in named_in(text)
+        if not doc.tree.has(path)
     ]
     wrong += [
         (index, f"names `make {target}`, which is not a target in the Makefile")

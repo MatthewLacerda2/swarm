@@ -1,37 +1,32 @@
 """How `tools/regression.py` runs one target on the base, and judges it.
 
-A target is one test file a runner runs by name: a pytest file of `backend/`,
-a vitest file of `frontend/`, a unittest file of `tools/`. It runs only the
-tests the change adds or changes (`tools/regression_names.py` finds them, and
-says when there are none to find: then the whole file runs). Each run ends in
-one of three outcomes:
+A target is one test file a runner runs by name: a pytest file of `tests/`,
+run with `uv run pytest` as the project's own tests are, or a unittest file of
+`tools/`. It runs only the tests the change adds or changes
+(`tools/regression_names.py` finds them, and says when there are none to find:
+then the whole file runs). Each run ends in one of three outcomes:
 
     failed   a test failed: the bug shows on the base, which is the point
     passed   every test passed: the test does not reproduce the bug
-    broken   nothing could be judged: the file does not import or compile,
-             no test ran, or every failure is a name the base lacks
+    broken   nothing could be judged: the file does not import, no test ran,
+             or every failure is a name the base lacks
 
 A name the base lacks is what a test calling only the fix's new API fails
-with on any base, so it proves nothing:
+with on any base, so it proves nothing: `ImportError`, `NameError`,
+`AttributeError` (but not on `None`, which is how a bug usually shows), and a
+`TypeError` for a signature the base lacks: an unexpected keyword argument,
+too many positional ones, or a missing one.
 
-    Python      `ImportError`, `NameError`, `AttributeError` (but not on
-                `None`, which is how a bug usually shows), and a `TypeError`
-                for a signature the base lacks: an unexpected keyword
-                argument, too many positional ones, or a missing one
-    JavaScript  `ReferenceError: … is not defined`, `TypeError: … is not a
-                function` / `constructor`, and React's `Element type is
-                invalid … got: undefined` (a component the module lacks)
+What a pattern cannot see still counts as a failure: a new constant the base
+reads as something else, a refusal the fix adds. Only the tests that run are
+judged, so an older test of the same file failing on the base counts only when
+the file runs whole.
 
-What a pattern cannot see still counts as a failure: a test of a route the
-fix adds gets the base's 404, and a new constant reads as `undefined`. Only
-the tests that run are judged, so an older test of the same file failing on
-the base counts only when the file runs whole.
+Only a test body's failure counts: pytest's setup errors (a fixture that
+fails) are broken, not failed. A run past `TIMEOUT` has failed: a hung test is
+the bug showing, and its whole process group is killed.
 
-Only a test body's failure counts: pytest's setup errors (no database) are
-broken, not failed. A run past `TIMEOUT` has failed: a hung test is the bug
-showing, and its whole process group is killed.
-
-Pure but for `call`, `install`, `run_target` and `drop_database`.
+Pure but for `call` and `run_target`.
 """
 
 from __future__ import annotations
@@ -44,12 +39,11 @@ import signal
 import subprocess
 import sys
 import xml.etree.ElementTree as ElementTree
-from collections.abc import Callable
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import NamedTuple
 
 PASSED, FAILED, BROKEN = "passed", "failed", "broken"
-TIMEOUT = 600  # seconds per target, and per dependency install
+TIMEOUT = 600  # seconds per target
 
 _PY_MISSING = re.compile(
     r"^(?:\w+\.)*(?:ImportError|ModuleNotFoundError|NameError|AttributeError)\b"
@@ -60,25 +54,18 @@ _PY_SIGNATURE = re.compile(
     r"|takes .* positional arguments? but \d+ (?:was|were) given"
     r"|missing \d+ required (?:positional|keyword-only) arguments?)"
 )
-_JS_MISSING = re.compile(
-    r"^(?:ReferenceError: .* is not defined"
-    r"|TypeError: .* is not a (?:function|constructor)"
-    r"|(?:\w*Error: )?Element type is invalid.* but got: undefined)"
-)
 
 
 class Target(NamedTuple):
-    """One test file: `layer` is the directory its runner runs from, `path`
-    the file relative to it, `tests` what of it runs (every test, if none):
-    pytest node ids, vitest full names, unittest qualified names."""
+    """One test file, `path` from the repository's root, and `tests`, what of
+    it runs (every test, if none): pytest node ids, unittest qualified names."""
 
     runner: str
-    layer: str
     path: str
     tests: tuple[str, ...] = ()
 
     def __str__(self) -> str:
-        return f"{self.runner} {PurePosixPath(self.layer, self.path)}"
+        return f"{self.runner} {self.path}"
 
 
 def py_missing(failure: str) -> bool:
@@ -87,14 +74,10 @@ def py_missing(failure: str) -> bool:
     return bool(_PY_MISSING.match(failure)) and not _PY_NONE.match(failure)
 
 
-def js_missing(failure: str) -> bool:
-    return bool(_JS_MISSING.match(failure))
-
-
-def judged(failures: list[str], missing: Callable[[str], bool]) -> str:
+def judged(failures: list[str]) -> str:
     """A run that exited non-zero: failed, unless no test failed or each
     failure is only a name the base lacks."""
-    if not failures or all(missing(f) for f in failures):
+    if not failures or all(py_missing(f) for f in failures):
         return BROKEN
     return FAILED
 
@@ -113,24 +96,7 @@ def pytest_outcome(code: int, junit: str) -> str:
         return PASSED if ran else BROKEN
     if code != 1:
         return BROKEN
-    return judged([f.get("message") or "" for f in report.iter("failure")], py_missing)
-
-
-def vitest_outcome(code: int, report: str) -> str:
-    """From vitest's exit code and JSON report. A file that does not load
-    reports no failing test; a `-t` that matches nothing skips every test and
-    exits 0, so a pass needs a test that passed."""
-    try:
-        files = json.loads(report).get("testResults") or []
-    except ValueError:
-        return BROKEN
-    tests = [test for file in files for test in file.get("assertionResults") or []]
-    if code == 0:
-        return PASSED if any(test.get("status") == "passed" for test in tests) else BROKEN
-    failures = [
-        (test.get("failureMessages") or [""])[0] for test in tests if test.get("status") == "failed"
-    ]
-    return judged(failures, js_missing)
+    return judged([f.get("message") or "" for f in report.iter("failure")])
 
 
 def unittest_outcome(code: int, report: str) -> str:
@@ -145,7 +111,7 @@ def unittest_outcome(code: int, report: str) -> str:
         return BROKEN
     if code == 0:
         return PASSED if done.get("ran") and not done.get("unmatched") else BROKEN
-    return judged(done["failures"], py_missing)
+    return judged(done["failures"])
 
 
 # One unittest file, run in a fresh interpreter from the base worktree so
@@ -196,39 +162,24 @@ Path(report).write_text(json.dumps(done))
 sys.exit(0 if run and run.wasSuccessful() else 1)
 """
 
-OUTCOMES = {"pytest": pytest_outcome, "vitest": vitest_outcome, "unittest": unittest_outcome}
+OUTCOMES = {"pytest": pytest_outcome, "unittest": unittest_outcome}
 
 
-def command(t: Target, report: Path, python: str, bun: str) -> list[str]:
-    """The command that runs `t`, writing its report to `report`."""
+def command(t: Target, report: Path, uv: str) -> list[str]:
+    """The command that runs `t`, writing its report to `report`. `uv run
+    --frozen` installs the base's own dependencies from its lockfile, into the
+    base worktree, and never rewrites the lockfile."""
     if t.runner == "pytest":
         selected = t.tests or (t.path,)
-        return [python, "-m", "pytest", *selected, "-p", "no:cacheprovider", f"--junitxml={report}"]
-    if t.runner == "vitest":
-        named = ["-t", f"^(?:{'|'.join(map(js_escape, t.tests))})$"] if t.tests else []
-        return [
-            bun,
-            "run",
-            "vitest",
-            "run",
-            t.path,
-            *named,
-            "--reporter=default",
-            "--reporter=json",
-            f"--outputFile.json={report}",
-        ]
+        pytest = ["pytest", *selected, "-p", "no:cacheprovider", f"--junitxml={report}"]
+        return [uv, "run", "--frozen", *pytest]
     return [sys.executable, "-c", UNITTEST, t.path, str(report), *t.tests]
-
-
-def js_escape(name: str) -> str:
-    """`name` as a JavaScript regular expression that matches only itself."""
-    return re.sub(r"[\\^$.*+?()[\]{}|/]", r"\\\g<0>", name)
 
 
 def call(argv: list[str], cwd: Path, env: dict[str, str]) -> int | None:
     """Run `argv`, then print its output; `None` when it timed out. It runs in
-    a session of its own, so a timeout kills what it started too (vitest's
-    workers under bun, say), not just the process itself."""
+    a session of its own, so a timeout kills what it started too (a sandbox a
+    test opened, say), not just the process itself."""
     proc = subprocess.Popen(
         argv,
         cwd=cwd,
@@ -249,40 +200,12 @@ def call(argv: list[str], cwd: Path, env: dict[str, str]) -> int | None:
     return proc.returncode
 
 
-def install(base: Path, bun: str) -> bool:
-    """The base's own frontend dependencies, from its lockfile. `HUSKY=0`
-    keeps the install from pointing the shared git config at the base's hooks."""
-    env = {**os.environ, "HUSKY": "0"}
-    print(f"$ cd {base / 'frontend'} && {bun} install --frozen-lockfile", flush=True)
-    return call([bun, "install", "--frozen-lockfile"], base / "frontend", env) == 0
-
-
-def run_target(t: Target, base: Path, scratch: Path, python: str, bun: str) -> str:
+def run_target(t: Target, base: Path, scratch: Path, uv: str) -> str:
     """Run `t` inside the base worktree `base`; its report goes in `scratch`."""
     report = scratch / hashlib.sha1(str(t).encode()).hexdigest()
     print(f"$ {t}", flush=True)
-    code = call(command(t, report, python, bun), base / t.layer, dict(os.environ))
+    code = call(command(t, report, uv), base, dict(os.environ))
     if code is None:
         return FAILED
     text = report.read_text(encoding="utf-8") if report.is_file() else ""
     return OUTCOMES[t.runner](code, text)
-
-
-# Drops the test database the base's own conftest made for the base worktree,
-# by the conftest's own naming and connection, so neither the name nor the
-# server's address is rebuilt here. Run from the worktree's backend/ while it
-# exists.
-DROP_DATABASE = """
-import asyncio
-from tests.conftest import _drop_database, _test_db_name
-asyncio.run(_drop_database(_test_db_name()))
-print("dropped", _test_db_name())
-"""
-
-
-def drop_database(base: Path, python: str) -> None:
-    """Drop the base worktree's test database. Each run's worktree has a path
-    of its own, so a database is never shared with another base; failing to
-    drop it only leaves it behind, so it warns and goes on."""
-    if call([python, "-c", DROP_DATABASE], base / "backend", dict(os.environ)) != 0:
-        print("warning: the base's test database was not dropped.", flush=True)

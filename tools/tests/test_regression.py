@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from pathlib import Path
 
 from tools.regression import closes, excused, fixes, laid, owed, target, targets, verdict
 from tools.regression_runners import (
@@ -11,25 +12,20 @@ from tools.regression_runners import (
     FAILED,
     PASSED,
     Target,
+    command,
     pytest_outcome,
     unittest_outcome,
-    vitest_outcome,
 )
 
 FIX = {"labels": [{"name": "fix"}]}
 FEAT = {"labels": [{"name": "feat"}]}
-REASON = "No regression test on base: the bug was only visible in a real browser."
-PYTEST = Target("pytest", "backend", "tests/api/v1/test_items.py")
+REASON = "No regression test on base: the bug only shows against the real API."
+PYTEST = Target("pytest", "tests/test_store.py")
 
 
 def junit(*messages: str) -> str:
     cases = "".join(f'<testcase name="t"><failure message="{m}"/></testcase>' for m in messages)
     return f"<testsuites><testsuite>{cases}</testsuite></testsuites>"
-
-
-def vitest(*messages: str) -> str:
-    tests = [{"status": "failed", "failureMessages": [m]} for m in messages]
-    return json.dumps({"testResults": [{"assertionResults": tests}]})
 
 
 class WhatIsOwed(unittest.TestCase):
@@ -48,7 +44,7 @@ class WhatIsOwed(unittest.TestCase):
 
     def test_an_exception_line_with_its_reason_owes_nothing(self) -> None:
         self.assertEqual(owed([1], f"Closes #1\n\n{REASON}\n", []), [])
-        self.assertEqual(excused(f"- **{REASON}**"), "the bug was only visible in a real browser.")
+        self.assertEqual(excused(f"- **{REASON}**"), "the bug only shows against the real API.")
 
     def test_an_exception_needs_a_reason_and_a_line_of_its_own(self) -> None:
         self.assertIsNone(excused("No regression test on base: n/a"))
@@ -56,38 +52,40 @@ class WhatIsOwed(unittest.TestCase):
 
 
 class WhatRuns(unittest.TestCase):
-    def test_each_layer_names_its_runner(self) -> None:
+    def test_each_folder_names_its_runner(self) -> None:
+        self.assertEqual(target("tests/test_plan.py"), Target("pytest", "tests/test_plan.py"))
         self.assertEqual(
-            target("backend/tests/core/test_config.py"),
-            Target("pytest", "backend", "tests/core/test_config.py"),
-        )
-        self.assertEqual(
-            target("frontend/src/a/b.test.tsx"), Target("vitest", "frontend", "src/a/b.test.tsx")
-        )
-        self.assertEqual(
-            target("tools/tests/test_ci_paths.py"),
-            Target("unittest", ".", "tools/tests/test_ci_paths.py"),
+            target("tools/tests/test_comments.py"),
+            Target("unittest", "tools/tests/test_comments.py"),
         )
 
     def test_helpers_and_other_folders_name_no_target(self) -> None:
         for path in (
-            "backend/tests/conftest.py",
-            "frontend/eslint-rules/tester.ts",
-            "docs/test_x.py",
-            "backend/test_x.ts",
-            "frontend/src/a.ts",
+            "tests/conftest.py",
+            "taskswarm/test_x.py",
+            "connectors/test_x.py",
+            "tests/test_x.txt",
+            "tools/regression.py",
         ):
             self.assertIsNone(target(path), path)
 
     def test_helpers_and_fixtures_are_laid_over_too(self) -> None:
-        for path in ("backend/tests/conftest.py", "frontend/src/fixtures/reply.json"):
+        for path in ("tests/conftest.py", "tools/tests/fixtures/human_checks.json"):
             self.assertTrue(laid(path), path)
-        self.assertFalse(laid("backend/services/items.py"))
+        self.assertFalse(laid("taskswarm/store.py"))
 
     def test_a_deleted_test_runs_nothing(self) -> None:
-        paths = ["backend/tests/test_gone.py", "backend/tests/test_kept.py"]
+        paths = ["tests/test_gone.py", "tests/test_kept.py"]
         found = targets(paths, lambda p: p.endswith("kept.py"))
-        self.assertEqual(found, [Target("pytest", "backend", "tests/test_kept.py")])
+        self.assertEqual(found, [Target("pytest", "tests/test_kept.py")])
+
+    def test_the_projects_tests_run_with_uv_on_the_bases_lockfile(self) -> None:
+        argv = command(PYTEST._replace(tests=("tests/test_store.py::test_a",)), Path("r"), "uv")
+        self.assertEqual(argv[:4], ["uv", "run", "--frozen", "pytest"])
+        self.assertIn("tests/test_store.py::test_a", argv)
+        self.assertNotIn("tests/test_store.py", argv)
+        self.assertIn("--junitxml=r", argv)
+        self.assertIn("tests/test_store.py", command(PYTEST, Path("r"), "uv"))
 
 
 class HowItIsJudged(unittest.TestCase):
@@ -132,33 +130,6 @@ class HowItIsJudged(unittest.TestCase):
         self.assertEqual(pytest_outcome(2, ""), BROKEN)
         errored = '<testsuites><testcase name="t"><error message="no db"/></testcase></testsuites>'
         self.assertEqual(pytest_outcome(1, errored), BROKEN)
-
-    def test_vitest_names_a_missing_function_or_variable(self) -> None:
-        self.assertEqual(
-            vitest_outcome(1, vitest("TypeError: (0 , m.f) is not a function")), BROKEN
-        )
-        self.assertEqual(vitest_outcome(1, vitest("ReferenceError: f is not defined")), BROKEN)
-        self.assertEqual(vitest_outcome(1, vitest("AssertionError: expected 1 to be 2")), FAILED)
-
-    def test_vitest_names_a_missing_component(self) -> None:
-        # React's error for rendering `undefined`: an export the base lacks.
-        react = (
-            "Error: Element type is invalid: expected a string (for built-in components)"
-            " or a class/function (for composite components) but got: undefined. You"
-            " likely forgot to export your component from the file it's defined in"
-        )
-        self.assertEqual(vitest_outcome(1, vitest(react)), BROKEN)
-        rendered = "Error: Element type is invalid: expected a string but got: object."
-        self.assertEqual(vitest_outcome(1, vitest(rendered)), FAILED)
-        self.assertEqual(vitest_outcome(1, json.dumps({"testResults": [{}]})), BROKEN)
-
-    def test_vitest_passes_only_when_a_test_ran(self) -> None:
-        # A `-t` that matches no test skips them all, and exits 0.
-        ran = {"testResults": [{"assertionResults": [{"status": "passed"}]}]}
-        self.assertEqual(vitest_outcome(0, json.dumps(ran)), PASSED)
-        skipped = {"testResults": [{"assertionResults": [{"status": "skipped"}]}]}
-        self.assertEqual(vitest_outcome(0, json.dumps(skipped)), BROKEN)
-        self.assertEqual(vitest_outcome(0, ""), BROKEN)
 
     def test_unittest_reports_what_failed(self) -> None:
         report = json.dumps({"loaded": True, "failures": ["AssertionError: 1 != 2"]})

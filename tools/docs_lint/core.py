@@ -56,7 +56,7 @@ class Tree:
     files: frozenset[str] = frozenset()
     # The root `Makefile`'s targets.
     targets: frozenset[str] = frozenset()
-    # Whether git ignores a path (`.env`, `backend/.venv/`): made on a machine
+    # Whether git ignores a path (`.env`, `.venv/`): made on a machine
     # and never committed, so it is named on purpose.
     ignored: Callable[[str], bool] = _nothing_ignored
 
@@ -68,7 +68,7 @@ class Tree:
     def has(self, path: str) -> bool:
         """Whether `path` (a file, or a directory when it ends in `/`) exists, or
         is ignored by git in a directory that does. An ignored directory may be
-        named without its `/` (`backend/.venv`)."""
+        named without its `/` (`.venv`)."""
         bare = path.rstrip("/")
         if bare in self.dirs or (bare == path and bare in self.files):
             return True

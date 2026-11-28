@@ -13,8 +13,8 @@ from tools.docs_lint.core import Tree
 from tools.docs_lint.named_paths import makefile_targets
 from tools.docs_lint.run import ROOT, lint, tree_of
 
-REAL = "backend/main.py"
-GONE = "backend/gone.py"
+REAL = "taskswarm/main.py"
+GONE = "taskswarm/gone.py"
 MAKEFILE = ".PHONY: check\ncheck: tools\ntools:\n\tpython -m x\nRUFF ?= ruff\n"
 
 
@@ -38,10 +38,10 @@ class EachSourceKind(unittest.TestCase):
         "docs/guide.md": "See {}.\n",
         ".claude/skills/demo/ref.md": "See {}.\n",
         "CLAUDE.md": "See {}.\n",
-        "frontend/README.md": "See {}.\n",
+        "connectors/README.md": "See {}.\n",
         "tools/x.py": "x = 1  # see {}\n",
-        "frontend/src/a.ts": "const a = 1; // see {}\n",
-        "frontend/src/b.tsx": "/**\n * see {}\n */\nexport {{}};\n",
+        "tools/a.ts": "const a = 1; // see {}\n",
+        "tools/b.tsx": "/**\n * see {}\n */\nexport {{}};\n",
         "tools/x.sh": 'echo "#"  # see {}\n',
         ".githooks/pre-push": "#!/bin/sh\n# see {}\n",
         ".github/workflows/ci.yml": "on: push  # see {}\n",
@@ -64,7 +64,7 @@ class WhatIsNotRead(unittest.TestCase):
     def test_strings_are_never_read(self) -> None:
         files = {
             "tools/x.py": f'FIXTURE = "{GONE}"\n"""A docstring naming {GONE}."""\n',
-            "frontend/src/a.ts": f"const a = '{GONE}'; const b = `// {GONE}`;\n",
+            "tools/a.ts": f"const a = '{GONE}'; const b = `// {GONE}`;\n",
             "tools/x.sh": f"echo '# {GONE}'\n",
         }
         self.assertEqual(found(files), [])
@@ -73,8 +73,8 @@ class WhatIsNotRead(unittest.TestCase):
         files = {
             "docs/guide.md": f"```\n{GONE}\n```\n",
             "notes/page.md": f"{GONE}\n",
-            "docker-compose.yml": f"# {GONE}\n",
-            "frontend/src/styles.css": f"/* {GONE} */\n",
+            "services/searxng/docker-compose.yml": f"# {GONE}\n",
+            "tools/styles.css": f"/* {GONE} */\n",
         }
         self.assertEqual(found(files), [])
 
@@ -100,61 +100,42 @@ class WhatIsAPath(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(named({"CLAUDE.md": text + "\n"}), [GONE])
-        self.assertEqual(named({"CLAUDE.md": "**backend/gone/**.\n"}), ["backend/gone/"])
+        self.assertEqual(named({"CLAUDE.md": "**taskswarm/gone/**.\n"}), ["taskswarm/gone/"])
 
     def test_a_pattern_or_a_parent_is_skipped(self) -> None:
         for token in (
-            "backend/<name>.py",
-            "backend/*.py",
-            "backend/{x}.py",
-            "backend/x?.py",
-            "backend/…/x.py",
-            "backend/$X.py",
-            "backend/%.py",
-            "backend/~x.py",
-            "backend/\\x.py",
-            "backend/../gone.py",
+            "taskswarm/<name>.py",
+            "taskswarm/*.py",
+            "taskswarm/{x}.py",
+            "taskswarm/x?.py",
+            "taskswarm/…/x.py",
+            "taskswarm/$X.py",
+            "taskswarm/%.py",
+            "taskswarm/~x.py",
+            "taskswarm/\\x.py",
+            "taskswarm/../gone.py",
         ):
             with self.subTest(token=token):
                 self.assertEqual(found({"CLAUDE.md": token + "\n"}), [])
 
     def test_a_path_needs_a_root_and_an_extension_or_slash(self) -> None:
-        text = "backend/gone, lib/gone.py, /backend/gone.py, backend/gone/, https://x.io/backend/a.py\n"
-        self.assertEqual(named({"CLAUDE.md": text}), ["backend/gone/"])
+        text = "taskswarm/gone, lib/gone.py, /taskswarm/gone.py, taskswarm/gone/, https://x.io/taskswarm/a.py\n"
+        self.assertEqual(named({"CLAUDE.md": text}), ["taskswarm/gone/"])
 
 
-class InsideALayer(unittest.TestCase):
-    def test_a_backend_path_is_read_from_backend_too(self) -> None:
-        files = {"backend/tools/lint.py": "", "backend/CLAUDE.md": "`tools/lint.py`\n"}
-        self.assertEqual(found(files), [])
-        files["backend/CLAUDE.md"] = "`tools/gone.py`\n"
-        self.assertEqual(named(files), ["tools/gone.py"])
+class FromTheRoot(unittest.TestCase):
+    def test_a_path_is_read_from_the_root_wherever_it_is_named(self) -> None:
+        files = {"connectors/README.md": "`connectors/gone.py`, `tools/gone.py`\n"}
+        self.assertEqual(named(files), ["connectors/gone.py", "tools/gone.py"])
 
-    def test_a_layer_folder_that_is_gone_still_fails(self) -> None:
-        files = {"backend/CLAUDE.md": "`repositories/items.py`\n"}
-        self.assertEqual(named(files), ["repositories/items.py"])
-        files = {"frontend/CLAUDE.md": "`lib/api/client.ts`, `src/main.tsx`\n"}
-        self.assertEqual(named(files), ["lib/api/client.ts", "src/main.tsx"])
-
-    def test_frontend_paths_are_read_from_src_too(self) -> None:
-        files = {"frontend/src/lib/a.ts": "", "frontend/scripts/b.ts": ""}
-        files["frontend/CLAUDE.md"] = "`lib/a.ts`, `src/lib/a.ts`, `scripts/b.ts`\n"
-        self.assertEqual(found(files), [])
-
-    def test_a_folder_added_later_is_read_while_it_exists(self) -> None:
-        files = {"backend/workers/a.py": "", "backend/CLAUDE.md": "`workers/a.py`\n"}
-        self.assertEqual(found(files), [])
-        files["backend/CLAUDE.md"] = "`workers/gone.py`\n"
-        self.assertEqual(named(files), ["workers/gone.py"])
-
-    def test_outside_a_layer_only_the_root_reading_counts(self) -> None:
-        self.assertEqual(found({"CLAUDE.md": "`repositories/gone.py`\n"}), [])
+    def test_a_path_from_no_root_is_not_read(self) -> None:
+        self.assertEqual(found({"connectors/README.md": "`tables/gone.md`\n"}), [])
 
 
 class WhatExists(unittest.TestCase):
     def test_a_directory_holding_a_file_exists(self) -> None:
-        self.assertEqual(found({"CLAUDE.md": "backend/ and backend\n"}), [])
-        self.assertEqual(found({"CLAUDE.md": "frontend/\n"}), [("CLAUDE.md", 1)])
+        self.assertEqual(found({"CLAUDE.md": "taskswarm/ and taskswarm\n"}), [])
+        self.assertEqual(found({"CLAUDE.md": "deploy/\n"}), [("CLAUDE.md", 1)])
 
     def test_a_would_be_tracked_file_exists(self) -> None:
         tree = Tree(frozenset({REAL, GONE}), makefile_targets(MAKEFILE))
@@ -165,9 +146,9 @@ class WhatExists(unittest.TestCase):
             return path.endswith((".env", ".venv/"))
 
         tree = Tree(frozenset({REAL}), frozenset(), ignored)
-        text = "backend/.env, backend/.venv, backend/.venv/\n"
+        text = "taskswarm/.env, taskswarm/.venv, taskswarm/.venv/\n"
         self.assertEqual(found({"CLAUDE.md": text}, tree), [])
-        self.assertEqual(found({"CLAUDE.md": "docker/.env\n"}, tree), [("CLAUDE.md", 1)])
+        self.assertEqual(found({"CLAUDE.md": "deploy/.env\n"}, tree), [("CLAUDE.md", 1)])
 
 
 class MakeTargets(unittest.TestCase):
@@ -203,7 +184,7 @@ class Allows(unittest.TestCase):
         self.assertEqual(found({"CLAUDE.md": f"{allow}\nprose\n{GONE}\n"}), [("CLAUDE.md", 3)])
 
     def test_code_allows_on_the_line_or_a_comment_line_above(self) -> None:
-        for path, mark in (("tools/x.py", "#"), ("frontend/src/a.ts", "//")):
+        for path, mark in (("tools/x.py", "#"), ("tools/a.ts", "//")):
             allow = f"{mark} lint: allow(named-path) a command creates it"
             with self.subTest(path=path):
                 self.assertEqual(found({path: f"{allow}\n{mark} {GONE}\n"}), [])
@@ -223,7 +204,8 @@ class TheRepository(unittest.TestCase):
     def test_the_tree_is_read_from_git_and_the_makefile(self) -> None:
         tree = tree_of(ROOT)
         self.assertIn("tools/docs_lint/named_paths.py", tree.files)
-        self.assertIn("docs-lint", tree.targets)
+        if (ROOT / "Makefile").is_file():
+            self.assertIn("docs-lint", tree.targets)
         self.assertTrue(tree.has(".env"))
         self.assertFalse(tree.has(GONE))
 

@@ -74,7 +74,7 @@ class ScratchRepository(unittest.TestCase):
     def run_step(self) -> tuple[int, str]:
         out = io.StringIO()
         with redirect_stdout(out):
-            code = regression.run(self.root, self.base, "python3.14", "bun")
+            code = regression.run(self.root, self.base)
         return code, out.getvalue()
 
     def worktrees(self) -> str:
@@ -194,7 +194,7 @@ class Plan(ScratchRepository):
         self.assertEqual(
             (code, [str(t) for t in found]), (0, ["unittest tools/tests/test_thing.py"])
         )
-        self.assertEqual(output, "owed=true\nbackend=false\nfrontend=false\n")
+        self.assertEqual(output, "owed=true\n")
 
     def test_a_feature_owes_nothing(self) -> None:
         self.fix()

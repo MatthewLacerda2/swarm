@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
-from tools.regression_names import Chosen, changed_tests, vitest_tests
+from tools.regression_names import Chosen, changed_tests
 from tools.regression_runners import Target, command
 
 PYTEST = """import pytest
@@ -52,26 +53,6 @@ class Mixin:
 class Case(Mixin, Base):
     def test_own(self):
         pass
-"""
-VITEST = """import { render } from "./x";
-
-// it("in a comment", () => {})
-const pattern = /it\\(/;
-describe("outer (a)", () => {
-  beforeEach(() => setUp(`it("x")`));
-  describe('inner', () => {
-    it("renders", () => {
-      render(<p>Don't (stop) <Icon name={x} />, see https://x.y (here)</p>);
-    });
-  });
-  test.skip(`plain`, () => {
-    expect(pattern.test("it(")).toBe(true);
-  });
-  it.each([1, 2])("case %i", (n) => {
-    expect(n).toBeTruthy();
-  });
-});
-it("works", () => {});
 """
 WHOLE = "no test the change adds or changes is found, only code around them"
 
@@ -133,65 +114,34 @@ class PythonTests(unittest.TestCase):
         self.assertIn("base's version", changed_tests("unittest", "t.py", UNITTEST, "(").why)
 
 
-class VitestTests(unittest.TestCase):
-    def test_nested_describes_name_the_full_name(self) -> None:
-        head = edit(edit(VITEST, "(stop)", "(go)"), "toBe(true)", "toBe(false)")
-        self.assertEqual(
-            changed_tests("vitest", "x.test.tsx", head, VITEST),
-            Chosen(("outer (a) > inner > renders", "outer (a) > plain"), ""),
-        )
-
-    def test_comments_strings_regexes_and_jsx_hold_no_call(self) -> None:
-        found = vitest_tests(VITEST) or []
-        spans = [(t.first, t.last) for t in found]
-        self.assertEqual(spans, [(8, 10), (12, 14), (15, 17), (19, 19)])
-
-    def test_a_test_with_no_fixed_name_is_not_judged_beside_one_with(self) -> None:
-        head = edit(edit(VITEST, "toBeTruthy()", "toBe(1)"), "toBe(true)", "toBe(false)")
-        chosen = changed_tests("vitest", "x.test.tsx", head, VITEST)
-        self.assertEqual(chosen.tests, ("outer (a) > plain",))
-        self.assertIn("not judged: the changed tests at lines 15-17 have no name", chosen.why)
-
-    def test_only_tests_with_no_name_of_their_own_judge_the_whole_file(self) -> None:
-        # The second `works` would run the older one too.
-        head = edit(VITEST, "toBeTruthy()", "toBe(1)") + 'it("works", () => expect(1).toBe(2));\n'
-        chosen = changed_tests("vitest", "x.test.tsx", head, VITEST)
+class SharedNames(unittest.TestCase):
+    def test_a_name_two_tests_share_is_not_judged(self) -> None:
+        # pytest would run the later one under the name both have.
+        base = "def test_a():\n    assert 1\n"
+        head = base + "\ndef test_a():\n    assert 2\n"
+        chosen = changed_tests("pytest", "t.py", head, base)
         self.assertEqual(chosen.tests, ())
-        self.assertIn("lines 15-17, lines 20-20 have no name of their own", chosen.why)
+        self.assertIn("lines 4-5 have no name of their own", chosen.why)
 
-    def test_wrapping_tests_in_a_new_describe_changes_none(self) -> None:
-        head = VITEST.replace(
-            'it("works", () => {});', 'describe("new", () => {\n  it("works", () => {});\n});'
-        )
-        self.assertEqual(changed_tests("vitest", "x.test.ts", head, VITEST), Chosen((), WHOLE))
-
-    def test_names_that_join_alike_are_shared(self) -> None:
-        # `-t` matches the joined name: `a > b` at the top is `b` inside `a`.
-        base = 'describe("a", () => {\n  it("b", () => {});\n});\n'
-        head = base + 'it("a > b", () => {});\n'
-        self.assertEqual(changed_tests("vitest", "x.test.ts", head, base).tests, ())
-
-    def test_a_change_in_a_hook_judges_the_whole_file(self) -> None:
-        head = edit(VITEST, "setUp(", "setUpAgain(")
-        self.assertEqual(changed_tests("vitest", "x.test.ts", head, VITEST), Chosen((), WHOLE))
-
-    def test_brackets_that_do_not_balance_judge_the_whole_file(self) -> None:
-        self.assertIsNone(vitest_tests('it("a", () => {\n'))
+    def test_one_shared_beside_one_alone_judges_the_one_alone(self) -> None:
+        base = "def test_a():\n    assert 1\n"
+        head = base + "\ndef test_a():\n    assert 2\n\ndef test_b():\n    assert 3\n"
+        chosen = changed_tests("pytest", "t.py", head, base)
+        self.assertEqual(chosen.tests, ("t.py::test_b",))
+        self.assertIn("not judged: the changed tests at lines 4-5", chosen.why)
 
 
 class TheCommand(unittest.TestCase):
     def test_each_runner_runs_only_the_named_tests(self) -> None:
-        pytest = Target("pytest", "backend", "tests/t.py", ("tests/t.py::test_a",))
-        self.assertIn("tests/t.py::test_a", command(pytest, "r", "python", "bun"))
-        self.assertNotIn("tests/t.py", command(pytest, "r", "python", "bun"))
-        vitest = Target("vitest", "frontend", "x.test.ts", ("a (b) > c", "d"))
-        self.assertIn(r"^(?:a \(b\) > c|d)$", command(vitest, "r", "python", "bun"))
-        unit = Target("unittest", ".", "tools/tests/test_x.py", ("A.test_b",))
-        self.assertEqual(command(unit, "r", "python", "bun")[-1], "A.test_b")
+        pytest = Target("pytest", "tests/t.py", ("tests/t.py::test_a",))
+        self.assertIn("tests/t.py::test_a", command(pytest, Path("r"), "uv"))
+        self.assertNotIn("tests/t.py", command(pytest, Path("r"), "uv"))
+        unit = Target("unittest", "tools/tests/test_x.py", ("A.test_b",))
+        self.assertEqual(command(unit, Path("r"), "uv")[-1], "A.test_b")
 
     def test_with_no_names_the_whole_file_runs(self) -> None:
-        vitest = command(Target("vitest", "frontend", "x.test.ts"), "r", "python", "bun")
-        self.assertNotIn("-t", vitest)
+        unit = command(Target("unittest", "tools/tests/test_x.py"), Path("r"), "uv")
+        self.assertEqual(unit[-2:], ["tools/tests/test_x.py", "r"])
 
 
 if __name__ == "__main__":

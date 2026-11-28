@@ -172,7 +172,7 @@ class WhereSkillsLive(unittest.TestCase):
         self.assertIn((path, "skill-doc", 1), rules({path: lines(501, "## Contents\n")}))
 
     def test_a_nested_skills_folder_is_held_too(self) -> None:
-        path = "frontend/.claude/skills/demo/SKILL.md"
+        path = "connectors/.claude/skills/demo/SKILL.md"
         self.assertEqual(rules({path: FRONTMATTER + "See #12.\n"}), [(path, "history", 5)])
         self.assertEqual(rules({path: "# Demo\n"}), [(path, "skill-frontmatter", 1)])
 

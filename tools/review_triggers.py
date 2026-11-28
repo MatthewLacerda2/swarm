@@ -57,7 +57,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "taskswarm/tools.py",
     ),
     # The workflows and the protection on `main`, the task runner, the
-    # repository tools (`make tools` is a gate), the hooks, and the project
+    # repository tools (a gate of their own), the hooks, and the project
     # file that holds the lint and test settings.
     "CI and the gates": (
         ".github/**",
