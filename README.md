@@ -209,8 +209,9 @@ make live-check   # one small real run, against the API; it says what it costs a
 
 The tests need what the Requirements above list, and no API key and no SearXNG.
 `make live-check` is the only target that spends money: it is never part of
-`make check`, and no CI job, test or agent runs it. Every real run gets an entry in
-`smoke-log.local.md`.
+`make check`, and no CI job, test or agent runs it. `LIVE_BUDGET=` and `LIVE_TASK=` change
+the run; without a terminal to answer it refuses unless `YES=1`. Every real run gets an
+entry in `smoke-log.local.md`.
 
 ## Where results go
 
