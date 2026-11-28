@@ -5,7 +5,8 @@ to the review before it merges; this file is that list as paths, and the merge
 queue reads it (`tools/merge_queue/`): a pull request that hits a trigger merges
 only with an `Independent review` comment for its head. So a trigger's paths
 change here, and `tools/tests/test_review_triggers.py` fails while the skill's
-*When* names a path no trigger here covers.
+*When* names a path no trigger here covers, or a trigger here holds a path the
+skill does not name: the two say the same thing.
 
 Each trigger is a group of patterns, one file or folder a line. A file split
 into several (a module that becomes a package, or a part moved into a file of
@@ -32,39 +33,53 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     # What keeps an agent inside its folder, and the test that tries to get out.
     "the sandbox and file safety": (
         "taskswarm/sandbox.py",
+        "taskswarm/confinement.py",
+        "taskswarm/terminal.py",
         "taskswarm/safeio.py",
         "tests/test_sandbox_escape.py",
         "agent_bin/**",
         "deploy/**",
     ),
-    # The checks every plan and every store write passes.
+    # The checks every plan and every store write passes, and the tools that
+    # enforce who may do what.
     "the gates on the plan and the store": (
         "taskswarm/plan.py",
         "taskswarm/store.py",
+        "taskswarm/schema.py",
+        "taskswarm/handlers.py",
+        "taskswarm/hand_in.py",
+        "taskswarm/store_tools.py",
     ),
-    # Who runs when, on what model, and what it may spend.
+    # Who runs when, on what model, what it may spend, and what a killed run
+    # resumes from.
     "the schedule and the money": (
         "taskswarm/orchestrator.py",
+        "taskswarm/task_job.py",
+        "taskswarm/final_review.py",
+        "taskswarm/progress.py",
         "taskswarm/run.py",
         "taskswarm/config.py",
         "taskswarm/llm.py",
         "taskswarm/searches.py",
+        "taskswarm/db.py",
     ),
-    # The system prompt and the tools, which every agent of a run shares.
+    # The system prompt, the tools and the assignments every agent is given.
     "what agents are told": (
         "taskswarm/prompts/**",
         "taskswarm/prompts.py",
+        "taskswarm/assignments.py",
         "taskswarm/tools.py",
     ),
     # The workflows and the protection on `main`, the task runner, the
-    # repository tools (a gate of their own), the hooks, and the project
-    # file that holds the lint and test settings.
+    # repository tools (a gate of their own), the hooks, the project file that
+    # holds the lint and test settings, and the one Python every gate runs on.
     "CI and the gates": (
         ".github/**",
         "Makefile",
         "tools/**",
         ".githooks/**",
         "pyproject.toml",
+        ".python-version",
     ),
 }
 

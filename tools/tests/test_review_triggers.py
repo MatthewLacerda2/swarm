@@ -20,7 +20,7 @@ def skill_paths(text: str) -> list[str]:
     """Every path the skill's *When* section names in backticks."""
     when = text.split("\n## When\n", 1)[1].split("\n## ", 1)[0]
     tokens = re.findall(r"`([^`\s]+)`", when)
-    return [t for t in tokens if "/" in t or re.search(r"\.\w+$", t) or t == "Makefile"]
+    return [t for t in tokens if "/" in t or re.search(r"\.[\w-]+$", t) or t == "Makefile"]
 
 
 def uncovered(paths: list[str]) -> list[str]:
@@ -28,6 +28,13 @@ def uncovered(paths: list[str]) -> list[str]:
     patterns = tuple(p for group in review_triggers.TRIGGERS.values() for p in group)
     probes = {path: f"{path}probe.py" if path.endswith("/") else path for path in paths}
     return [path for path, probe in probes.items() if not review_triggers.matches(patterns, probe)]
+
+
+def unnamed(paths: list[str]) -> list[str]:
+    """The trigger patterns the paths do not name: a folder pattern `a/**` is
+    named as `a/`, any other pattern as itself."""
+    patterns = [p for group in review_triggers.TRIGGERS.values() for p in group]
+    return [p for p in patterns if p.removesuffix("**") not in paths]
 
 
 class Triggers(unittest.TestCase):
@@ -71,6 +78,12 @@ class TheSkill(unittest.TestCase):
         self.assertTrue(paths, "the skill's *When* section names no path: is it still read?")
         self.assertEqual(uncovered(paths), [], "in the skill, but no trigger here covers them")
 
+    def test_every_path_a_trigger_holds_is_named_in_its_when(self) -> None:
+        missing = unnamed(skill_paths(self.text))
+        self.assertEqual(
+            missing, [], "in a trigger here, but the skill's *When* does not name them"
+        )
+
     def test_the_skill_points_here(self) -> None:
         self.assertIn("tools/review_triggers.py", self.text)
 
@@ -89,6 +102,12 @@ class SkillPaths(unittest.TestCase):
         paths = skill_paths(self.PAGE)
         self.assertEqual(paths, ["taskswarm/sandbox.py", "agent_bin/", "Makefile", ".github/"])
         self.assertEqual(uncovered(paths), [])
+
+    def test_a_trigger_path_the_skill_leaves_out_is_named(self) -> None:
+        everything = [p.removesuffix("**") for g in review_triggers.TRIGGERS.values() for p in g]
+        self.assertEqual(unnamed(everything), [])
+        self.assertEqual(unnamed([p for p in everything if p != "agent_bin/"]), ["agent_bin/**"])
+        self.assertIn(".python-version", skill_paths("# S\n## When\n\n`.python-version`\n"))
 
     def test_a_path_no_trigger_covers_is_named(self) -> None:
         found = uncovered(["taskswarm/channels.py", "agent_bin/"])

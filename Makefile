@@ -45,10 +45,18 @@ lint:
 	$(UV_RUN) ruff format --check .
 	$(TOOLS_PYTHON) tools/house_lint.py .
 
-# The repository's own tools (tools/), tested with unittest: they need nothing
-# installed, so they never wait on the project's environment.
-tools:
+# The repository's own tools (tools/), tested with unittest, after the docs
+# lint: they need nothing installed, so they never wait on the project's
+# environment.
+tools: docs-lint
 	$(TOOLS_PYTHON) -m unittest discover --start-directory tools/tests --top-level-directory .
+
+# The size and shape of what an agent loads (CLAUDE.md files and skills), and
+# that the paths and make targets the docs and comments name exist
+# (tools/docs_lint/). It reads the docs, so it runs on every change.
+.PHONY: docs-lint
+docs-lint: tools-python
+	$(TOOLS_PYTHON) -m tools.docs_lint
 
 # Whole runs with a scripted model, and the sandbox escape tests. They start
 # real sandboxes, so they need what README.md's Requirements list (a user
@@ -118,6 +126,92 @@ pre-commit:
 		exit 1; \
 	fi
 	@echo "pre-commit: ok"
+
+# ---------------------------------------------------------------------------
+# Regression check  (CI's `regression` job, from this checkout; not a gate)
+# ---------------------------------------------------------------------------
+# A bug fix's changed tests, laid over its base in a scratch worktree (removed
+# afterwards) and run there: at least one must fail (tools/regression.py).
+# PR=N reads what its description owes and takes the base this branch left;
+# BASE=<sha> names the base, and alone runs the changed tests on it whatever
+# they fix. It judges the head commit, so commit first. tests/ runs with
+# `$(UV) run --frozen pytest` in the base's worktree, from the base's own lock,
+# so it needs what `make test` needs; tools/tests/ runs with TOOLS_PYTHON. CI
+# runs the two steps apart and prepares the runner only when `plan` says a
+# test is owed: `regression-plan PR=N BASE=<sha>`, then `regression-run BASE=<sha>`.
+.PHONY: regression regression-plan regression-run
+REGRESSION := $(TOOLS_PYTHON) tools/regression.py
+regression regression-plan regression-run: tools-python
+
+regression:
+	$(REGRESSION) check $(if $(PR),--pr $(PR)) $(if $(BASE),--base $(BASE)) --uv $(UV)
+
+regression-plan:
+	$(REGRESSION) plan --pr $(PR) --base $(BASE)
+
+regression-run:
+	$(REGRESSION) run --base $(BASE) --uv $(UV)
+
+# ---------------------------------------------------------------------------
+# Merge queue  (tools/merge_queue/: its __init__.py docstring is the design)
+# ---------------------------------------------------------------------------
+# `make queue` merges cleared pull requests into main once CI really passed on
+# their head: PRS="12 14" for those, or ARGS=--watch for the ones labelled
+# `queue`; ARGS=--dry-run only reads; --for MINUTES bounds a watch (default 70).
+# `make mergeable PR=12` asks the same questions read-only: may it merge now?
+.PHONY: queue mergeable
+queue mergeable: tools-python
+
+queue:
+	$(TOOLS_PYTHON) -m tools.merge_queue $(PRS) $(ARGS)
+
+mergeable:
+	$(TOOLS_PYTHON) -m tools.merge_queue --mergeable $(PR)
+
+# ---------------------------------------------------------------------------
+# Repository setup  (run once, by a person; needs `gh`)
+# ---------------------------------------------------------------------------
+# The issue labels CLAUDE.md's rules are written against. `--force` updates a
+# label that already exists, such as GitHub's stock `documentation`; the stock
+# labels that overlap these are deleted (`-`: already gone is fine).
+.PHONY: labels
+labels:
+	gh label create infrastructure --force --color D93F0B --description "Tools and guardrails for developing: CI, gates, harnesses. None of it runs in a swarm."
+	gh label create architecture   --force --color B60205 --description "The structure and its conventions: who owns what, the store's and the run folder's formats, the sandbox's boundary."
+	gh label create fix            --force --color EE0701 --description "Something broken or overlooked."
+	gh label create foundation     --force --color 0E8A16 --description "Groundwork inside the tool that later features stand on."
+	gh label create feat           --force --color A2EEEF --description "A new capability or resource."
+	gh label create refactor       --force --color C5DEF5 --description "A big change, beside its type: flags the PR for the independent review."
+	gh label create documentation  --force --color 0075CA --description "Edit/add documentation; never waits its turn."
+	gh label create planning       --force --color FBCA04 --description "Changes a decision or the design, or not settled yet. Do not start."
+	gh label create human          --force --color 5319E7 --description "Needs a human in the loop end to end. Do not start."
+	gh label create agent          --force --color F95F2B --description "Filed by an agent on its own; treated like any other issue."
+	gh label create dependencies   --force --color 0386F6 --description "A Dependabot bump (.github/dependabot.yml)."
+	gh label create queue          --force --color 1D76DB --description "Reviewed and cleared to merge: \`make queue ARGS=--watch\` takes it once it is ready."
+	-@for l in bug enhancement duplicate invalid question wontfix "good first issue" "help wanted" minor; do \
+		gh label delete "$$l" --yes 2>/dev/null; done
+
+# ---------------------------------------------------------------------------
+# Reports  (run by hand; read-only, never a gate, never in CI)
+# ---------------------------------------------------------------------------
+# Every unticked item under a `## For a human` heading on a pull request
+# merged since SINCE (ISO 8601, UTC), as Markdown to paste into a report, then
+# the open issues carrying both `planning` and `human`. REST only, through `gh`.
+#
+# claude-usage: where this repository's Claude Code tokens went since SINCE
+# (YYYY-MM-DD, UTC; default 7 days ago): main session against subagents, by
+# role and by model, and the context per merged pull request. It reads this
+# machine's local transcripts only, and asks GitHub through `gh` for what
+# merged; ARGS=--no-prs skips that. No agent runs it during its work.
+.PHONY: checks claude-usage
+checks claude-usage: tools-python
+
+checks:
+	@test -n "$(SINCE)" || { echo "checks: since when? e.g. make checks SINCE=2026-01-31T18:00:00Z (UTC)" >&2; exit 1; }
+	@$(TOOLS_PYTHON) -m tools.human_checks --since "$(SINCE)"
+
+claude-usage:
+	$(TOOLS_PYTHON) -m tools.claude_usage $(if $(SINCE),--since $(SINCE)) $(ARGS)
 
 # ---------------------------------------------------------------------------
 # Spending  (real calls to the Anthropic API: run by a person, never by CI)
