@@ -26,22 +26,26 @@ from taskswarm import config, orchestrator
 from taskswarm import run as runmod
 
 
-async def test_plan_to_deliverable(make_run):
+def find_then_check() -> dict:
+    """The scripts of a lead that plans `find` and then `check`. `find` stores Acme and a record
+    with no source, which is refused."""
     plan_input = GOAL | {
         "collections": COLLECTIONS,
         "tasks": [task("find"), task("check", ["find"])],
     }
-    run, fake = make_run(
-        {
-            "lead": lead_script(plan_input),
-            "find": worker(
-                record("Acme", employees=12),
-                {"name": "NoSource Ltd"},
-                summary="Found Acme; one had no source.",
-            ),
-            "check": worker(summary="Acme checks out."),
-        }
-    )
+    return {
+        "lead": lead_script(plan_input),
+        "find": worker(
+            record("Acme", employees=12),
+            {"name": "NoSource Ltd"},
+            summary="Found Acme; one had no source.",
+        ),
+        "check": worker(summary="Acme checks out."),
+    }
+
+
+async def test_plan_to_deliverable(make_run):
+    run, fake = make_run(find_then_check())
     assert await orchestrator.execute(run) == "done"
 
     out = orchestrator.summary(run)
@@ -435,6 +439,70 @@ def test_no_environment_leaks_into_the_prompt():
     assert "stops for good at US$ 2.40" in text
 
 
+def stores_two_then_corrects_them() -> list:
+    """`find`: stores Acme with 12 employees and Bolt, hands in, and after the failed review
+    deletes Bolt and updates Acme to 15 employees."""
+    return [
+        [
+            call(
+                "store_write",
+                collection="companies",
+                records=[record("Acme", employees=12), record("Bolt")],
+            )
+        ],
+        [call("report", summary="Stored two makers.")],
+        [
+            call(
+                "store_delete",
+                collection="companies",
+                where={"name": "Bolt"},
+                reason="Bolt resells, it is no maker",
+            ),
+            call(
+                "store_update",
+                collection="companies",
+                ids=[1],
+                set={"employees": 15},
+                reason="the page says 15",
+            ),
+        ],
+        [call("report", summary="Removed the reseller and corrected Acme.")],
+    ]
+
+
+def stores_coil_and_tries_bad_changes() -> list:
+    """`other`: stores Coil, then tries to delete `find`'s Acme, to update Coil without a reason
+    and by both `ids` and `where`, and last updates it the right way."""
+    return [
+        [call("store_write", collection="companies", records=[record("Coil")])],
+        [
+            call(
+                "store_delete",
+                collection="companies",
+                where={"name": "Acme"},
+                reason="not mine, but I try",
+            ),
+            call("store_update", collection="companies", ids=[3], set={"kind": "maker"}),
+            call(
+                "store_update",
+                collection="companies",
+                ids=[3],
+                where={"name": "Coil"},
+                set={"kind": "maker"},
+                reason="both ways of picking",
+            ),
+            call(
+                "store_update",
+                collection="companies",
+                ids=[3],
+                set={"kind": "maker"},
+                reason="it makes them",
+            ),
+        ],
+        [call("report", summary="Stored Coil.")],
+    ]
+
+
 async def test_a_worker_corrects_its_records_after_a_failed_review(make_run):
     """What went wrong in the first real run: wrong records could only be added to, never fixed."""
 
@@ -455,61 +523,9 @@ async def test_a_worker_corrects_its_records_after_a_failed_review(make_run):
                 GOAL
                 | {"collections": COLLECTIONS, "tasks": [task("find"), task("other", ["find"])]}
             ),
-            "find": [
-                [
-                    call(
-                        "store_write",
-                        collection="companies",
-                        records=[record("Acme", employees=12), record("Bolt")],
-                    )
-                ],
-                [call("report", summary="Stored two makers.")],
-                [
-                    call(
-                        "store_delete",
-                        collection="companies",
-                        where={"name": "Bolt"},
-                        reason="Bolt resells, it is no maker",
-                    ),
-                    call(
-                        "store_update",
-                        collection="companies",
-                        ids=[1],
-                        set={"employees": 15},
-                        reason="the page says 15",
-                    ),
-                ],
-                [call("report", summary="Removed the reseller and corrected Acme.")],
-            ],
+            "find": stores_two_then_corrects_them(),
             "find.review1": reviewer,
-            "other": [
-                [call("store_write", collection="companies", records=[record("Coil")])],
-                [
-                    call(
-                        "store_delete",
-                        collection="companies",
-                        where={"name": "Acme"},
-                        reason="not mine, but I try",
-                    ),
-                    call("store_update", collection="companies", ids=[3], set={"kind": "maker"}),
-                    call(
-                        "store_update",
-                        collection="companies",
-                        ids=[3],
-                        where={"name": "Coil"},
-                        set={"kind": "maker"},
-                        reason="both ways of picking",
-                    ),
-                    call(
-                        "store_update",
-                        collection="companies",
-                        ids=[3],
-                        set={"kind": "maker"},
-                        reason="it makes them",
-                    ),
-                ],
-                [call("report", summary="Stored Coil.")],
-            ],
+            "other": stores_coil_and_tries_bad_changes(),
         }
     )
     assert await orchestrator.execute(run) == "done"
@@ -526,6 +542,21 @@ async def test_a_worker_corrects_its_records_after_a_failed_review(make_run):
         in fake.seen["final.review1"][0]
     )
     assert "| `store/changes.jsonl` | 3 corrections" in (run.cfg.run_dir / "README.md").read_text()
+
+
+def a_reviewer_that_tries_to_delete_then_passes() -> list:
+    """`find`'s reviewer: tries to delete the record it checks, then passes the work."""
+    return [
+        [
+            call(
+                "store_delete",
+                collection="companies",
+                ids=[1],
+                reason="a reviewer fixing things",
+            )
+        ],
+        [call("verdict", result="pass", findings="Opened the record and its source.")],
+    ]
 
 
 async def test_who_may_change_which_records(make_run):
@@ -567,17 +598,7 @@ async def test_who_may_change_which_records(make_run):
                     )
                 ],
             ],
-            "find.review1": [
-                [
-                    call(
-                        "store_delete",
-                        collection="companies",
-                        ids=[1],
-                        reason="a reviewer fixing things",
-                    )
-                ],
-                [call("verdict", result="pass", findings="Opened the record and its source.")],
-            ],
+            "find.review1": a_reviewer_that_tries_to_delete_then_passes(),
         }
     )
     assert await orchestrator.execute(run) == "done"
