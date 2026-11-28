@@ -6,9 +6,10 @@ module, class or function do not count, so documenting a file never pushes it
 over. Any other string still counts, every line it spans.
 
   1. ``file-length``: a source file has at most ``MAX_FILE_LINES`` lines of
-     code. A file under a ``tests/`` folder is exempt, and so is a file that
-     carries ``# lint: data-file`` within its first 15 lines (a table of
-     prices or a fixture, where length is not a sign of too many jobs).
+     code. A file under a ``tests/`` folder is exempt, and so is a file with
+     a comment ``# lint: data-file`` within its first 15 lines (a table of
+     prices or a fixture, where length is not a sign of too many jobs). Only
+     a comment counts: a docstring that names the marker excuses nothing.
   2. ``test-length``: a ``test_*`` function or method under a ``tests/``
      folder has at most ``MAX_TEST_LINES`` lines of code, from its ``def`` to
      its last line, decorators left out.
@@ -24,7 +25,10 @@ over. Any other string still counts, every line it spans.
 
 Every finding says what is wrong and what to do about it, and the run ends with
 the count. Run as ``python3.14 tools/house_lint.py`` to scan the repository, or
-give it another folder to scan instead.
+give it another folder to scan instead. In a git work tree it reads the files
+git would commit (tracked, or untracked and not ignored), as ruff does, so a
+gitignored scratch file or run folder is never judged locally while CI never
+sees it. A folder outside git is read whole.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ import argparse
 import ast
 import io
 import re
+import subprocess
 import sys
 import tokenize
 from pathlib import Path
@@ -124,12 +129,28 @@ def code_lines(source: str, tree: ast.Module) -> set[int]:
     return lines
 
 
-def check_file_length(path: Path, source: str, code: set[int], *, under_tests: bool) -> list[str]:
+def _comments(source: str) -> dict[int, str]:
+    """Each line's comment, by line number."""
+    return {
+        tok.start[0]: tok.string
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
+        if tok.type == tokenize.COMMENT
+    }
+
+
+def _is_data_file(comments: dict[int, str]) -> bool:
+    """Whether a comment in the first lines is the data-file marker."""
+    return any(
+        line <= _MARKER_SCAN_LINES and text.strip() == DATA_FILE_MARKER
+        for line, text in comments.items()
+    )
+
+
+def check_file_length(
+    path: Path, comments: dict[int, str], code: set[int], *, under_tests: bool
+) -> list[str]:
     """Rule 1: at most ``MAX_FILE_LINES`` lines of code outside ``tests/``."""
-    if under_tests:
-        return []
-    header = "\n".join(source.splitlines()[:_MARKER_SCAN_LINES])
-    if DATA_FILE_MARKER in header or len(code) <= MAX_FILE_LINES:
+    if under_tests or len(code) <= MAX_FILE_LINES or _is_data_file(comments):
         return []
     return [f"{path}: file has {len(code)} lines of code (max {MAX_FILE_LINES}): {FILE_ADVICE}"]
 
@@ -166,13 +187,8 @@ def _allowed(comments: dict[int, str], line: int) -> bool:
     return False
 
 
-def check_markers(path: Path, source: str) -> list[str]:
+def check_markers(path: Path, comments: dict[int, str]) -> list[str]:
     """Rule 3: no comment carries a marker, unless an allow excuses it."""
-    comments = {
-        tok.start[0]: tok.string
-        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
-        if tok.type == tokenize.COMMENT
-    }
     violations: list[str] = []
     for line, comment in comments.items():
         match = _MARKER_WORD.search(comment)
@@ -193,19 +209,48 @@ def check_source(path: Path, source: str, *, in_tree: Path | None = None) -> lis
     except SyntaxError as exc:
         return [f"{path}: syntax error: {exc}: fix it, the other rules cannot read the file"]
     code = code_lines(source, tree)
+    comments = _comments(source)
     under_tests = _is_under_tests(in_tree or path)
     return (
-        check_file_length(path, source, code, under_tests=under_tests)
+        check_file_length(path, comments, code, under_tests=under_tests)
         + check_test_lengths(path, tree, code, under_tests=under_tests)
-        + check_markers(path, source)
+        + check_markers(path, comments)
     )
+
+
+def _git_files(root: Path) -> list[Path] | None:
+    """The Python files git would commit under ``root``, or None outside a work tree."""
+    try:
+        listed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                "*.py",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except OSError, subprocess.CalledProcessError:
+        return None
+    # --cached still lists a tracked file deleted from disk; there is nothing to read.
+    return sorted({root / name for name in listed.split("\0") if name and (root / name).is_file()})
 
 
 def iter_python_files(root: Path) -> list[Path]:
-    """Python files under ``root``, leaving out caches and virtualenvs inside it."""
-    return sorted(
-        p for p in root.rglob("*.py") if not SKIPPED.intersection(p.relative_to(root).parts)
-    )
+    """Python files under ``root``: what git would commit, or, outside git, every
+    one but those in caches and virtualenvs."""
+    files = _git_files(root)
+    if files is None:
+        files = sorted(root.rglob("*.py"))
+    return [p for p in files if not SKIPPED.intersection(p.relative_to(root).parts)]
 
 
 def scan(root: Path) -> list[str]:
@@ -224,7 +269,14 @@ def scan(root: Path) -> list[str]:
     name = Path(root.resolve().name)
     violations: list[str] = []
     for path in files:
-        source = path.read_text(encoding="utf-8")
+        try:
+            # utf-8-sig: a byte-order mark is not part of the source.
+            source = path.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError as exc:
+            violations.append(
+                f"{path}: not UTF-8 ({exc.reason} at byte {exc.start}): save it as UTF-8"
+            )
+            continue
         violations.extend(check_source(path, source, in_tree=name / path.relative_to(root)))
     return violations
 

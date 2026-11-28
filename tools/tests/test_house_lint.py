@@ -51,6 +51,20 @@ class FileLength(unittest.TestCase):
     def test_a_file_at_the_limit_passes(self) -> None:
         self.assertEqual(house_lint.check_source(APP, lines_of(house_lint.MAX_FILE_LINES)), [])
 
+    def test_the_marker_in_a_docstring_excuses_nothing(self) -> None:
+        source = f'"""A file that names {house_lint.DATA_FILE_MARKER} in its docstring."""\n'
+        source += lines_of(house_lint.MAX_FILE_LINES + 1)
+        self.assertEqual(len(house_lint.check_source(APP, source)), 1)
+
+    def test_the_marker_inside_another_comment_excuses_nothing(self) -> None:
+        source = f"# see {house_lint.DATA_FILE_MARKER}\n{lines_of(house_lint.MAX_FILE_LINES + 1)}"
+        self.assertEqual(len(house_lint.check_source(APP, source)), 1)
+
+    def test_the_house_lint_does_not_excuse_itself(self) -> None:
+        own = (house_lint.REPO / "tools" / "house_lint.py").read_text(encoding="utf-8")
+        self.assertIn(house_lint.DATA_FILE_MARKER, own)
+        self.assertFalse(house_lint._is_data_file(house_lint._comments(own)))
+
     def test_the_data_file_marker_excuses_a_file(self) -> None:
         source = f"{house_lint.DATA_FILE_MARKER}\n{lines_of(house_lint.MAX_FILE_LINES + 5)}"
         self.assertEqual(house_lint.check_source(APP, source), [])
