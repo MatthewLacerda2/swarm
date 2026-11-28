@@ -1,0 +1,44 @@
+#!/bin/sh
+# Runs before every commit (and, through pre-merge-commit, every merge that
+# makes one): `make pre-commit`, the lint gate, when the commit stages a file
+# lint reads. No tests: an agent commits many times per task, and the tests
+# start real sandboxes for minutes. They are `make check`, before a push.
+#
+# This folder is committed, and `make setup` (once per clone) points git at it
+# with `core.hooksPath`. Worktrees share the repository's config, so one setup
+# covers every worktree of the clone.
+#
+# A known limit: `git commit --amend` is compared with the commit it amends,
+# so it checks only what the amend itself changes.
+
+set -e
+
+cd "$(git rev-parse --show-toplevel)"
+
+no_verify() {
+	echo "pre-commit: nothing was committed. To commit work in progress anyway: git commit --no-verify" >&2
+}
+
+if ! command -v make >/dev/null 2>&1; then
+	echo "pre-commit: make is not installed, so the lint gate cannot run." >&2
+	no_verify
+	exit 1
+fi
+
+# Read what the commit lands before git's environment is cleared below:
+# `git commit -a` and `git commit <path>` stage into a temporary index that
+# only GIT_INDEX_FILE points at, so the plain index would show nothing staged.
+if ! scope=$(make -s --no-print-directory pre-commit-scope); then
+	no_verify
+	exit 1
+fi
+
+# Git exports these to a hook (GIT_DIR in a linked worktree). Nothing below
+# needs them, and a command that runs `git` in a scratch folder would
+# otherwise act on this repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
+
+if ! make --no-print-directory pre-commit PRE_COMMIT_SCOPE="$scope"; then
+	no_verify
+	exit 1
+fi

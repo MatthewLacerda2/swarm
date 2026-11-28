@@ -1,0 +1,67 @@
+name: Sandbox host
+description: >-
+  Makes a GitHub ubuntu-24.04 runner able to start task-swarm's sandboxes
+  (systemd-run --user, pasta, bwrap, nft), the way README.md's Requirements
+  ask of a developer's machine. Any job that runs the tests uses it, after
+  actions/checkout.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the sandbox's programs
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends bubblewrap passt nftables dbus-user-session
+
+    # Ubuntu 24.04 lets a program create a user namespace only if an AppArmor
+    # profile allows it, and bwrap has none. Every sandbox is one, so this
+    # turns the restriction off for the runner, which is thrown away after
+    # the job.
+    - name: Allow unprivileged user namespaces
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+    # Every sandbox is a scope under the user's systemd (`systemd-run
+    # --user`), and the runner's user has no login session, so no user
+    # manager runs. Lingering starts one. Its address goes into the job's
+    # environment, for the steps after this one.
+    - name: Start a user systemd for the runner's user
+      shell: bash
+      run: |
+        sudo loginctl enable-linger "$USER"
+        runtime="/run/user/$(id -u)"
+        for _ in $(seq 30); do
+          [ -S "$runtime/bus" ] && [ -S "$runtime/systemd/private" ] && break
+          sleep 1
+        done
+        echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >> "$GITHUB_ENV"
+        XDG_RUNTIME_DIR="$runtime" systemctl --user is-system-running --wait || true
+
+    - name: Install the sandboxes' slice
+      shell: bash
+      run: |
+        mkdir -p ~/.config/systemd/user
+        cp deploy/task-swarm.slice ~/.config/systemd/user/
+        systemctl --user daemon-reload
+
+    # One sandbox the way taskswarm/sandbox.py starts them, minus the rules,
+    # so a runner that cannot start one fails here, with the programs'
+    # versions, rather than in every test.
+    - name: Start one sandbox
+      shell: bash
+      run: |
+        uname -r
+        bwrap --version
+        pasta --version | head -n 1
+        nft --version
+        systemctl --version | head -n 1
+        cat /etc/resolv.conf
+        systemd-run --user --scope --quiet --collect --slice=task-swarm.slice -p MemoryMax=1G -- \
+          pasta --quiet --foreground --config-net --no-map-gw -t none -u none -U none -- \
+          sh -c 'nft list ruleset && exec "$@"' sh \
+          bwrap --unshare-user --unshare-pid --die-with-parent --cap-drop ALL \
+            --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/lib /lib \
+            --symlink usr/lib64 /lib64 --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp -- \
+            sh -c 'echo inside the sandbox; curl -sS -m 10 -o /dev/null -w "%{http_code}\n" https://example.com || true'
