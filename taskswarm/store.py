@@ -35,7 +35,7 @@ import os
 import re
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -227,7 +227,7 @@ def _now() -> str:
 
 
 class Store:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path) -> None:
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
@@ -261,7 +261,7 @@ class Store:
     def _path(self, collection: str) -> Path:
         return self.root / f"{collection}.jsonl"
 
-    def _records(self, name: str):
+    def _records(self, name: str) -> Iterator[dict]:
         path = self._path(name)
         if not path.exists():
             return
@@ -294,7 +294,7 @@ class Store:
                 self.keys[name][key] = self._digest(name, rec)
         if unnumbered:  # a store written before records were numbered
 
-            def numbered():
+            def numbered() -> Iterator[dict]:
                 for rec in self._records(name):
                     if "_id" not in rec:
                         self.last_id[name] += 1

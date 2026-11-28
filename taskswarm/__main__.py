@@ -9,8 +9,12 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import config
+
+if TYPE_CHECKING:
+    from .run import Run
 
 
 def _apply(cfg: config.RunConfig, overrides: list[str] | None) -> None:
@@ -28,7 +32,7 @@ def _apply(cfg: config.RunConfig, overrides: list[str] | None) -> None:
         )
 
 
-def _execute(run) -> int:
+def _execute(run: Run) -> int:
     from . import orchestrator, readme, status
 
     try:
@@ -43,7 +47,7 @@ def _execute(run) -> int:
     return 0 if run.db.get_meta("status") in ("done", "done_with_gaps") else 1
 
 
-def cmd_run(args) -> int:
+def cmd_run(args: argparse.Namespace) -> int:
     from . import llm
     from . import run as runmod
 
@@ -101,7 +105,7 @@ def cmd_run(args) -> int:
     return _execute(run)
 
 
-def cmd_resume(args) -> int:
+def cmd_resume(args: argparse.Namespace) -> int:
     from . import llm
     from . import run as runmod
 
@@ -123,28 +127,28 @@ def cmd_resume(args) -> int:
     return _execute(run)
 
 
-def cmd_status(args) -> int:
+def cmd_status(args: argparse.Namespace) -> int:
     from . import status
 
     print(status.render(args.run_id))
     return 0
 
 
-def cmd_plan(args) -> int:
+def cmd_plan(args: argparse.Namespace) -> int:
     from . import status
 
     print(json.dumps(status.first_plan(args.run_id), indent=2, ensure_ascii=False))
     return 0
 
 
-def cmd_transcript(args) -> int:
+def cmd_transcript(args: argparse.Namespace) -> int:
     from . import status
 
     print(status.transcript(args.run_id, args.agent))
     return 0
 
 
-def cmd_list(args) -> int:
+def cmd_list(args: argparse.Namespace) -> int:
     import sqlite3
 
     if not config.RUNS_ROOT.exists():

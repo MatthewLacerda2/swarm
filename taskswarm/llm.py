@@ -19,10 +19,13 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, Unpack
 
 from . import config
 from .tools import TOOLS
+
+if TYPE_CHECKING:
+    from .db import DB
 
 BETAS = ["compact-2026-09-04"]
 CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
@@ -120,7 +123,7 @@ class Budget:
     spending past the hard stop. Nothing here awaits, so no lock is needed.
     """
 
-    def __init__(self, db, cfg: config.RunConfig):
+    def __init__(self, db: DB, cfg: config.RunConfig) -> None:
         self.db = db
         self.cfg = cfg
         self.hard_stop = cfg.hard_stop
@@ -229,8 +232,16 @@ def system_blocks(text: str) -> list[dict]:
     return [{"type": "text", "text": text, "cache_control": CACHE_1H}]
 
 
+class _StreamArgs(TypedDict):
+    """What `sample` and `compact` add to a request."""
+
+    messages: list[dict]
+    max_tokens: int
+    compaction: NotRequired[dict]
+
+
 class AnthropicLLM:
-    def __init__(self, api_key: str, max_retries: int = 8):
+    def __init__(self, api_key: str, max_retries: int = 8) -> None:
         import anthropic
 
         self.client = anthropic.AsyncAnthropic(
@@ -238,7 +249,12 @@ class AnthropicLLM:
         )
 
     async def _stream(
-        self, model: str, effort: str, long_cache: bool, system: list[dict], **kwargs: Any
+        self,
+        model: str,
+        effort: str,
+        long_cache: bool,
+        system: list[dict],
+        **kwargs: Unpack[_StreamArgs],
     ) -> LLMResponse:
         cache = CACHE_1H if long_cache else CACHE_5M
         t0 = time.monotonic()

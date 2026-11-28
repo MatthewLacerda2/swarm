@@ -19,11 +19,13 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import channels, plan, safeio, sandbox
-from .db import OPEN
+from .db import OPEN, Json
 from .run import Run, work_dir
 from .tools import ALLOWED
 
@@ -47,6 +49,7 @@ class Outcome:
 
 
 Result = tuple[str, bool, Outcome | None]
+Handler = Callable[[Run, str, sqlite3.Row, bool, dict], Awaitable[Result]]
 
 
 def _own_file(run: Run, agent: str, path: object) -> tuple[Path, str]:
@@ -82,7 +85,7 @@ async def handle(run: Run, agent: str, closed: bool, name: str, inp: object) -> 
     return await _HANDLERS[name](run, agent, row, closed, inp)
 
 
-async def _plan(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _plan(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     if row["role"] == "worker":
         if closed or run.db.task(agent)["status"] != "running":
             return "Your task is already handed in, so it can't be split now.", True, None
@@ -105,7 +108,7 @@ async def _plan(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
     return text, not ok, None
 
 
-async def _send_message(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _send_message(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     to, body = inp.get("to"), inp.get("message")
     if not isinstance(body, str) or not body.strip():
         return "The message is empty.", True, None
@@ -150,12 +153,12 @@ async def _send_message(run: Run, agent: str, row, closed: bool, inp: dict) -> R
     return f"Sent to `{to}`.", False, None
 
 
-async def _post(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _post(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     text, is_error = channels.post(run, agent, inp.get("channel"), inp.get("text"))
     return text, is_error, None
 
 
-def _jsonl(fd: int, bad: list[int]):
+def _jsonl(fd: int, bad: list[int]) -> Iterator[Json]:
     with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as f:
         for n, line in enumerate(f, 1):
             if not line.strip():
@@ -167,7 +170,7 @@ def _jsonl(fd: int, bad: list[int]):
                 yield None
 
 
-async def _store_write(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     collection = inp.get("collection")
     if collection not in run.store.schema:
         have = ", ".join(f"`{c}`" for c in run.store.schema) or "none yet"
@@ -219,10 +222,10 @@ async def _store_write(run: Run, agent: str, row, closed: bool, inp: dict) -> Re
 REASON_MIN = 10
 
 
-def _store_change(action: str):
+def _store_change(action: str) -> Handler:
     """store_update and store_delete: the same picking, the same owners, the same log."""
 
-    async def handler(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+    async def handler(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
         collection = inp.get("collection")
         if collection not in run.store.schema:
             have = ", ".join(f"`{c}`" for c in run.store.schema) or "none yet"
@@ -291,7 +294,7 @@ def _store_change(action: str):
     return handler
 
 
-async def _report(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _report(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     if closed:
         return (
             "Your task is already handed in; you were woken to answer a message. Answer with `send_message`.",
@@ -340,7 +343,7 @@ async def _report(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
     )
 
 
-async def _verdict(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _verdict(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     if closed:
         return "Your review is already handed in; answer with `send_message`.", True, None
     result, findings = inp.get("result"), inp.get("findings")
@@ -400,7 +403,7 @@ async def _verdict(run: Run, agent: str, row, closed: bool, inp: dict) -> Result
     )
 
 
-async def _decide(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _decide(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     """The owner of a task settles a partial review or a checkpoint: the task is done as it is, or its
     worker continues under a new decision. Until then nothing that is blocked by the task starts."""
     db = run.db
@@ -536,7 +539,7 @@ async def _decide(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
     )
 
 
-async def _finish(run: Run, agent: str, row, closed: bool, inp: dict) -> Result:
+async def _finish(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     db = run.db
     if not db.get_meta("goal"):
         return (

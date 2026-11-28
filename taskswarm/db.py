@@ -10,7 +10,11 @@ import json
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Literal
+
+# A value json.dumps can write and json.loads gives back.
+type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -122,7 +126,7 @@ OPEN = ("pending", "running", "reviewing", "partial", "held")
 
 
 class DB:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
@@ -158,16 +162,17 @@ class DB:
     def all(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
         return self.conn.execute(sql, params).fetchall()
 
-    def transaction(self):
+    def transaction(self) -> _Tx:
         return _Tx(self.conn)
 
     # --- meta ----------------------------------------------------------------------
 
-    def get_meta(self, key: str, default: Any = None) -> Any:
+    # Any, as from json.loads: what a key holds is up to the code that set it.
+    def get_meta(self, key: str, default: Json = None) -> Any:  # noqa: ANN401
         row = self.one("SELECT value FROM meta WHERE key = ?", (key,))
         return default if row is None else json.loads(row["value"])
 
-    def set_meta(self, key: str, value: Any) -> None:
+    def set_meta(self, key: str, value: Json) -> None:
         self.execute(
             "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, json.dumps(value)),
@@ -190,7 +195,9 @@ class DB:
 
     # --- messages ------------------------------------------------------------------
 
-    def add_message(self, agent: str, role: str, content: Any, kind: str = "normal") -> None:
+    def add_message(
+        self, agent: str, role: str, content: str | list[dict], kind: str = "normal"
+    ) -> None:
         self.execute(
             "INSERT INTO messages(agent, role, kind, content, created) VALUES(?, ?, ?, ?, ?)",
             (agent, role, kind, json.dumps(content, ensure_ascii=False), time.time()),
@@ -216,7 +223,7 @@ class DB:
     def task(self, task_id: str) -> sqlite3.Row | None:
         return self.one("SELECT * FROM tasks WHERE id = ?", (task_id,))
 
-    def update_task(self, task_id: str, **fields: Any) -> None:
+    def update_task(self, task_id: str, **fields: str | int | float | None) -> None:
         sets = ", ".join(f"{k} = ?" for k in fields)
         self.execute(
             f"UPDATE tasks SET {sets}, updated = ? WHERE id = ?",
@@ -264,7 +271,7 @@ class DB:
 
     # --- events and spending -------------------------------------------------------
 
-    def event(self, agent: str | None, kind: str, detail: Any = None) -> None:
+    def event(self, agent: str | None, kind: str, detail: dict | str | None = None) -> None:
         self.execute(
             "INSERT INTO events(agent, kind, detail, created) VALUES(?, ?, ?, ?)",
             (agent, kind, json.dumps(detail) if detail is not None else None, time.time()),
@@ -276,13 +283,18 @@ class DB:
 
 
 class _Tx:
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
 
-    def __enter__(self):
+    def __enter__(self) -> sqlite3.Connection:
         self.conn.execute("BEGIN IMMEDIATE")
         return self.conn
 
-    def __exit__(self, exc_type, exc, tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> Literal[False]:
         self.conn.execute("ROLLBACK" if exc_type else "COMMIT")
         return False

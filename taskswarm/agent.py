@@ -52,7 +52,7 @@ def _news(run: Run, agent: str) -> list[str]:
 class _Box:
     """The agent's sandbox, started on the first command."""
 
-    def __init__(self, run: Run, agent: str):
+    def __init__(self, run: Run, agent: str) -> None:
         self.run, self.agent = run, agent
         self.box: sandbox.Sandbox | None = None
 
@@ -115,7 +115,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
 
     if est >= cfg.compaction_trigger and messages:
         if content[0].get("type") == "tool_result":  # close the open tool calls before summarizing
-            closing = {
+            closing: dict = {
                 "role": "user",
                 "content": [b for b in content if b.get("type") == "tool_result"],
             }
@@ -140,7 +140,10 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             messages, est = await _compact(run, agent, messages, est)
             if messages is None:
                 return Outcome("failed", reason="context")
-            note = {"role": "user", "content": [_text_block(prompts.compacted_note(agent, role))]}
+            note: dict = {
+                "role": "user",
+                "content": [_text_block(prompts.compacted_note(agent, role))],
+            }
             messages.append(note)
             db.add_message(agent, "user", note["content"])
         if est > cfg.refuse_above:
@@ -316,7 +319,9 @@ def _record_usage(run: Run, agent: str, resp: llm.LLMResponse) -> None:
     )
 
 
-async def _compact(run: Run, agent: str, messages: list[dict], est: int):
+async def _compact(
+    run: Run, agent: str, messages: list[dict], est: int
+) -> tuple[list[dict] | None, int]:
     """On-demand compaction. Returns (new history, estimate), or (None, est) if the agent must stop."""
     if est > run.cfg.refuse_above:
         run.db.event(agent, "stopped", {"reason": "context", "estimate": est})

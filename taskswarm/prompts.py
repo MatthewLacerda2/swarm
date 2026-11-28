@@ -4,6 +4,7 @@ so it is read from one shared cache) and each role's first message."""
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 from . import config
@@ -214,7 +215,7 @@ def _store(run: Run) -> str:
     return f"# The store\n\n{run.store.describe()}"
 
 
-def _gaps(task) -> str:
+def _gaps(task: sqlite3.Row) -> str:
     """For a task its owner accepted with something missing: what, as its reviewer confirmed."""
     if task["status"] != "done" or not task["gaps"]:
         return ""
@@ -224,7 +225,7 @@ def _gaps(task) -> str:
     )
 
 
-def _ruling(task) -> str:
+def _ruling(task: sqlite3.Row) -> str:
     """For a checkpoint that is settled: the question, its reviewer's answer and what its owner ruled."""
     if not task["checkpoint"] or task["status"] != "done":
         return ""
@@ -240,7 +241,7 @@ def _ruling(task) -> str:
     )
 
 
-def checkpoint_result(run: Run, task) -> str:
+def checkpoint_result(run: Run, task: sqlite3.Row) -> str:
     """To the owner of a checkpoint whose work was reviewed and found right: the answer, and what is asked of it."""
     tid = task["id"]
     waiting = [
@@ -267,7 +268,7 @@ def checkpoint_result(run: Run, task) -> str:
     )
 
 
-def worker_first(run: Run, task) -> str:
+def worker_first(run: Run, task: sqlite3.Row) -> str:
     parts = [
         identity(task["id"], "worker"),
         f"# The goal of the whole team\n\n{run.db.get_meta('goal')}",
@@ -316,7 +317,7 @@ def worker_first(run: Run, task) -> str:
     return "\n\n".join(parts)
 
 
-def _handed_in(task) -> list[str]:
+def _handed_in(task: sqlite3.Row) -> list[str]:
     """What a reviewer is shown of a task's latest report, and what its owner ruled since the brief."""
     report = task["summary"] or "(empty)"
     if task["how"]:
@@ -342,14 +343,14 @@ def _handed_in(task) -> list[str]:
     ]
 
 
-def _review_count(run: Run, task) -> str:
+def _review_count(run: Run, task: sqlite3.Row) -> str:
     return (
         f"This is review {task['attempts']} of this task. Its work was sent back {task['fails']} times so far; "
         f"at {run.cfg.max_attempts} the task fails."
     )
 
 
-def review_again(run: Run, task) -> str:
+def review_again(run: Run, task: sqlite3.Row) -> str:
     """To a task's reviewer, when the worker hands in again after its review."""
     return "\n\n".join(
         [
@@ -370,7 +371,7 @@ def review_again(run: Run, task) -> str:
     )
 
 
-def _checkpoint_review(task) -> list[str]:
+def _checkpoint_review(task: sqlite3.Row) -> list[str]:
     if not task["checkpoint"]:
         return []
     return [
@@ -385,7 +386,7 @@ def _checkpoint_review(task) -> list[str]:
     ]
 
 
-def reviewer_first(run: Run, reviewer: str, task, previous: str | None = None) -> str:
+def reviewer_first(run: Run, reviewer: str, task: sqlite3.Row, previous: str | None = None) -> str:
     parts = [
         identity(reviewer, "reviewer"),
         f"# The goal of the whole team\n\n{run.db.get_meta('goal')}",

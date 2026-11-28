@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import config, llm
 from .db import DB
@@ -94,7 +95,7 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
     return run
 
 
-def work_dir(run: Run, agent: str):
+def work_dir(run: Run, agent: str) -> Path:
     path = run.cfg.run_dir / "work" / agent
     path.mkdir(parents=True, exist_ok=True)
     return path

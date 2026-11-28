@@ -269,7 +269,7 @@ def full_command(spec: SandboxSpec, unit: str) -> list[str]:
 class Sandbox:
     """A persistent bash inside the sandbox."""
 
-    def __init__(self, spec: SandboxSpec):
+    def __init__(self, spec: SandboxSpec) -> None:
         self.spec = spec
         self.unit = f"taskswarm-{_unit_safe(spec.name)}-{secrets.token_hex(4)}"
         self.proc: asyncio.subprocess.Process | None = None
@@ -392,7 +392,9 @@ class Sandbox:
         await self.kill()
 
 
-def _absorb(head: bytearray, tail: bytearray, total: int, dropped: int, data: bytes):
+def _absorb(
+    head: bytearray, tail: bytearray, total: int, dropped: int, data: bytearray
+) -> tuple[bytearray, bytearray, int, int]:
     """Keep the first MAX_CAPTURE - TAIL_KEEP bytes and a rolling tail."""
     total += len(data)
     room = (MAX_CAPTURE - TAIL_KEEP) - len(head)

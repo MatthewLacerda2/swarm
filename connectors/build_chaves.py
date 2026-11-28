@@ -21,7 +21,7 @@ con.execute(f"set temp_directory='{TMP}/duckdb'")
 con.execute("set preserve_insertion_order=false")
 
 
-def write(sql, out):
+def write(sql: str, out: Path) -> None:
     if out.exists():
         print("skip", out.name)
         return

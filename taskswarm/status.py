@@ -5,8 +5,12 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
+from typing import TYPE_CHECKING, Any
 
 from . import config
+
+if TYPE_CHECKING:
+    from .db import Json
 
 
 def _open(run_id: str) -> sqlite3.Connection:
@@ -18,7 +22,8 @@ def _open(run_id: str) -> sqlite3.Connection:
     return db
 
 
-def _meta(db: sqlite3.Connection, key: str, default=None):
+# Any, as from json.loads: what a key holds is up to the code that set it.
+def _meta(db: sqlite3.Connection, key: str, default: Json = None) -> Any:  # noqa: ANN401
     row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     return default if row is None else json.loads(row["value"])
 

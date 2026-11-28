@@ -19,9 +19,13 @@ import asyncio
 import json
 import urllib.error
 import urllib.request
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 from . import config
+
+if TYPE_CHECKING:
+    from .run import Run
 
 UPSTREAM = f"http://127.0.0.1:{config.SEARXNG_PORT}/search"
 UPSTREAM_TIMEOUT = 40
@@ -62,7 +66,7 @@ def _error(text: str) -> bytes:
 
 
 class SearchGate:
-    def __init__(self, run):
+    def __init__(self, run: Run) -> None:
         self.run = run
         self.db = run.db
         self.limit = run.cfg.max_searches  # 0: counted, never refused

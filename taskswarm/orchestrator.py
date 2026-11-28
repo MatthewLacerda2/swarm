@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
+from collections.abc import Coroutine
+from typing import Any
 
 from . import config, plan, prompts, readme
 from .agent import run_agent
@@ -42,7 +45,7 @@ TEAM_STALLS = 2
 
 
 class Orchestrator:
-    def __init__(self, run: Run):
+    def __init__(self, run: Run) -> None:
         self.run = run
         self.db = run.db
         self.jobs: dict[str, asyncio.Task] = {}
@@ -105,7 +108,7 @@ class Orchestrator:
         log.info("stopped: %s (US$ %.3f spent)", status, run.budget.spent)
         return status
 
-    def _start(self, name: str, coro) -> None:
+    def _start(self, name: str, coro: Coroutine[Any, Any, Outcome | None]) -> None:
         self.jobs[name] = asyncio.create_task(coro, name=name)
 
     def _reap(self) -> None:
@@ -406,7 +409,7 @@ class Orchestrator:
                 "`not_done` with what you tried, and the task's owner decides."
             )
 
-    async def _review(self, tid: str, task) -> tuple[str, Outcome]:
+    async def _review(self, tid: str, task: sqlite3.Row) -> tuple[str, Outcome]:
         """Review of the task's latest report. The first is a full review. After that the same reviewer
         checks that its own findings were fixed: a new reviewer starting over finds a different list of
         small problems each time, and work whose substance is right runs out of attempts."""
@@ -420,7 +423,9 @@ class Orchestrator:
             out = await self._review_round(reviewer, task, previous=task["findings"])
         return reviewer, out
 
-    async def _review_round(self, reviewer: str, task, previous: str | None = None) -> Outcome:
+    async def _review_round(
+        self, reviewer: str, task: sqlite3.Row, previous: str | None = None
+    ) -> Outcome:
         run, db, tid = self.run, self.db, task["id"]
         text = ""
         if db.agent(reviewer) is None:

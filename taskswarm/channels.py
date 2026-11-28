@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import re
 import time
+from pathlib import Path
 
 from .run import Run
 from .sandbox import ROOT
@@ -32,7 +33,7 @@ def _stamp(t: float) -> str:
     return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _path(run: Run, name: str):
+def _path(run: Run, name: str) -> Path:
     return run.cfg.run_dir / "channels" / f"{name}.jsonl"
 
 
