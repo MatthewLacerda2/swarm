@@ -2,9 +2,8 @@
 
 A check that reads what code says about itself reads its comments, never its
 strings: a test's made-up fixture is not a claim about the repository. The
-marker lint (`tools/markers.py`) and the docs lint (`tools/docs_lint/`) both
-read comments through `comments`, which gives the text of each comment by
-1-based line, in one of five syntaxes.
+docs lint (`tools/docs_lint/`) reads comments through `comments`, which gives
+the text of each comment by 1-based line, in one of five syntaxes.
 
 Python is read with `tokenize`, exactly, and a comment keeps its `#`; text
 that is not valid Python raises `tokenize.TokenError` or `SyntaxError`. The
