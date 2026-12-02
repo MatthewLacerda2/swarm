@@ -17,8 +17,14 @@ work.
   context is the most expensive place to write code.
 - **Coders are subagents**, one per branch, each in its own worktree.
 - **Independent reviewers are subagents** too (`independent-review`).
-- Coders and reviewers run on Opus (`model: "opus"` on the Agent tool) unless the user
-  says otherwise.
+- **Each kind of work has its model**, unless the user says otherwise. Coders and
+  reviewers run on Opus (`model: "opus"` on the Agent tool). An agent that only
+  resolves a conflict the queue handed back, or runs steps with nothing to decide (a
+  rebase, a wait on CI, a merge by hand), runs on Sonnet (`model: "sonnet"`). The
+  batch's session keeps what needs the whole picture: the plan, the briefs, the issues
+  it files, the answer to a finding, and the prose of `CLAUDE.md` and the skills. A
+  coder whose change makes those untrue lists what they must now say; the session
+  writes it.
 
 ## How many agents at once
 
