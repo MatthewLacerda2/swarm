@@ -24,7 +24,10 @@ name: CI
 # get a run, and its skipped checks would read as passing. `edited` is left
 # out, since every title or body edit would re-run CI. The cost is that
 # retargeting a pull request's base brings no new run; push a commit, or close
-# and reopen it, to get one.
+# and reopen it, to get one. An edit that changes what `regression` owes (a
+# description or title, `fix` put on an issue) brings none either: the job
+# records what it judged, and the merge queue re-runs it before a merge when
+# that is no longer what the pull request closes.
 on:
   push:
     branches: [main]
@@ -154,15 +157,18 @@ jobs:
       - name: Run the tests
         run: make test
 
-  # Whether a bug fix carries a test that fails without it: `plan` reads the
-  # pull request's description, and when it closes an issue labelled `fix`,
-  # `run` lays the changed tests over the base (`HEAD^1`) and needs one to fail
-  # there (tools/regression.py; `make regression PR=N` is its local twin). The
-  # runner is prepared for the tests only when a test is owed. The description
-  # is read over REST when the job runs, not from the event: editing it starts
-  # no run, but re-running this job, a push, or closing and reopening the pull
-  # request reads the edit. Pushes to `main` and the nightly skip it: they have
-  # no description to read.
+  # Whether a bug fix carries a test that fails without it: `plan` reads what
+  # the pull request closes (its description, title and commit messages), and
+  # when that is an issue labelled `fix`, `run` lays the changed tests over the
+  # base (`HEAD^1`) and needs one to fail there (tools/regression.py;
+  # `make regression PR=N` is its local twin). The runner is prepared for the
+  # tests only when a test is owed. It is read over REST when the job runs, not
+  # from the event, and `plan` records what it read on the job's check run (a
+  # `regression reading` notice). An edit starts no run, so before it merges a
+  # pull request the queue (tools/merge_queue/owed.py) reads what it closes
+  # again and re-runs this job when the record no longer says that. Pushes to
+  # `main` and the nightly skip it: the pull request that brought them was
+  # checked.
   regression:
     if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
@@ -185,8 +191,10 @@ jobs:
 
       - name: Does this pull request owe a regression test?
         id: plan
-        # The token reads the description and the issues; the later step,
-        # which runs the pull request's test code, gets none.
+        # This step runs the pull request's own Makefile and
+        # tools/regression.py with the token, which can only read (the job's
+        # `permissions:`): the pull request, its commits, the issues it closes.
+        # The later step, which runs the pull request's test code, gets none.
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

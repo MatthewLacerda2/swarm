@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from tools import regression_github
-from tools.regression import closes, excused, fixes, laid, owed, target, targets, verdict
+from tools.regression import laid, owed, target, targets, verdict
+from tools.regression_owed import excused, fixes, reading
 from tools.regression_runners import (
     BROKEN,
     FAILED,
@@ -32,9 +34,12 @@ def junit(*messages: str) -> str:
 
 
 class WhatIsOwed(unittest.TestCase):
-    def test_closing_keywords_name_this_repositorys_issues(self) -> None:
-        body = "Closes #59, fixes o/r#7, resolves https://github.com/x/y/issues/3, refs #9"
-        self.assertEqual(closes(body, "o/r"), [7, 59])
+    def test_the_reading_names_the_fixes_and_whether_they_are_excused(self) -> None:
+        # The job records it and the queue compares it: any change in what is
+        # owed must change the text.
+        self.assertEqual(reading([], REASON), "it closes no `fix` issue")
+        self.assertEqual(reading([3, 12], "Closes #3"), "it closes #3, #12, labelled `fix`")
+        self.assertEqual(reading([3], REASON), "it closes #3, labelled `fix`; excused")
 
     def test_only_an_issue_labelled_fix_owes_a_test(self) -> None:
         issues = {1: FIX, 2: FEAT, 3: {**FIX, "pull_request": {}}}
@@ -52,6 +57,15 @@ class WhatIsOwed(unittest.TestCase):
     def test_an_exception_needs_a_reason_and_a_line_of_its_own(self) -> None:
         self.assertIsNone(excused("No regression test on base: n/a"))
         self.assertIsNone(excused(f"See: {REASON}"))
+
+
+class AsAScript(unittest.TestCase):
+    def test_it_imports_as_the_makefile_runs_it(self) -> None:
+        # `make regression-plan` runs it as a script, whose own folder is the
+        # path: what it imports from the queue (`closing.py`) must import there.
+        script = Path(__file__).resolve().parents[1] / "regression.py"
+        done = subprocess.run((sys.executable, script, "--help"), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class WhatRuns(unittest.TestCase):

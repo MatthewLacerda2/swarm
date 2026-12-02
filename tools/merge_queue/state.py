@@ -23,6 +23,9 @@ is restarted with its `resume:` line, so what it knows must outlive it:
   reason). A hand-back is not a removal: the queue keeps asking, and a pull
   request whose answer turns into a pass merges on its own;
 - `reruns`: the runs the queue re-ran on `main`, so a red is re-run once;
+- `asked`: the `regression` job the queue re-ran for each pull request, with
+  its head and the reading it was for, so a watch restarted mid-wait does not
+  ask again (`owed.py`);
 - `unsettled`: merges GitHub had not confirmed yet, whose branch and worktree
   are cleaned up once it does, with the head that merged: the branch is
   deleted only while it still points there.
@@ -83,6 +86,7 @@ class Memory:
         self.passes: dict[str, int] = data.get("passes", {})
         self.said: dict[str, str] = data.get("said", {})
         self.reruns: set[int] = set(data.get("reruns", []))
+        self.asked: dict[str, dict] = data.get("asked", {})
         self.unsettled: dict[str, dict] = data.get("unsettled", {})
 
     def seen(self, number: int, head: str, now: datetime) -> dict:
@@ -99,7 +103,7 @@ class Memory:
 
     def forget(self, number: int) -> None:
         """A pull request that left the line: merged, closed, or unlabelled."""
-        for table in (self.first_seen, self.passes, self.said):
+        for table in (self.first_seen, self.passes, self.said, self.asked):
             table.pop(str(number), None)
 
     def passed_over(self, numbers: list[int]) -> None:
@@ -122,6 +126,7 @@ class Memory:
             "passes": self.passes,
             "said": self.said,
             "reruns": sorted(self.reruns),
+            "asked": self.asked,
             "unsettled": self.unsettled,
         }
         temporary = self.path.with_suffix(".tmp")

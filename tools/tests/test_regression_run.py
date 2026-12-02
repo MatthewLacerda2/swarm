@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools import regression
+from tools.regression_owed import READING, UNREAD
 
 BUGGY = "def double(x):\n    return x + 2\n"
 FIXED = "def double(x):\n    return x * 2\n"
@@ -183,21 +184,30 @@ class PerTest(ScratchRepository):
 
 
 class Plan(ScratchRepository):
-    def plan(self, body: str, labels: list[str]) -> tuple[int, list, str]:
-        answers = {"repos/o/r/issues/1": {"labels": [{"name": n} for n in labels]}}
+    def plan(
+        self, body: str, labels: list[str], title: str = "t", commits: tuple[str, ...] = ()
+    ) -> tuple[int, list, str]:
+        answers = {
+            "repos/o/r/issues/1": {"labels": [{"name": n} for n in labels]},
+            "repos/o/r/pulls/5/commits?per_page=100&page=1": [
+                {"commit": {"message": message}} for message in ("Work", *commits)
+            ],
+        }
 
         def gh(path: str) -> dict:
             if path not in answers:
                 raise LookupError(f"{path}: Not Found (HTTP 404)")
             return answers[path]
 
+        pull = {"number": 5, "title": title, "body": body, "head": {"ref": "fix/x"}}
         output = self.root / "output"
+        self.said = io.StringIO()
         with (
             mock.patch.object(regression, "gh", gh),
-            mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}),
-            redirect_stdout(io.StringIO()),
+            mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "GITHUB_ACTIONS": "true"}),
+            redirect_stdout(self.said),
         ):
-            code, found = regression.plan(self.root, {"body": body}, "o/r", self.base)
+            code, found = regression.plan(self.root, pull, "o/r", self.base)
         return code, found, output.read_text() if output.exists() else ""
 
     def test_a_fix_owes_its_test_and_runs_it(self) -> None:
@@ -222,9 +232,27 @@ class Plan(ScratchRepository):
         self.commit("tools/thing.py", FIXED)
         self.assertEqual(self.plan("Closes #1", ["fix"])[0], 1)
 
+    def test_a_title_or_a_commit_message_that_closes_a_fix_owes_its_test(self) -> None:
+        # The merge commit repeats the title, and keeps the branch's commits:
+        # either closes #1 when it lands, so either owes the test.
+        self.commit("tools/thing.py", FIXED)
+        self.assertEqual(self.plan("", ["fix"], title="Fix #1: double doubles")[0], 1)
+        self.assertEqual(self.plan("", ["fix"], commits=("Double, fixes #1",))[0], 1)
+        self.assertEqual(self.plan("", ["fix"])[0], 0)
+
+    def test_plan_records_what_it_judged_for_the_queue(self) -> None:
+        self.fix()
+        self.plan("Closes #1", ["fix"])
+        notice = f"::notice title={READING}::it closes #1, labelled `fix`\n"
+        self.assertIn(notice, self.said.getvalue())
+        self.plan(f"Closes #1\n{REASON}", ["fix"])
+        self.assertIn("labelled `fix`; excused\n", self.said.getvalue())
+
     def test_an_issue_that_cannot_be_read_is_refused(self) -> None:
         self.fix()
         self.assertEqual(self.plan("Closes #2", ["fix"])[0], 1)
+        # Recorded as unread, not as no reading: the queue re-runs it.
+        self.assertIn(f"::notice title={READING}::{UNREAD}\n", self.said.getvalue())
 
     def test_a_call_github_did_not_answer_blames_no_number(self) -> None:
         self.fix()

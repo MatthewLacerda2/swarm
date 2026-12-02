@@ -15,6 +15,10 @@ What it guarantees, and where each guarantee lives:
   ruleset requires (`.github/rulesets/main.json`: `CI ok`, which every `ci.yml`
   job feeds) concluded `success` on the head (`checks.py`). A skipped check is
   not a run (a draft skips it); no run is not green.
+- **A fix's regression verdict answers for what the merge closes now**: what a
+  pull request closes can change with no push and no CI run, so the
+  `regression` job's record of what it judged is compared with the reading at
+  merge time, and the job is re-run and waited on when they differ (`owed.py`).
 - **The review lane is enforced, not replaced**: a pull request that hits an
   `independent-review` trigger (`tools/review_triggers.py`) merges only with an
   `Independent review` comment naming its head, or a head it is exactly a

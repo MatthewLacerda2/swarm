@@ -136,7 +136,8 @@ pre-commit: docs-lint
 # ---------------------------------------------------------------------------
 # A bug fix's changed tests, laid over its base in a scratch worktree (removed
 # afterwards) and run there: at least one must fail (tools/regression.py).
-# PR=N reads what its description owes and takes the base this branch left;
+# PR=N reads what it owes (what its description, title and commit messages
+# close) and takes the base this branch left;
 # BASE=<sha> names the base, and alone runs the changed tests on it whatever
 # they fix. It judges the head commit, so commit first. tests/ runs with
 # `$(UV) run --frozen pytest` in the base's worktree, from the base's own lock,
