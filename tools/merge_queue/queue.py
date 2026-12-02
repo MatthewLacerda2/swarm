@@ -220,7 +220,7 @@ class Queue:
         talk.say(f"merged #{number}: {pull.get('title', '')}")
         settled, lines = self.after.run(pull)
         if not settled:
-            keep = ("number", "branch", "head_repo", "base_repo")
+            keep = ("number", "branch", "head", "head_repo", "base_repo")
             self.memory.unsettled[str(number)] = {key: pull.get(key) for key in keep}
         for line in lines:
             talk.say(f"#{number}: {line}")

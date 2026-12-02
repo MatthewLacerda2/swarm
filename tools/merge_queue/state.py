@@ -24,7 +24,8 @@ is restarted with its `resume:` line, so what it knows must outlive it:
   request whose answer turns into a pass merges on its own;
 - `reruns`: the runs the queue re-ran on `main`, so a red is re-run once;
 - `unsettled`: merges GitHub had not confirmed yet, whose branch and worktree
-  are cleaned up once it does.
+  are cleaned up once it does, with the head that merged: the branch is
+  deleted only while it still points there.
 """
 
 from __future__ import annotations

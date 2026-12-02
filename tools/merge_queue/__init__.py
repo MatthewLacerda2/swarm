@@ -39,9 +39,11 @@ What it guarantees, and where each guarantee lives:
   (REST's `sha`, the `--match-head-commit` of `gh pr merge`), and an
   ambiguous 5xx is asked about before anything is concluded (`github.py`).
 - **After the merge**: the remote branch is deleted (only once GitHub says
-  merged, asked again on later passes when it had not said so yet) and the
-  coder's worktree is freed, unless it is locked or holds work `main` lacks
-  (`aftermath.py`).
+  merged, asked again on later passes when it had not said so yet, and only
+  while it still points at the head that merged, by a push with a lease) and
+  the coder's worktree is freed, unless it is locked or holds work `main`
+  lacks: a commit, a change, or a file git does not have, ignored ones
+  included, other than what a gate or an install rebuilds (`aftermath.py`).
 - **One queue per clone** (a lock), and a memory that outlives a watch
   (`state.py`).
 

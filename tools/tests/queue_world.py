@@ -110,9 +110,6 @@ class FakeHub:
         self.merges.append(number)
         return True, ""
 
-    def delete_branch(self, branch):
-        return f"remote branch `{branch}` deleted."
-
     def green(self, *pulls):
         for pull in pulls:
             self.runs[pull["head"]] = [check_run()]

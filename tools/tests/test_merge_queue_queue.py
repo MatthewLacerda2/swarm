@@ -108,7 +108,7 @@ class CI(Pass):
         queue = make_queue(self.hub, self.clone)
         queue.after.run = lambda pull: (False, ["GitHub does not say merged yet."])
         self.assertTrue(queue.sweep([one]))
-        self.assertIn("1", queue.memory.unsettled)
+        self.assertEqual(queue.memory.unsettled["1"]["head"], one["head"])  # its lease
         queue.sweep([])
         self.assertEqual(queue.memory.unsettled, {})
         self.assertIn("#1: cleaned later.", self.out.getvalue())

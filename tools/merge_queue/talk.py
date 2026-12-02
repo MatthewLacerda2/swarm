@@ -159,8 +159,8 @@ def api(path: str, method: str = "GET", fields: dict[str, str] | None = None) ->
 
     A GET answers the list of its pages (`github.py` joins them). Retried in
     transit; a call GitHub answered with an error is [`Refused`]. Writes go
-    through here too when retrying them is harmless (a re-run, a branch
-    deletion); the merge does not ([`once`]).
+    through here too when retrying them is harmless (a re-run); the merge
+    does not ([`once`]).
     """
     done = retried(api_command(path, method, fields))
     if done.returncode != 0:

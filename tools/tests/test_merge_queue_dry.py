@@ -30,16 +30,6 @@ def git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *who, *args], cwd=cwd, check=True, capture_output=True)
 
 
-class RecordingHub(FakeHub):
-    def __init__(self) -> None:
-        super().__init__()
-        self.deleted: list[str] = []
-
-    def delete_branch(self, branch):
-        self.deleted.append(branch)
-        return "deleted."
-
-
 def clone_with_a_merged_worktree(place: Path) -> Path:
     """A clone whose `feat/x1` is merged into `origin/main`, checked out in a worktree."""
     origin, work = place / "origin.git", place / "work"
@@ -63,7 +53,7 @@ class DryRun(unittest.TestCase):
         self.place = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.out = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.out))
-        self.hub, self.clone = RecordingHub(), FakeClone()
+        self.hub, self.clone = FakeHub(), FakeClone()
         self.clone.root = str(clone_with_a_merged_worktree(self.place))
         self.state = self.place / "state.json"
         written = Memory(self.state)
@@ -95,7 +85,9 @@ class DryRun(unittest.TestCase):
         queue = Queue(opts, self.hub, self.clone, memory, judge.Judge(self.hub, self.clone, gate))
         self.assertTrue(queue.sweep(pulls))
         queue.memory.save()
-        self.assertEqual((self.hub.merges, self.hub.reran, self.hub.deleted), ([9], [], []))
+        self.assertEqual((self.hub.merges, self.hub.reran), ([9], []))
+        remote = ["git", "ls-remote", str(self.place / "origin.git"), "refs/heads/feat/x1"]
+        self.assertIn("feat/x1", subprocess.run(remote, capture_output=True, text=True).stdout)
         self.assertEqual(self.clone.pushed, [])
         self.assertEqual(self.state.read_bytes(), before)
         self.assertTrue((self.place / "wt").is_dir())

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import re
 import time
-from urllib.parse import quote
 
 from tools.merge_queue import talk
 
@@ -188,13 +187,3 @@ class GitHub:
             f"the merge call failed in transit ({failure}) and GitHub has not said it"
             " merged: look at the pull request before merging it again."
         )
-
-    def delete_branch(self, branch: str) -> str:
-        """Delete the remote branch; one line saying what happened."""
-        try:
-            talk.api(self.path(f"git/refs/heads/{quote(branch)}"), method="DELETE")
-        except talk.Refused as answer:
-            if "Reference does not exist" in str(answer):
-                return f"remote branch `{branch}` was already gone."
-            return f"remote branch `{branch}` not deleted: {answer}"
-        return f"remote branch `{branch}` deleted."
