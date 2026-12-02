@@ -15,3 +15,6 @@ services/searxng/settings.yml
 # Machine-specific files: anything named *.local.* stays on this machine
 *.local.*
 !*.local.example.*
+
+# Worktrees made inside the clone, one per branch (.claude/skills/issue-batch)
+.claude/worktrees/
