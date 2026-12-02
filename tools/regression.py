@@ -8,14 +8,25 @@ the fixed code. The gates check the second half; this checks the first. CI's
     python3.14 tools/regression.py run --base REV           # does one fail there?
     python3.14 tools/regression.py check --pr N             # both: make regression
 
-`plan` reads the pull request's description over REST (`gh api`) for closing
-keywords. A test is owed when an issue it closes is labelled `fix`, unless the
-description says why none can, on a line of its own, in a few words:
+`plan` reads what the pull request closes over REST (`gh api`), as the merge
+queue does (`closing.owing`): the closing keywords of its description, its
+title (which the merge commit repeats) and its commit messages. A test is owed
+when an issue it closes is labelled `fix`, unless the description says why
+none can, on a line of its own, in a few words:
 
     No regression test on base: the bug only shows against the real API.
 
 An owed test needs a changed test file that names a target (`target`): none
 is a refusal.
+
+In CI it records what it judged on its check run, a notice titled
+`regression reading` (`tools/regression_owed.py`, which also has what an
+exception line is and which issues are fixes), and that it could not read
+what the pull request closes when it could not. What a pull request closes
+can change with no push (an edited description or title, `fix` put on an
+issue), and no CI run follows an edit, so the merge queue reads the notice
+back before it merges and re-runs this job when it no longer says what the
+merge would close (`tools/merge_queue/owed.py`).
 
 `run` judges the change, whatever its description says. It makes a worktree of
 the base, lays every test file and fixture the change touched over it (as the
@@ -34,14 +45,16 @@ which installs the base's own dependencies there; `--uv` names the `uv` to
 use. Before any runs, `run` checks that it is there, and refuses the whole run,
 naming it, when it is not.
 
-Pure but for `git`, `gh`, `narrowed`, `shown`, `lay_over`, `base_worktree`,
+`tools/regression_github.py` has how GitHub is asked, and how a failed call
+is told apart: a number GitHub does not have, or no answer at all.
+
+Pure but for `git`, `closed`, `record`, `narrowed`, `shown`, `lay_over`, `base_worktree`,
 `uv_ready`, `on_base`, `plan`, `run` and `main`.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -54,23 +67,21 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 if __package__:
+    from tools.merge_queue import closing
+    from tools.regression_github import NotThere, Unanswered, gh
     from tools.regression_names import changed_tests
+    from tools.regression_owed import FIX, READING, UNREAD, excused, fixes, reading
     from tools.regression_runners import FAILED, PASSED, Target, run_target
 else:  # run as a script: its own folder is on the path
+    from merge_queue import closing
+    from regression_github import NotThere, Unanswered, gh
     from regression_names import changed_tests
+    from regression_owed import FIX, READING, UNREAD, excused, fixes, reading
     from regression_runners import FAILED, PASSED, Target, run_target
 
-FIX = "fix"
-EXCEPTION = re.compile(
-    r"^\s*[-*]?\s*\**no regression test on base\**\s*:(.*)$", re.IGNORECASE | re.MULTILINE
-)
-REASON_WORDS = 3
-# GitHub's closing keywords and an issue: `#N`, `owner/name#N` or its URL.
-KEYWORD = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+"
-    r"(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)(\d+)\b",
-    re.IGNORECASE,
-)
+# How many commits GitHub lists per page, and how many pages it lists at most
+# (250 commits).
+PAGE, PAGES = 100, 3
 TEST_NAME = re.compile(r"^test_.*\.py$")
 # Which runner a test file's top-level folder runs it with. Both run from the root.
 RUNNERS = {"tests": "pytest", "tools": "unittest"}
@@ -84,8 +95,9 @@ HOW = (
     " `make regression PR=<n>` runs this check locally. If no test can, say why"
     " on a line of its own in the description:"
     " `No regression test on base: <why, in a few words>`. Editing the"
-    " description starts no CI run: re-run this job (it reads the description"
-    " afresh), push a commit, or close and reopen the pull request."
+    " description or the title starts no CI run, but the merge queue re-runs"
+    " this job when what it closes has changed since it ran (`make mergeable`"
+    " says when it would); re-run it yourself to see the verdict sooner."
 )
 JUDGED = (
     "cannot be judged on the base: it does not import there, runs no test,"
@@ -112,36 +124,6 @@ def target(path: str) -> Target | None:
 def targets(paths: list[str], exists: Callable[[str], bool]) -> list[Target]:
     """Every target the changed test files that the head still has name."""
     return sorted({t for p in paths if exists(p) and (t := target(p)) is not None})
-
-
-def closes(body: str, repo: str) -> list[int]:
-    """The issues of `repo` the description's closing keywords name."""
-    return sorted(
-        {
-            int(number)
-            for url, named, number in KEYWORD.findall(body or "")
-            if not (url or named) or (url or named).lower() == repo.lower()
-        }
-    )
-
-
-def excused(body: str) -> str | None:
-    """The reason the description gives for owing no regression test."""
-    for reason in EXCEPTION.findall(body or ""):
-        if len(re.findall(r"[A-Za-z0-9]{2,}", reason)) >= REASON_WORDS:
-            return reason.strip(" *")
-    return None
-
-
-def fixes(issues: dict[int, dict]) -> list[int]:
-    """The issues labelled `fix`, from GitHub's REST answers (a pull request's
-    number answers too, and is never a fix)."""
-    return sorted(
-        n
-        for n, issue in issues.items()
-        if "pull_request" not in issue
-        and FIX in [label.get("name") for label in issue.get("labels") or []]
-    )
 
 
 def owed(fixed: list[int], body: str, found: list[Target]) -> list[str]:
@@ -171,13 +153,31 @@ def git(*argv: str, cwd: Path) -> str:
     ).stdout
 
 
-def gh(path: str) -> dict:
-    """One GitHub REST answer (`gh api`, never GraphQL); `LookupError` when
-    there is none, such as an issue number that does not exist."""
-    done = subprocess.run(("gh", "api", path), text=True, capture_output=True)
-    if done.returncode:
-        raise LookupError(f"`gh api {path}`: {done.stderr.strip() or done.stdout.strip()}")
-    return json.loads(done.stdout)
+def closed(pull: dict, repo: str) -> list[int]:
+    """Every issue of `repo` a fix owes a test for if merging `pull` (REST's)
+    closes it, read as the merge queue reads it (`closing.owing`), with the
+    branch's commit messages read over REST a page at a time."""
+    head = pull.get("head") or {}
+    flat = {  # the fields of `github.from_rest` that `closing.closed` reads
+        "number": pull.get("number"),
+        "title": pull.get("title") or "",
+        "body": pull.get("body") or "",
+        "branch": head.get("ref") or "",
+        "head_repo": (head.get("repo") or {}).get("full_name") or "",
+    }
+    messages: list[str] = []
+    for page in range(1, PAGES + 1):
+        found = gh(f"repos/{repo}/pulls/{flat['number']}/commits?per_page={PAGE}&page={page}")
+        messages += [(c.get("commit") or {}).get("message") or "" for c in found]
+        if len(found) < PAGE:
+            break
+    return closing.owing(flat, messages, repo)
+
+
+def record(said: str) -> None:
+    """In CI, leave `said` on the job's check run, where the queue reads it."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::notice title={READING}::{said}", flush=True)
 
 
 def changed(head: Path, base: str) -> list[str]:
@@ -263,11 +263,18 @@ def plan(head: Path, pull: dict, repo: str, base: str) -> tuple[int, list[Target
     """Exit code and the targets to run: none when nothing is owed."""
     body = pull.get("body") or ""
     try:
-        fixed = fixes({n: gh(f"repos/{repo}/issues/{n}") for n in closes(body, repo)})
+        fixed = fixes({n: gh(f"repos/{repo}/issues/{n}") for n in closed(pull, repo)})
     except LookupError as unread:
-        why = f"an issue it closes cannot be read ({unread}): check each closing keyword's number."
+        why = f"what it closes cannot be read ({unread}): check each closing keyword's number."
         print("\n".join(["Refused:", why, HOW]))
+        record(UNREAD)
         return 1, []
+    except Unanswered as unread:
+        print(f"Refused: what it closes cannot be read, so nothing is judged.\n{unread}")
+        record(UNREAD)
+        return 1, []
+    said = reading(fixed, body)
+    record(said)
     present = committed(head)
     found = targets(changed(head, base), present.__contains__)
     refused = owed(fixed, body, found)
@@ -275,15 +282,10 @@ def plan(head: Path, pull: dict, repo: str, base: str) -> tuple[int, list[Target
         print("\n".join(["Refused:", *refused]))
         return 1, []
     if not fixed or excused(body):
-        print(
-            f"excused: {excused(body)}"
-            if fixed
-            else f"it closes no `{FIX}` issue: nothing is owed."
-        )
+        print(f"{said}: {excused(body)}" if fixed else f"{said}: nothing is owed.")
         found = []
     else:
-        numbers = ", ".join(f"#{n}" for n in fixed)
-        print(f"it closes {numbers}, labelled `{FIX}`; runs on the base:", *found, sep="\n  ")
+        print(f"{said}; runs on the base:", *found, sep="\n  ")
     write_output(owed=bool(found))
     return 0, found
 
@@ -367,8 +369,12 @@ def main(argv: list[str]) -> int:
         print("note: uncommitted changes are not judged; the head commit is.")
     if args.step == "run" or not args.pr:
         return run(head, args.base, args.uv)
-    repo = os.environ.get("GITHUB_REPOSITORY") or gh("repos/{owner}/{repo}")["full_name"]
-    pull = pull_request(head, repo, args.pr)
+    try:
+        repo = os.environ.get("GITHUB_REPOSITORY") or gh("repos/{owner}/{repo}")["full_name"]
+        pull = pull_request(head, repo, args.pr)
+    except (NotThere, Unanswered) as unread:
+        print(f"Refused: the pull request cannot be read, so nothing is judged.\n{unread}")
+        return 1
     base = args.base or local_base(head, pull)
     code, found = plan(head, pull, repo, base)
     if args.step == "plan" or code or not found:

@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tools.regression import closes, excused, fixes, laid, owed, target, targets, verdict
+from tools import regression_github
+from tools.regression import laid, owed, target, targets, verdict
+from tools.regression_owed import excused, fixes, reading
 from tools.regression_runners import (
     BROKEN,
     FAILED,
@@ -29,9 +34,12 @@ def junit(*messages: str) -> str:
 
 
 class WhatIsOwed(unittest.TestCase):
-    def test_closing_keywords_name_this_repositorys_issues(self) -> None:
-        body = "Closes #59, fixes o/r#7, resolves https://github.com/x/y/issues/3, refs #9"
-        self.assertEqual(closes(body, "o/r"), [7, 59])
+    def test_the_reading_names_the_fixes_and_whether_they_are_excused(self) -> None:
+        # The job records it and the queue compares it: any change in what is
+        # owed must change the text.
+        self.assertEqual(reading([], REASON), "it closes no `fix` issue")
+        self.assertEqual(reading([3, 12], "Closes #3"), "it closes #3, #12, labelled `fix`")
+        self.assertEqual(reading([3], REASON), "it closes #3, labelled `fix`; excused")
 
     def test_only_an_issue_labelled_fix_owes_a_test(self) -> None:
         issues = {1: FIX, 2: FEAT, 3: {**FIX, "pull_request": {}}}
@@ -49,6 +57,15 @@ class WhatIsOwed(unittest.TestCase):
     def test_an_exception_needs_a_reason_and_a_line_of_its_own(self) -> None:
         self.assertIsNone(excused("No regression test on base: n/a"))
         self.assertIsNone(excused(f"See: {REASON}"))
+
+
+class AsAScript(unittest.TestCase):
+    def test_it_imports_as_the_makefile_runs_it(self) -> None:
+        # `make regression-plan` runs it as a script, whose own folder is the
+        # path: what it imports from the queue (`closing.py`) must import there.
+        script = Path(__file__).resolve().parents[1] / "regression.py"
+        done = subprocess.run((sys.executable, script, "--help"), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class WhatRuns(unittest.TestCase):
@@ -149,6 +166,43 @@ class HowItIsJudged(unittest.TestCase):
 
     def test_no_target_is_refused(self) -> None:
         self.assertTrue(verdict({}))
+
+
+class WhatGitHubSaid(unittest.TestCase):
+    """A failed `gh api` call, read from what `gh` says, as it says it."""
+
+    def ask(self, code: int, said: str) -> None:
+        done = subprocess.CompletedProcess(("gh",), code, stdout="", stderr=said)
+        with mock.patch.object(regression_github.subprocess, "run", return_value=done):
+            regression_github.gh("repos/o/r/issues/7")
+
+    def test_a_number_github_does_not_have_is_a_wrong_number(self) -> None:
+        for said in ("gh: Not Found (HTTP 404)", "gh: Validation Failed (HTTP 422)"):
+            with self.subTest(said), self.assertRaises(LookupError):
+                self.ask(1, said)
+
+    def test_no_answer_names_its_cause_and_not_the_number(self) -> None:
+        refused = (
+            'Get "https://api.github.com/x": dial tcp 127.0.0.1:1: connect: connection refused'
+        )
+        cases = [
+            (1, "gh: Bad credentials (HTTP 401)", "gh auth status"),
+            (4, "To get started with GitHub CLI, please run:  gh auth login", "gh auth status"),
+            (1, refused, "check the network"),
+            (1, "dial tcp: lookup api.github.com: no such host", "check the network"),
+            (1, "gh: Server Error (HTTP 502)", "GitHub's own error"),
+            (1, "gh: API rate limit exceeded for user ID 1. (HTTP 403)", "rate limit"),
+            (1, "gh: Resource not accessible by integration (HTTP 403)", "`permissions:`"),
+            (1, "gh: Too Many Requests (HTTP 429)", "rate limit"),
+            (1, "gh: Unavailable For Legal Reasons (HTTP 451)", "not recognised"),
+            (1, "something gh has never said", "not recognised"),
+        ]
+        for code, said, cause in cases:
+            with self.subTest(said), self.assertRaises(Exception) as raised:
+                self.ask(code, said)
+            self.assertNotIsInstance(raised.exception, LookupError, "blamed on the number")
+            self.assertIn(cause, str(raised.exception))
+            self.assertIn(said, str(raised.exception))
 
 
 if __name__ == "__main__":

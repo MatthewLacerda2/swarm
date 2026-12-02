@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 from tools.ci_paths import JOBS, decide
+from tools.merge_queue import owed
 from tools.regression import OUTPUTS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -105,6 +106,31 @@ class CiOk(unittest.TestCase):
         used = set(re.findall(r"steps\.plan\.outputs\.(\w+)", self.jobs["regression"]))
         self.assertTrue(used)
         self.assertLessEqual(used, set(OUTPUTS))
+
+    def test_the_queue_finds_the_regression_job_by_its_name(self) -> None:
+        # Its check run is named for the job: the queue reads its verdict by it.
+        self.assertIn(owed.JOB.context, self.jobs)
+        self.assertNotRegex(self.jobs[owed.JOB.context], r"(?m)^    name:")
+        rules = json.loads(RULESET.read_text(encoding="utf-8"))["rules"]
+        apps = {
+            check.get("integration_id")
+            for rule in rules
+            if rule["type"] == "required_status_checks"
+            for check in rule["parameters"]["required_status_checks"]
+        }
+        self.assertEqual(apps, {owed.JOB.app})
+
+    def test_regression_runs_the_pull_requests_code_with_a_read_only_token(self) -> None:
+        # `plan` runs the pull request's own Makefile and tools/regression.py
+        # with the token; the step that runs its tests gets none.
+        block = self.jobs["regression"]
+        grants = re.search(r"\n    permissions:\n((?:      .*\n)+)", block).group(1).split()
+        self.assertEqual(set(grants[1::2]), {"read"}, grants)
+        steps = block.split("\n      - ")
+        # Any token, under any name: `github.token`, or a secret.
+        token = re.compile(r"^\s+[\w-]+: .*\b(?:github\.token|secrets\.)", re.MULTILINE)
+        tokened = [step.splitlines()[0] for step in steps if token.search(step)]
+        self.assertEqual(tokened, ["name: Does this pull request owe a regression test?"])
 
 
 # The steps that run a command and are not a gate, by job and step name: the

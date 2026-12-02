@@ -5,7 +5,8 @@ so none of them knows the API's nesting; it is pure, and so is
 [`owner_and_name`]. [`GitHub`] is the side that asks, through `talk.api`.
 
 REST has no "issues this pull request closes": `closing.py` reads them from the
-description, by GitHub's own keyword rule. A listing of pull requests carries
+description, the merge commit's message and the commit messages, by GitHub's
+own keyword rule. A listing of pull requests carries
 no `mergeable` and no `additions`, so the queue reads each one it judges on its
 own ([`GitHub.pull`]).
 """
@@ -14,9 +15,8 @@ from __future__ import annotations
 
 import re
 import time
-from urllib.parse import quote
 
-from tools.merge_queue import talk
+from tools.merge_queue import closing, talk
 
 # Owner and name at the end of any spelling of a GitHub remote: https, ssh, or
 # a proxy's (`…/git/<owner>/<name>`).
@@ -98,11 +98,7 @@ class GitHub:
         """The repository's merge commit title and message settings, asked once
         (GitHub's defaults when it does not say)."""
         if self._settings is None:
-            found = single(talk.api(f"repos/{self.repo}"))
-            self._settings = (
-                found.get("merge_commit_title") or "MERGE_MESSAGE",
-                found.get("merge_commit_message") or "PR_TITLE",
-            )
+            self._settings = closing.settings(single(talk.api(f"repos/{self.repo}")))
         return self._settings
 
     def path(self, rest: str) -> str:
@@ -147,6 +143,20 @@ class GitHub:
             return str(answer)
         return None
 
+    def annotations(self, check_run: int) -> list[dict]:
+        """A check run's annotations: what a job said with `::notice` and the like."""
+        return joined(talk.api(self.path(f"check-runs/{check_run}/annotations?per_page=100")))
+
+    def rerun_job(self, job: int) -> str | None:
+        """Re-run one Actions job, and the jobs that need it (`CI ok`), by its
+        check run's id, which is the job's; `None` when GitHub took it, else its
+        answer."""
+        try:
+            talk.api(self.path(f"actions/jobs/{job}/rerun"), method="POST")
+        except (talk.Refused, talk.AuthFailed, talk.Unreachable) as answer:
+            return str(answer)
+        return None
+
     def merged(self, number: int) -> bool | None:
         """Whether GitHub's record says merged; `None` when it did not answer."""
         try:
@@ -188,13 +198,3 @@ class GitHub:
             f"the merge call failed in transit ({failure}) and GitHub has not said it"
             " merged: look at the pull request before merging it again."
         )
-
-    def delete_branch(self, branch: str) -> str:
-        """Delete the remote branch; one line saying what happened."""
-        try:
-            talk.api(self.path(f"git/refs/heads/{quote(branch)}"), method="DELETE")
-        except talk.Refused as answer:
-            if "Reference does not exist" in str(answer):
-                return f"remote branch `{branch}` was already gone."
-            return f"remote branch `{branch}` not deleted: {answer}"
-        return f"remote branch `{branch}` deleted."

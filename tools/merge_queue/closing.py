@@ -23,17 +23,26 @@ settings put there, [`merge_text`]: this repository's default is the pull
 request's title) **and from the branch's commit messages**: the queue merges
 with a merge commit, which keeps them, and a `fixes #N` in any of them closes
 #N when it lands on `main`. REST has
-no other way to ask, so an issue linked only in the sidebar is not seen. A
-description is an edit away from passing (no push, no new CI run); a commit
-message needs the branch rewritten.
+no other way to ask, so an issue linked only in the sidebar is not seen.
+[`closed`] is that reading. What a fix owes a regression test for is
+[`owing`]: the same reading with the title always counted, which CI's
+`regression` job (`tools/regression.py`) and the queue (`owed.py`) both take,
+since the job's read-only token is not shown the merge settings. A description
+is an edit away from passing (no push; the queue re-runs the `regression` job
+when the edit changes what is owed); a commit message needs the branch
+rewritten.
 """
 
 from __future__ import annotations
 
+# Only the standard library: `tools/regression.py` imports this as a script too.
 import re
 
 # The labels that mean *do not start*.
 STAGES = ("planning", "human")
+# GitHub's merge commit settings when the repository does not say (a token
+# that may not read them gets none): the title, then the message.
+DEFAULT_SETTINGS = ("MERGE_MESSAGE", "PR_TITLE")
 
 CLOSING_VERBS = r"close[sd]?|fix(?:e[sd])?|resolve[sd]?"
 
@@ -129,6 +138,45 @@ def merge_text(pull: dict, title: str, message: str) -> str:
     return f"{first}\n\n{rest}"
 
 
+def settings(repository: dict) -> tuple[str, str]:
+    """The merge commit settings [`merge_text`] takes, from GitHub's REST answer
+    for the repository (`repos/{repo}`), GitHub's defaults where it is silent."""
+    title, message = DEFAULT_SETTINGS
+    return (
+        repository.get("merge_commit_title") or title,
+        repository.get("merge_commit_message") or message,
+    )
+
+
+def closed(
+    pull: dict, merge: tuple[str, str], messages: list[str], repo: str
+) -> tuple[list[int], frozenset[int]]:
+    """Every issue of `repo` that merging `pull` closes, and the ones of them
+    only a commit message closes.
+
+    `pull` is the flat record `github.from_rest` makes (the description, the
+    title and what [`merge_text`] reads), `merge` the repository's
+    [`settings`], `messages` the branch's commit messages.
+    """
+    described = set(closes(f"{pull['body']}\n{merge_text(pull, *merge)}", repo))
+    committed = set(closes("\n".join(messages), repo))
+    return sorted(described | committed), frozenset(committed - described)
+
+
+def owing(pull: dict, messages: list[str], repo: str) -> list[int]:
+    """Every issue a fix owes a regression test for: [`closed`] with the title
+    always counted, as GitHub's default settings count it.
+
+    GitHub shows the merge settings only to who may push, so CI's read-only
+    token is not shown them, and the job and the queue must read alike without
+    them. Every setting puts the merge line, the title or the description in
+    the merge commit, and the defaults read the first two (the description is
+    read anyway): this is never less than what the merge closes, and more only
+    for a title a setting leaves out, which is an edit away.
+    """
+    return closed(pull, DEFAULT_SETTINGS, messages, repo)[0]
+
+
 def issue_of(branch: str) -> int | None:
     """The issue a head branch is named for, or `None`."""
     found = BRANCH.match(branch or "")
@@ -149,5 +197,6 @@ def unnamed(branch: str, body: str, repo: str) -> list[str]:
     return [
         f"the branch is `{branch}`, but the description neither closes nor refers to #{issue}.",
         f"Write `Closes #{issue}` (or `refs #{issue}` if the issue is deliberately left"
-        " open); editing the description needs no push and no new run.",
+        " open). Editing the description needs no push: if the edit makes a regression"
+        " test owed, the queue re-runs the `regression` job and waits for it.",
     ]

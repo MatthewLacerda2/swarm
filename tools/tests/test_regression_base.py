@@ -4,7 +4,13 @@ removed however the run ends, and refused up front when there is no `uv`."""
 from __future__ import annotations
 
 import os
+import signal
+import subprocess
+import sys
+import tempfile
 import time
+import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -21,6 +27,14 @@ class T(unittest.TestCase):
             child = subprocess.Popen(["sleep", "60"])
             Path({pidfile!r}).write_text(str(child.pid))
             time.sleep(60)
+"""
+# Starts a process of its own, says its pid, and waits. The pid is written
+# whole, then moved into place, so its file is never there half written.
+STARTS = """import os, subprocess, sys, time
+child = subprocess.Popen(["sleep", "60"])
+open(sys.argv[1] + ".tmp", "w").write(str(child.pid))
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+time.sleep(60)
 """
 PYTEST_FIX = "from tools import thing\n\ndef test_double():\n    assert thing.double(3) == 6\n"
 
@@ -100,3 +114,69 @@ class BaseWorktree(ScratchRepository):
         while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(alive(pid), "the test's own child outlived the timeout")
+
+
+def group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+class Interrupted(unittest.TestCase):
+    """A Ctrl-C (or any other error) in the wait kills the whole run, which the
+    terminal's interrupt never reaches, and is raised again."""
+
+    def call(self, interrupted: Callable[[subprocess.Popen], None]) -> subprocess.Popen:
+        """`call` on `STARTS`, its wait replaced by `interrupted(proc)`."""
+        started: list[subprocess.Popen] = []
+
+        def wait(proc: subprocess.Popen, timeout: float | None = None) -> tuple[str, str]:
+            started.append(proc)
+            interrupted(proc)
+            raise KeyboardInterrupt
+
+        with (
+            mock.patch.object(subprocess.Popen, "communicate", wait),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            regression_runners.call([sys.executable, "-c", STARTS, self.pidfile], Path.cwd(), {})
+        proc = started[0]
+        self.addCleanup(proc.stdout.close)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            self.fail("the run outlived the interrupt")
+        return proc
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.pidfile = str(Path(scratch.name) / "child.pid")
+
+    def test_an_interrupt_kills_what_the_test_started_and_goes_on(self) -> None:
+        def started(proc: subprocess.Popen) -> None:
+            deadline = time.monotonic() + 10
+            while not Path(self.pidfile).is_file() and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+        proc = self.call(started)
+        self.assertEqual(proc.returncode, -signal.SIGKILL)
+        pid = int(Path(self.pidfile).read_text())
+        deadline = time.monotonic() + 5
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(alive(pid), "the test's own child outlived the interrupt")
+
+    def test_a_run_already_gone_still_raises_the_interrupt(self) -> None:
+        def gone(proc: subprocess.Popen) -> None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
+            deadline = time.monotonic() + 5
+            while group_alive(proc.pid) and time.monotonic() < deadline:
+                time.sleep(0.05)  # what it started is reaped by init
+            self.assertFalse(group_alive(proc.pid))
+
+        self.call(gone)

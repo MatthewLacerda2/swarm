@@ -65,6 +65,11 @@ class Failures(unittest.TestCase):
         )
         self.assertFalse(talk.auth("HTTP 403: API rate limit exceeded"))
 
+    def test_no_login_at_all_is_refused_credentials(self) -> None:
+        said = "To get started with GitHub CLI, please run:  gh auth login"
+        self.assertTrue(talk.auth(said))
+        self.assertFalse(talk.transport(said))
+
     def test_a_rate_limit_is_put_off_not_refused(self) -> None:
         for said in ("HTTP 403: API rate limit exceeded", "HTTP 429: secondary rate limit"):
             self.assertTrue(talk.transport(said), said)

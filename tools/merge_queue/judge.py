@@ -9,16 +9,21 @@ hand-back names the first thing to do:
    (`tools/review_triggers.py`) has an `Independent review` record for its head;
 4. **no conflict with `main`**: a conflicting branch gets no CI run at all, so
    this comes before CI. The queue then rebases it (`queue.Queue.rebase`);
-5. **CI passed on the head** (`checks.head`);
+5. **CI passed on the head** (`checks.head`), and its `regression` verdict
+   answers for what the merge closes now (`owed.py`): one that does not is
+   re-run, and waited on like any pending check;
 6. **`main` is not red**, or the branch carries the fix (`main_gate.py`).
 
-It decides and says nothing: the queue speaks.
+It decides and says nothing: the queue speaks. The one thing it does is ask
+GitHub to re-run a stale `regression` job, which a dry run only says it would.
 """
 
 from __future__ import annotations
 
-from tools import review_triggers
-from tools.merge_queue import checks, closing, github, repo, review, talk
+from datetime import UTC, datetime
+
+from tools import regression_owed, review_triggers
+from tools.merge_queue import checks, closing, github, owed, repo, review, talk
 from tools.merge_queue.main_gate import MainGate
 
 DRAFT, HANDED, CONFLICT, PENDING, HELD, GREEN = (
@@ -37,20 +42,26 @@ class Judge:
         self.labels: dict[int, list[str]] = {}  # the pull request's and its issues'
         self.reviewed: set[str] = set()  # heads whose review record was found
         self.commits: dict[str, list[str]] = {}  # each head's commit messages
+        self.readings: dict[int, str] = {}  # what each closes, as `regression` reads it
+        self.said: dict[int, str | None] = {}  # what each settled `regression` run recorded
 
     def closing(self, pull: dict) -> list[str]:
         """Why what it closes may not be closed; empty when it may. Keeps the
         labels of the pull request and of the issues it closes, for the order."""
         repo_name = self.hub.repo
-        merged = closing.merge_text(pull, *self.hub.merge_settings())
-        described = set(closing.closes(f"{pull['body']}\n{merged}", repo_name))
-        committed = set(closing.closes("\n".join(self.messages(pull)), repo_name))
-        closed = {number: self.hub.issue(number) for number in sorted(described | committed)}
+        numbers, in_commits = closing.closed(
+            pull, self.hub.merge_settings(), self.messages(pull), repo_name
+        )
+        owing = closing.owing(pull, self.messages(pull), repo_name)
+        read = {number: self.hub.issue(number) for number in sorted({*numbers, *owing})}
+        closed = {number: read[number] for number in numbers}
         self.labels[pull["number"]] = [
             *pull.get("labels", []),
             *(label for item in closed.values() for label in closing.labels(item)),
         ]
-        refused = closing.refusal(closed, frozenset(committed - described))
+        fixed = regression_owed.fixes({number: read[number] for number in owing})
+        self.readings[pull["number"]] = regression_owed.reading(fixed, pull["body"])
+        refused = closing.refusal(closed, in_commits)
         if refused or not self.named_for_an_issue(pull["branch"]):
             return refused
         return closing.unnamed(pull["branch"], pull["body"], repo_name)
@@ -93,6 +104,47 @@ class Judge:
             return []
         return [*why, *(f"trigger: {hit}" for hit in hits)]
 
+    def regression_verdict(
+        self, pull: dict, runs: list[dict], red: bool
+    ) -> tuple[str, list[str]] | None:
+        """`None` when the head's `regression` verdict answers for what it
+        closes now (`owed.stands`); else PENDING or HANDED, and why. A stale
+        verdict is re-run once per reading (a dry run says it would)."""
+        head, found = pull["head"], checks.mine(owed.JOB, runs)
+        newest = found[-1] if found else {}
+        at = datetime.now(UTC)
+        said = self.said.get(newest.get("id"))
+        if newest.get("status") == "completed" and newest["id"] not in self.said:
+            said = owed.recorded(self.hub.annotations(newest["id"]))
+            # Kept once found, or once settled: the notice may land a moment after the run.
+            if said is not None or not checks.stirring(newest, at):
+                self.said[newest["id"]] = said
+        now = self.readings.get(pull["number"], owed.NOTHING)
+        memory = self.gate.memory.asked
+        asked = owed.Asked.kept(memory.get(str(pull["number"])), head)
+        answer = owed.stands(now, found, said, asked, red, at)
+        if answer is None:
+            return None
+        action, lines = answer
+        if action == owed.HAND:
+            return HANDED, lines
+        if action == owed.RERUN and self.gate.dry:
+            return PENDING, [*lines, "The queue would re-run the `regression` job and wait for it."]
+        if action == owed.RERUN:
+            if self.hub.pull(pull["number"])["head"] != head:
+                # A re-run of an old head would cancel the new head's run.
+                return PENDING, ["its head moved; judged again next pass."]
+            refused = self.hub.rerun_job(newest["id"])
+            if refused and red:
+                return None  # the red is the answer; the re-run can wait for it
+            if refused:
+                return HANDED, [*lines, f"The `regression` job could not be re-run: {refused}"]
+            stamp = at.isoformat(timespec="seconds")
+            entry = {"head": head, "reading": now, "run": newest["id"], "at": stamp}
+            memory[str(pull["number"])] = entry
+            lines = [*lines, "Re-ran the `regression` job; waiting for it."]
+        return PENDING, lines
+
     def assess(self, pull: dict, waited: float) -> tuple[str, list[str]]:
         """Where it stands: DRAFT, HANDED, CONFLICT, PENDING, HELD or GREEN, and why.
 
@@ -113,6 +165,10 @@ class Judge:
             return CONFLICT, [f"it conflicts with `{repo.BASE}` in {where}."]
         runs = self.hub.check_runs(pull["head"])
         result = checks.head(self.gate.required, runs, waited)
+        if result.state in (checks.RED, checks.GREEN):
+            stale = self.regression_verdict(pull, runs, result.state == checks.RED)
+            if stale:
+                return stale
         if result.state in (checks.RED, checks.NO_RUN):
             return HANDED, result.lines
         if result.state == checks.PENDING:

@@ -15,6 +15,10 @@ What it guarantees, and where each guarantee lives:
   ruleset requires (`.github/rulesets/main.json`: `CI ok`, which every `ci.yml`
   job feeds) concluded `success` on the head (`checks.py`). A skipped check is
   not a run (a draft skips it); no run is not green.
+- **A fix's regression verdict answers for what the merge closes now**: what a
+  pull request closes can change with no push and no CI run, so the
+  `regression` job's record of what it judged is compared with the reading at
+  merge time, and the job is re-run and waited on when they differ (`owed.py`).
 - **The review lane is enforced, not replaced**: a pull request that hits an
   `independent-review` trigger (`tools/review_triggers.py`) merges only with an
   `Independent review` comment naming its head, or a head it is exactly a
@@ -39,9 +43,11 @@ What it guarantees, and where each guarantee lives:
   (REST's `sha`, the `--match-head-commit` of `gh pr merge`), and an
   ambiguous 5xx is asked about before anything is concluded (`github.py`).
 - **After the merge**: the remote branch is deleted (only once GitHub says
-  merged, asked again on later passes when it had not said so yet) and the
-  coder's worktree is freed, unless it is locked or holds work `main` lacks
-  (`aftermath.py`).
+  merged, asked again on later passes when it had not said so yet, and only
+  while it still points at the head that merged, by a push with a lease) and
+  the coder's worktree is freed, unless it is locked or holds work `main`
+  lacks: a commit, a change, or a file git does not have, ignored ones
+  included, other than what a gate or an install rebuilds (`aftermath.py`).
 - **One queue per clone** (a lock), and a memory that outlives a watch
   (`state.py`).
 

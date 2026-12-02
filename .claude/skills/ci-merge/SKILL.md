@@ -71,7 +71,9 @@ is a change here.
 - **A push to a pull request cancels the run it replaced.** Pushes to `main` are never
   cancelled, so every commit on `main` carries a verdict.
 - **Editing the description or the title starts no run**, and neither does retargeting
-  the base: push a commit, or close and reopen the pull request.
+  the base: push a commit, or close and reopen the pull request. An edit that changes
+  what `regression` owes is the one the queue catches: it re-runs that job before the
+  merge (*The regression check*).
 - **The environment.** `changes`, `lint`, `tools` and `regression` set up Python 3.14
   with `actions/setup-python`. `tools` installs nothing: the repository's
   tools are stdlib only. `lint` and `test` install the project with
@@ -118,14 +120,21 @@ is a change here.
 5. **The queue does the rest** (*Feeding the merge queue*, below): it waits for `CI ok`
    on the head, rebases a conflict, merges as soon as everything is green, deletes the
    branch and frees the worktree, and hands back what needs somebody. If CI fails, the
-   hand-back says so: fix forward or report.
+   hand-back says so: fix forward or report. It deletes the branch only while it still
+   points at the head that merged (a push leased to that head), so a push that landed
+   after the merge is left, and said. It keeps a worktree that holds anything git lacks:
+   a commit `main` lacks, a change, or an ignored file (a `smoke-log.local.md`, any
+   `*.local.*` file, a run folder), except what `uv sync` or a gate writes again
+   (`REBUILT` in `tools/merge_queue/aftermath.py`). Its line names what kept it.
 
 Merging by hand is the fallback for when the queue cannot run: wait for `CI ok` on the
 head and check that it exists (*CI as it runs today*), merge with a merge commit pinned
 to that head over REST
 (`gh api -X PUT repos/{owner}/{repo}/pulls/<n>/merge -f merge_method=merge -f sha=<head>`;
 `gh pr merge` goes through GraphQL, which fails when GitHub is having a bad minute),
-then remove the worktree and delete the branch: `deleteBranchOnMerge` is off.
+then remove the worktree and delete the branch: `deleteBranchOnMerge` is off. Delete it
+leased to the head that merged, as the queue does, so a later push is never lost:
+`git push --force-with-lease=refs/heads/<b>:<head> origin :refs/heads/<b>`.
 
 The queue merges a branch that merges cleanly as it is, without a re-run on the new
 `main`; what two branches that share a surface break together shows as a red `main`
@@ -147,9 +156,10 @@ spends no tokens.
   every merge the queue checks it again: every check `.github/rulesets/main.json` on
   `origin/main` requires (`CI ok`) passed on the head commit; the review record names
   that head when a trigger hits (`independent-review`, *Answering the findings*); what
-  the pull request closes may be closed; it does not conflict with `main`; and `main`
-  is not red. While that file is missing from `origin/main`, the queue says so and
-  stops, and `make mergeable` answers no.
+  the pull request closes may be closed; the `regression` verdict on the head was
+  reached for what it closes now (else the job is re-run and waited on); it does not
+  conflict with `main`; and `main` is not red. While that file is missing from
+  `origin/main`, the queue says so and stops, and `make mergeable` answers no.
 - **One watch per clone, in the background**:
   `make queue ARGS=--watch > <scratchpad>/queue.log 2>&1`, and follow the log for
   `HANDED BACK|stopped:|resume:` rather than the watch itself. A watch ends after
@@ -159,6 +169,10 @@ spends no tokens.
   start it again with its `resume:` line. A second queue on the same clone exits at
   once (a lock). `make queue PRS="12 14"` takes named pull requests, label or not,
   until each merged or was handed back.
+- **A running queue keeps the code its checkout started with.** After the queue merges
+  a change to `tools/`, pull the checkout it runs from and start the watch again with
+  its `resume:` line; until then it runs the old code (GoldStandard's issue 135 tracks
+  the repair).
 - **Ask without acting**: `make mergeable PR=<n>` asks every question the queue asks
   before it merges, read-only (a coder can ask it before readying);
   `make queue ARGS="--watch --dry-run"` runs one read-only pass. Never merge by hand
@@ -177,11 +191,17 @@ pass (a push, an edited description, a review record) merges on its own.
   `independent-review` on what was pushed since, then post a record naming the new
   head. A rebase that resolved nothing needs nothing: the queue replays the reviewed
   change onto the new base, and an identical tree counts.
-- **What it closes**, in the description or in a commit message (the merge commit keeps
-  them, and `fixes #N` there closes N too): an issue labelled `planning` or `human`, a
-  number that is a pull request or a closed issue, or a branch `N-...` whose
-  description does not name N. A description is an edit away, a commit message a
-  reworded commit; a stage label only the user removes.
+- **What it closes**, in the description, the title or a commit message (the merge
+  commit keeps them, and `fixes #N` there closes N too): an issue labelled `planning` or
+  `human`, a number that is a pull request or a closed issue, or a branch `N-...` whose
+  description does not name N. A closing keyword is read wherever it stands, a quoted
+  example included, so an example is written `#N`, with no closing word before a real
+  number. A description or title is an edit away, a commit message a reworded commit; a
+  stage label only the user removes.
+- **The `regression` record** (*The regression check*): a run that passed but recorded
+  no reading where a test is owed now (push, or mark it draft and ready again, for a run
+  that records one); a re-run that still disagrees, or that has not started ten minutes
+  after the queue asked for it (re-run the job from its page, or push).
 - **`` `main` is red ``** is not a hand-back but a hold: a merge broke `main` (two green
   branches, red together). It is judged per job, since a push run skips `test` when
   the push did not touch what the tests read: a later docs-only merge's green `CI ok`
@@ -192,22 +212,37 @@ pass (a push, an edited description, a review record) merges on its own.
 
 The exit status is the most urgent thing to read: 0 nothing to read, 1 something was
 handed back, 3 GitHub, the network or the machine failed (run it again), 4 another
-queue holds this clone's lock, 5 the credentials were refused. `make` turns any failure
-into its own status 2, which is why the status is also said in words.
+queue holds this clone's lock, 5 the credentials were refused or missing (no
+`gh auth login`). `make` turns any failure into its own status 2, which is why the
+status is also said in words.
 
 ## The regression check
 
 A pull request that closes an issue labelled `fix` owes a changed test that fails on
 the base (`CLAUDE.md`, *Pull Requests*: a fix carries a test that fails without it).
-CI's `regression` job reads the description, and when a test is owed it lays the
-changed test files over the base in a scratch worktree and needs one to fail there.
-`make regression PR=<n>` runs the same check locally; it judges the head commit, so
-commit first, and it needs what `make test` needs.
+What it closes is read from its description, its title and its commit messages, the
+same way by CI and by the queue (`closing.owing`). CI's `regression` job reads them
+over REST when it runs, and when a test is owed it lays the changed test files over the
+base in a scratch worktree and needs one to fail there. `make regression PR=<n>` runs
+the same check locally; it judges the head commit, so commit first, and it needs what
+`make test` needs. A `gh` call that fails names its cause (no login, a token lacking a
+permission, a rate limit, GitHub's own error, the network); only GitHub's 404, 410 or
+422 is blamed on a closing keyword's number.
 
 When no test can show the bug (it only shows against the real API, say), the
 description says why on a line of its own, in a few words:
-`No regression test on base: <why>`. The job reads the description when it runs, so
-after an edit, re-run the job, push, or close and reopen the pull request.
+`No regression test on base: <why>`.
+
+**The job records what it judged**: `plan` leaves a notice titled `regression reading`
+on the job's check run: the `fix` issues it closes and whether an exception line
+excuses them, or that it could not read what the pull request closes. An edit starts no
+run, so before it merges the queue reads the first such notice off the head's newest
+`regression` run and compares it with its own reading now
+(`tools/merge_queue/owed.py`). A different reading, or a run that failed before it
+recorded one, gets the job re-run once, and the pull request waits for it like any
+pending check; the queue keeps the re-run in its memory, so a restarted watch does not
+ask twice. A red head answers at once. To see the verdict sooner after an edit, re-run
+the job yourself; `make mergeable` says when the queue would.
 
 ## A red ready pull request stays ready
 

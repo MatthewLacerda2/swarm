@@ -15,6 +15,22 @@ from unittest import mock
 
 from tools.merge_queue import aftermath, repo, talk
 
+GITIGNORE = Path(__file__).resolve().parents[2] / ".gitignore"
+# What a worktree here holds that `uv sync` or a gate writes again.
+REBUILT_HERE = (
+    ".venv/bin/python",
+    "tools/__pycache__/m.cpython-314.pyc",
+    ".pytest_cache/v/cache/nodeids",
+    ".ruff_cache/0.17.3/123",
+)
+# What only this worktree has, and the path `git status` names it by.
+KEPT_HERE = (
+    ("smoke-log.local.md", "smoke-log.local.md"),
+    ("taskswarm/config.local.toml", "taskswarm/config.local.toml"),
+    ("runs/20261202-r1/README.md", "runs/"),
+    (".env", ".env"),
+)
+
 
 def git(cwd: Path, *args: str) -> str:
     who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
@@ -204,6 +220,58 @@ class Clone(unittest.TestCase):
         (wt / "new.txt").write_text("nobody committed this yet\n")
         self.assertIn("uncommitted", after.worktrees({"branch": "feat"})[0])
         self.assertTrue((wt / "new.txt").exists())
+
+    def test_an_ignored_file_is_work_unless_a_gate_rebuilds_it(self) -> None:
+        wt, after = self.worktree_on_merged_feat()
+        # This repository's own ignore rules, so a new one is judged here too.
+        (self.work / ".git" / "info" / "exclude").write_text(GITIGNORE.read_text())
+        for rebuilt in REBUILT_HERE:
+            (wt / rebuilt).parent.mkdir(parents=True, exist_ok=True)
+            (wt / rebuilt).write_text("written again by `uv sync` or a gate\n")
+        (wt / ".ruff_cache" / ".gitignore").write_text("*\n")  # ruff ignores its own cache
+        for kept, shown in KEPT_HERE:
+            with self.subTest(kept):
+                (wt / kept).parent.mkdir(parents=True, exist_ok=True)
+                (wt / kept).write_text("only here: git cannot give it back\n")
+                line = after.worktrees({"branch": "feat"})[0]
+                self.assertIn(f"ignores and cannot give back: `{shown}`", line)
+                self.assertNotIn("cache", line)
+                self.assertTrue((wt / kept).exists())
+                if shown.endswith("/"):
+                    shutil.rmtree(wt / shown)
+                else:
+                    (wt / kept).unlink()
+        lines = after.worktrees({"branch": "feat"})
+        self.assertIn("removed", lines[0])  # what is rebuilt for free keeps nothing
+        self.assertFalse(wt.exists())
+
+    def test_the_paths_that_keep_a_worktree_are_named_then_counted(self) -> None:
+        wt, after = self.worktree_on_merged_feat()
+        for n in range(5):
+            (wt / f"new{n}.txt").write_text("nobody committed this yet\n")
+        line = after.worktrees({"branch": "feat"})[0]
+        self.assertIn("uncommitted changes: `new0.txt`, `new1.txt`, `new2.txt` and 2 more", line)
+
+    def test_a_remote_branch_that_moved_after_the_merge_is_left(self) -> None:
+        merged = self.branch("feat", "b.txt", "new\n")
+        git(self.work, "checkout", "-q", "feat")
+        fix = self.commit("b.txt", "the fix pushed while GitHub settled\n", "fix")
+        git(self.work, "push", "-q", "origin", "HEAD:feat")
+        git(self.work, "checkout", "-q", "--detach", "origin/main")
+        after = aftermath.Aftermath(hub=None, root=str(self.work), dry=False)
+        line = after.branch({"branch": "feat", "head": merged})[0]
+        self.assertEqual(
+            line, f"remote branch `feat` left: it moved to {fix[:7]} after {merged[:7]} merged."
+        )
+        self.assertEqual(git(self.origin, "rev-parse", "feat"), fix)
+        self.assertEqual(
+            after.branch({"branch": "feat", "head": fix}), ["remote branch `feat` deleted."]
+        )
+        self.assertEqual(git(self.origin, "branch", "--list", "feat"), "")
+        # A ref whose name ends the same is not the branch (`ls-remote` matches it too).
+        git(self.work, "push", "-q", "origin", f"{merged}:refs/heads/x/refs/heads/feat")
+        gone = after.branch({"branch": "feat", "head": fix})
+        self.assertEqual(gone, ["remote branch `feat` is gone."])
 
     def test_a_worktree_gone_from_disk_is_said_not_crashed_on(self) -> None:
         wt, after = self.worktree_on_merged_feat()
