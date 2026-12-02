@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 from tools.ci_paths import JOBS, decide
+from tools.regression import OUTPUTS
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -87,9 +88,23 @@ class CiOk(unittest.TestCase):
             self.assertIn("    runs-on: ubuntu-24.04\n", block, name)
 
     def test_the_tests_run_on_a_prepared_runner(self) -> None:
-        steps = self.jobs["test"]
-        prepare = steps.index("uses: ./.github/actions/sandbox-host")
-        self.assertLess(prepare, steps.index("run: make test"))
+        for job, run in (("test", "run: make test"), ("regression", "run: make regression-run")):
+            steps = self.jobs[job]
+            prepare = steps.index("uses: ./.github/actions/sandbox-host")
+            self.assertLess(prepare, steps.index(run), job)
+
+    def test_regression_runs_on_ready_pull_requests_only(self) -> None:
+        # A push to `main` has no description to read; a draft checks nothing.
+        block = self.jobs["regression"]
+        condition = re.search(r"^    if: (.+)$", block, flags=re.MULTILINE)
+        self.assertIn("github.event_name == 'pull_request'", condition.group(1))
+        self.assertIn("!github.event.pull_request.draft", condition.group(1))
+
+    def test_regression_reads_only_what_plan_writes(self) -> None:
+        # A misspelt output is never `true`, so its step would never run.
+        used = set(re.findall(r"steps\.plan\.outputs\.(\w+)", self.jobs["regression"]))
+        self.assertTrue(used)
+        self.assertLessEqual(used, set(OUTPUTS))
 
 
 # The steps that run a command and are not a gate, by job and step name: the
@@ -100,6 +115,9 @@ NOT_GATES = {
     ("ok", "Every job passed, or had nothing to check"),
 }
 GATES = {"lint", "tools", "test"}
+# What CI runs beside the gates: the regression check, which needs a pull
+# request's description and so is not part of `make check`.
+CI_TARGETS = GATES | {"regression-plan", "regression-run"}
 # One make target, with variables only: `make lint TOOLS_PYTHON=python`.
 ONE_TARGET = re.compile(r"make ([\w-]+)(?: [A-Z_]+=[^\s;&|]+)*")
 
@@ -145,7 +163,7 @@ class EachJobRunsMakeTargets(unittest.TestCase):
         return found
 
     def test_every_command_step_is_one_make_target(self) -> None:
-        self.assertEqual(set(self.gate_targets(self.jobs)), GATES)
+        self.assertEqual(set(self.gate_targets(self.jobs)), CI_TARGETS)
 
     def test_make_check_runs_what_ci_runs(self) -> None:
         check = re.search(r"^check: (.+)$", MAKEFILE.read_text(), flags=re.MULTILINE)
