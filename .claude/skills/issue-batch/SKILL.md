@@ -165,7 +165,9 @@ What a worktree does **not** isolate:
   no hook at all.
 
 **Remove a worktree the moment its branch merges.** The queue does it after a merge,
-unless the worktree is locked or holds work `main` lacks.
+unless the worktree is locked or holds work `main` lacks: a commit, a change, or a file
+git ignores and cannot give back (a `smoke-log.local.md` copied in, a run folder). What
+`uv sync` or a gate writes again (`.venv` and the caches) does not keep it.
 
 ## Starting
 
