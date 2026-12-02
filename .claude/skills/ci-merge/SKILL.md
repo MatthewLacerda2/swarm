@@ -93,10 +93,13 @@ is a change here.
   not started. Wait for `CI ok` on the head commit, and never write a wait loop that
   reads zero completed checks as success: `gh pr checks <n>` alongside
   `gh run list --branch <branch>` tells you whether a run exists.
-- **Nothing but you stops a red merge** until the ruleset in
-  `.github/rulesets/main.json`, which requires `CI ok`, is applied to the repository on
-  GitHub. `gh api repos/{owner}/{repo}/rulesets` says whether it is: an empty list
-  means it is not. The queue reads the file from `origin/main` either way.
+- **GitHub refuses a red merge.** The ruleset in `.github/rulesets/main.json`, which
+  requires `CI ok` on `main`, is applied to the repository on GitHub: nothing reaches
+  `main` without a passing `CI ok` on its head, a direct push included.
+  `gh api repos/{owner}/{repo}/rulesets` lists it. The file is the copy of record, and a
+  change to it does nothing until it is applied again
+  (`gh api -X PUT repos/{owner}/{repo}/rulesets/<id> --input .github/rulesets/main.json`).
+  The queue reads the file from `origin/main` either way.
 
 ## The merge
 
