@@ -39,6 +39,18 @@ NEW = "    def test_new(self):\n        self.assertEqual(thing.{call}, 6)\n"
 HIDDEN = NEW.format(call="double(2) + 2").replace("def test_new", "@hide\n    def test_hidden")
 
 
+def gh_says(said: str) -> mock._patch:
+    """Every `gh` call failing with `said`; every other command runs."""
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if argv[0] == "gh":
+            return subprocess.CompletedProcess(argv, 1, "", said)
+        return real(argv, *args, **kwargs)
+
+    return mock.patch.object(subprocess, "run", run)
+
+
 class ScratchRepository(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="regression-test-")).resolve()
@@ -214,10 +226,36 @@ class Plan(ScratchRepository):
         self.fix()
         self.assertEqual(self.plan("Closes #2", ["fix"])[0], 1)
 
+    def test_a_call_github_did_not_answer_blames_no_number(self) -> None:
+        self.fix()
+        out = io.StringIO()
+        with gh_says("gh: Bad credentials (HTTP 401)"), redirect_stdout(out):
+            code, found = regression.plan(self.root, {"body": "Closes #1"}, "o/r", self.base)
+        self.assertEqual((code, found), (1, []))
+        self.assertIn("Bad credentials", out.getvalue())
+        self.assertNotIn("number", out.getvalue())
+
     def test_plan_writes_every_output_the_job_reads(self) -> None:
         self.fix()
         output = self.plan("Closes #1", ["fix"])[2]
         self.assertEqual([line.split("=")[0] for line in output.split()], list(regression.OUTPUTS))
+
+    def test_a_pull_request_that_cannot_be_read_is_refused(self) -> None:
+        self.fix()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        argv = ["plan", "--pr", "9999", "--base", self.base]
+        for said in ("gh: Not Found (HTTP 404)", "gh: Server Error (HTTP 502)"):
+            out = io.StringIO()
+            with (
+                gh_says(said),
+                mock.patch.object(regression.signal, "signal"),
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}),
+                redirect_stdout(out),
+            ):
+                self.assertEqual(regression.main(argv), 1, said)
+            self.assertIn("Refused: the pull request cannot be read", out.getvalue())
+            self.assertIn(said, out.getvalue())
 
 
 if __name__ == "__main__":

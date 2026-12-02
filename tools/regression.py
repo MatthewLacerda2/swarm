@@ -34,14 +34,16 @@ which installs the base's own dependencies there; `--uv` names the `uv` to
 use. Before any runs, `run` checks that it is there, and refuses the whole run,
 naming it, when it is not.
 
-Pure but for `git`, `gh`, `narrowed`, `shown`, `lay_over`, `base_worktree`,
+`tools/regression_github.py` has how GitHub is asked, and how a failed call
+is told apart: a number GitHub does not have, or no answer at all.
+
+Pure but for `git`, `narrowed`, `shown`, `lay_over`, `base_worktree`,
 `uv_ready`, `on_base`, `plan`, `run` and `main`.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -54,9 +56,11 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 if __package__:
+    from tools.regression_github import NotThere, Unanswered, gh
     from tools.regression_names import changed_tests
     from tools.regression_runners import FAILED, PASSED, Target, run_target
 else:  # run as a script: its own folder is on the path
+    from regression_github import NotThere, Unanswered, gh
     from regression_names import changed_tests
     from regression_runners import FAILED, PASSED, Target, run_target
 
@@ -171,15 +175,6 @@ def git(*argv: str, cwd: Path) -> str:
     ).stdout
 
 
-def gh(path: str) -> dict:
-    """One GitHub REST answer (`gh api`, never GraphQL); `LookupError` when
-    there is none, such as an issue number that does not exist."""
-    done = subprocess.run(("gh", "api", path), text=True, capture_output=True)
-    if done.returncode:
-        raise LookupError(f"`gh api {path}`: {done.stderr.strip() or done.stdout.strip()}")
-    return json.loads(done.stdout)
-
-
 def changed(head: Path, base: str) -> list[str]:
     """Every path the change touches, both ends of a rename."""
     return git(
@@ -267,6 +262,9 @@ def plan(head: Path, pull: dict, repo: str, base: str) -> tuple[int, list[Target
     except LookupError as unread:
         why = f"an issue it closes cannot be read ({unread}): check each closing keyword's number."
         print("\n".join(["Refused:", why, HOW]))
+        return 1, []
+    except Unanswered as unread:
+        print(f"Refused: an issue it closes cannot be read, so nothing is judged.\n{unread}")
         return 1, []
     present = committed(head)
     found = targets(changed(head, base), present.__contains__)
@@ -367,8 +365,12 @@ def main(argv: list[str]) -> int:
         print("note: uncommitted changes are not judged; the head commit is.")
     if args.step == "run" or not args.pr:
         return run(head, args.base, args.uv)
-    repo = os.environ.get("GITHUB_REPOSITORY") or gh("repos/{owner}/{repo}")["full_name"]
-    pull = pull_request(head, repo, args.pr)
+    try:
+        repo = os.environ.get("GITHUB_REPOSITORY") or gh("repos/{owner}/{repo}")["full_name"]
+        pull = pull_request(head, repo, args.pr)
+    except (NotThere, Unanswered) as unread:
+        print(f"Refused: the pull request cannot be read, so nothing is judged.\n{unread}")
+        return 1
     base = args.base or local_base(head, pull)
     code, found = plan(head, pull, repo, base)
     if args.step == "plan" or code or not found:

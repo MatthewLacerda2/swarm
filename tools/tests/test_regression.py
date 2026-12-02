@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from tools import regression_github
 from tools.regression import closes, excused, fixes, laid, owed, target, targets, verdict
 from tools.regression_runners import (
     BROKEN,
@@ -149,6 +152,43 @@ class HowItIsJudged(unittest.TestCase):
 
     def test_no_target_is_refused(self) -> None:
         self.assertTrue(verdict({}))
+
+
+class WhatGitHubSaid(unittest.TestCase):
+    """A failed `gh api` call, read from what `gh` says, as it says it."""
+
+    def ask(self, code: int, said: str) -> None:
+        done = subprocess.CompletedProcess(("gh",), code, stdout="", stderr=said)
+        with mock.patch.object(regression_github.subprocess, "run", return_value=done):
+            regression_github.gh("repos/o/r/issues/7")
+
+    def test_a_number_github_does_not_have_is_a_wrong_number(self) -> None:
+        for said in ("gh: Not Found (HTTP 404)", "gh: Validation Failed (HTTP 422)"):
+            with self.subTest(said), self.assertRaises(LookupError):
+                self.ask(1, said)
+
+    def test_no_answer_names_its_cause_and_not_the_number(self) -> None:
+        refused = (
+            'Get "https://api.github.com/x": dial tcp 127.0.0.1:1: connect: connection refused'
+        )
+        cases = [
+            (1, "gh: Bad credentials (HTTP 401)", "gh auth status"),
+            (4, "To get started with GitHub CLI, please run:  gh auth login", "gh auth status"),
+            (1, refused, "check the network"),
+            (1, "dial tcp: lookup api.github.com: no such host", "check the network"),
+            (1, "gh: Server Error (HTTP 502)", "GitHub's own error"),
+            (1, "gh: API rate limit exceeded for user ID 1. (HTTP 403)", "rate limit"),
+            (1, "gh: Resource not accessible by integration (HTTP 403)", "`permissions:`"),
+            (1, "gh: Too Many Requests (HTTP 429)", "rate limit"),
+            (1, "gh: Unavailable For Legal Reasons (HTTP 451)", "not recognised"),
+            (1, "something gh has never said", "not recognised"),
+        ]
+        for code, said, cause in cases:
+            with self.subTest(said), self.assertRaises(Exception) as raised:
+                self.ask(code, said)
+            self.assertNotIsInstance(raised.exception, LookupError, "blamed on the number")
+            self.assertIn(cause, str(raised.exception))
+            self.assertIn(said, str(raised.exception))
 
 
 if __name__ == "__main__":

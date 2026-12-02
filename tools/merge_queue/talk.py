@@ -58,6 +58,7 @@ AUTH_WORDS = (
     "bad credentials",
     "could not read username",
     "permission denied (publickey)",
+    "gh auth login",  # gh with no credentials at all (exit status 4)
 )
 # This machine failing rather than the network: nothing is known about the
 # branch, and every later command would fail the same way.
@@ -82,7 +83,8 @@ class Refused(Exception):
 
 
 class AuthFailed(Exception):
-    """The credentials were refused (an expired token, a revoked key): not the network."""
+    """The credentials were refused or missing (an expired token, a revoked key,
+    no login at all): not the network."""
 
 
 def auth(stderr: str) -> bool:
