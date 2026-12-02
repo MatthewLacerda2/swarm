@@ -182,7 +182,7 @@ mergeable:
 .PHONY: labels
 labels:
 	gh label create infrastructure --force --color D93F0B --description "Tools and guardrails for developing: CI, gates, harnesses. None of it runs in a swarm."
-	gh label create architecture   --force --color B60205 --description "The structure and its conventions: who owns what, the store's and the run folder's formats, the sandbox's boundary."
+	gh label create architecture   --force --color B60205 --description "Structure and conventions: who owns what, the store and run-folder formats, the sandbox's boundary."
 	gh label create fix            --force --color EE0701 --description "Something broken or overlooked."
 	gh label create foundation     --force --color 0E8A16 --description "Groundwork inside the tool that later features stand on."
 	gh label create feat           --force --color A2EEEF --description "A new capability or resource."
