@@ -183,8 +183,10 @@ the detail indented under it, and the reason is the first thing to fix. A hand-b
 not a removal: the queue keeps asking, and a pull request whose answer turns into a
 pass (a push, an edited description, a review record) merges on its own.
 
-- **A red `CI ok`, or a conflict its rebase stopped on** (the paths are named): back to
-  the coder. The fix is a push; the queue takes the new head.
+- **A red `CI ok`, or a conflict its rebase stopped on** (the paths are named): a
+  mechanical one (both sides kept, a one-line red) goes to the `merge-fixer` agent,
+  which stops and reports when it is not mechanical after all; anything else goes back
+  to the coder that wrote the branch. The fix is a push; the queue takes the new head.
 - **No `CI ok` on the head**, or a skipped one: absent is not green. Mark it draft and
   ready again, or push, to get a run.
 - **The review lane**: no `Independent review` record, or one naming another head. Run

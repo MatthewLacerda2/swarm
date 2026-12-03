@@ -15,16 +15,21 @@ work.
   diff, dispatches the independent reviews, labels what is ready, and keeps the board
   moving. It writes no large change itself: a session holding the whole batch in its
   context is the most expensive place to write code.
-- **Coders are subagents**, one per branch, each in its own worktree.
-- **Independent reviewers are subagents** too (`independent-review`).
-- **Each kind of work has its model**, unless the user says otherwise. Coders and
-  reviewers run on Opus (`model: "opus"` on the Agent tool). An agent that only
-  resolves a conflict the queue handed back, or runs steps with nothing to decide (a
-  rebase, a wait on CI, a merge by hand), runs on Sonnet (`model: "sonnet"`). The
-  batch's session keeps what needs the whole picture: the plan, the briefs, the issues
-  it files, the answer to a finding, and the prose of `CLAUDE.md` and the skills. A
-  coder whose change makes those untrue lists what they must now say; the session
-  writes it.
+- **Coders are subagents**, one per branch, each in its own worktree: the `coder` agent
+  (`subagent_type: "coder"` on the Agent tool).
+- **Independent reviewers are subagents** too: the `reviewer` agent
+  (`independent-review`).
+- **Each kind of work has its model**, and the agent definitions in `.claude/agents/`
+  hold it, unless the user says otherwise: `coder` and `reviewer` run on Opus;
+  `merge-fixer`, which repairs a branch the queue handed back for a mechanical reason
+  (a conflict where both sides are kept, a one-line red), runs on Sonnet, and so does
+  any agent given steps with nothing to decide. The batch's session keeps what needs
+  the whole picture: the plan, the briefs, the issues it files, the answer to a
+  finding, and the prose of `CLAUDE.md` and the skills. A coder whose change makes
+  those untrue lists what they must now say; the session writes it.
+- An agent definition is read when a session starts. In a session older than the
+  definition, dispatch `general-purpose` with the same `model` and point it at the
+  definition's file.
 
 ## How many agents at once
 
@@ -219,33 +224,22 @@ moment it exists, including an issue filed a minute ago.
 
 ## Briefing a subagent
 
-Point it at `CLAUDE.md`, then `README.md` (*Working on task-swarm* has the gates), then
-the issue, which is written to be read cold (`CLAUDE.md`, *Issues*). Brief the result to
-reach and how it is checked, never the steps: whoever holds a task decides how to do
-it. Beyond that:
+**The standing rules are in `coder-brief.md`**, beside this file: what a coder reads
+first, its worktree, the gates, what it never does (spend money, mark ready, label,
+merge, review itself, rewrite the docs), the shape of its pull request and of its
+report. The `coder` agent reads it before anything else, so a brief does not repeat it,
+and a lesson that changes how coders work is a change to that file.
 
+A brief carries only what is specific to its issue. Brief the result to reach and how
+it is checked, never the steps: whoever holds a task decides how to do it.
+
+- Start it with a **description that names its issue** (`#<n> <what it does>`):
+  `make claude-usage` ties an agent's tokens to a pull request by that number.
 - Name the **base commit** and what has landed recently that it must respect, and have
   it `git fetch origin` right before it reports that `origin/main` has not moved: in a
   busy batch, it has.
 - Name the **siblings** and which files they are touching.
-- Start it with a **description that names its issue** (`#<n> <what it does>`):
-  `make claude-usage` ties an agent's tokens to a pull request by that number.
-- Tell it which gates to run: `make lint` and `make test` while working (`make fix`
-  repairs what ruff can), `make check` before the pull request goes ready. Point it at
-  `ci-merge` for the rest.
-- Tell it **not** to merge or label `queue`: merging belongs to the queue the batch's
-  session feeds.
-- Tell it **not** to review its own pull request. When a trigger hits, the batch's
-  session runs `independent-review` and sends the findings back to the coder
-  (`SendMessage` resumes it with its context) to answer.
-- Tell it **never to spend money**: `task-swarm run`, `task-swarm resume` and
-  `make live-check` call the real API, and each is asked of the user first, every time,
-  through the batch's session. No test needs them. A check only a real run can give
-  goes under `## For a human` in the pull request.
-- Tell it not to run `make setup` or `make labels`: both change what every worktree and
-  every issue share.
-- **Scratch filenames must carry the issue number.** The scratchpad is shared between
-  sibling agents, and a collision swaps one pull request's description for another's.
+- Name the **decisions already made** that are not in the issue yet.
 
 ## When to hand back to the user
 
