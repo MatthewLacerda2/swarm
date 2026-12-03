@@ -38,6 +38,8 @@ you as it does for the tool's agents).
   `make check` green before every push. A red gate is never handed off as "probably
   there before": run it on `origin/main`, and only if it is red there too, say so with
   the output.
+- **`git add` a new file before running the gates.** Several of them read only what git
+  tracks, so an untracked file is judged by none, and the first to see it is CI.
 - Commit and push when a part is done and green, so nothing lives only on this machine.
   The commit message ends with a `Co-Authored-By:` line naming the model you run as.
 - **Never spend money.** `task-swarm run`, `task-swarm resume` and `make live-check`
