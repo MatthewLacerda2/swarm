@@ -1,9 +1,15 @@
 {
   "permissions": {
-    "allow": ["Bash(git push --force-with-lease *)"],
+    "allow": [
+      "Bash(git push --force-with-lease *)"
+    ],
     "deny": [
-      "Bash(git push --force-with-lease * main)",
-      "Bash(git push --force-with-lease * *:main)"
+      "Bash(git push * main)",
+      "Bash(git push * main *)",
+      "Bash(git push *:main)",
+      "Bash(git push *:main *)",
+      "Bash(git push *+main*)",
+      "Bash(git push *refs/heads/main*)"
     ]
   },
   "hooks": {
@@ -13,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/format-python.sh"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-python.sh"
           }
         ]
       }

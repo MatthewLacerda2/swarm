@@ -41,7 +41,9 @@ Before the merge, when the pull request hits any **trigger**:
 - **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py`,
   `taskswarm/assignments.py` and `taskswarm/tools.py`.
 - **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/`,
-  `pyproject.toml` and `.python-version`.
+  `pyproject.toml` and `.python-version`; and what Claude Code itself enforces here,
+  `.claude/settings.json` (what may run unasked) and `.claude/hooks/` (what runs after
+  every edit).
 - **A refactor**: the `refactor` label, on the pull request or on an issue it closes,
   or more than 1,000 lines added.
 
@@ -63,10 +65,11 @@ already merged (*Catching up on a merged pull request*, below).
 
 - **A fresh agent**: the Agent tool with `subagent_type: "reviewer"`. Its definition
   (`.claude/agents/reviewer.md`) holds the model (Opus, unless the user says
-  otherwise), its own detached worktree, and that it cannot edit. **Never `"fork"`**:
+  otherwise), its own detached worktree, and that the editing tools are taken from it. **Never `"fork"`**:
   a fork inherits the coder's whole context, and with it the bias this skill exists to
   avoid. In a session older than the definition, dispatch `general-purpose` with
-  `model: "opus"` and point it at that file.
+  `model: "opus"` and `isolation: "worktree"`, and point it at that file: without its
+  own worktree it would check the pull request out in the checkout everyone shares.
 - **Its description names the pull request** (`Independent review of PR #<n>`), so
   `make claude-usage` can tie the review's tokens to it.
 - **Read-only.** It may read the pull request, the repository and the issue, and run

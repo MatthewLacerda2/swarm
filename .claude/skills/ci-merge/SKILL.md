@@ -97,7 +97,8 @@ is a change here.
   `gh run list --branch <branch>` tells you whether a run exists.
 - **GitHub refuses a red merge.** The ruleset in `.github/rulesets/main.json`, which
   requires `CI ok` on `main`, is applied to the repository on GitHub: nothing reaches
-  `main` without a passing `CI ok` on its head, a direct push included.
+  `main` without a passing `CI ok` on its head, a direct push included, and `main` can
+  be neither force-pushed nor deleted.
   `gh api repos/{owner}/{repo}/rulesets` lists it. The file is the copy of record, and a
   change to it does nothing until it is applied again
   (`gh api -X PUT repos/{owner}/{repo}/rulesets/<id> --input .github/rulesets/main.json`).

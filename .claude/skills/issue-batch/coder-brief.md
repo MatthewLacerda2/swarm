@@ -22,9 +22,11 @@ you as it does for the tool's agents).
 ## Your branch and your worktree
 
 - `git fetch origin`, then
-  `git worktree add .claude/worktrees/<branch> -b <branch> origin/main` from the main
-  checkout, and `uv sync` in the worktree. The branch is named for its issue
-  (`<N>-<what>` or `<prefix>/<N>-<what>`), and pushed under the same name.
+  `git worktree add --no-track .claude/worktrees/<branch> -b <branch> origin/main` from
+  the main checkout, and `uv sync` in the worktree. The branch is named for its issue
+  (`<N>-<what>` or `<prefix>/<N>-<what>`), and pushed under the same name, the first
+  time with `git push -u origin <branch>`. Without `--no-track` the branch would follow
+  `origin/main`, and a bare `git push` would be refused.
 - Everything you edit is in that worktree. The main checkout is the session's, and
   other agents read it.
 - Do not run `make setup` or `make labels`: both change what every worktree and every

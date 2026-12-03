@@ -53,6 +53,11 @@ class Triggers(unittest.TestCase):
         paths = ("README.md", "tests/test_store.py", "connectors/x.py", "services/x.yml")
         self.assertEqual(hit(*paths), [])
 
+    def test_what_claude_code_enforces_owes_a_review_and_its_prose_does_not(self) -> None:
+        self.assertEqual(hit(".claude/settings.json"), ["CI and the gates"])
+        self.assertEqual(hit(".claude/hooks/format-python.sh"), ["CI and the gates"])
+        self.assertEqual(hit(".claude/agents/coder.md", ".claude/skills/ci-merge/SKILL.md"), [])
+
     def test_the_agent_loop_and_the_channels_owe_a_review(self) -> None:
         self.assertEqual(hit("taskswarm/agent.py"), ["the schedule and the money"])
         self.assertEqual(hit("taskswarm/channels.py"), ["the gates on the plan and the store"])
