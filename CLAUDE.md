@@ -25,6 +25,7 @@ what it does and how to run it.
   with `--data`, and a description of each table. Not part of the tool; no data here.
 - `Makefile`: every gate. `tools/`: the checks and the merge queue behind its targets.
   `.claude/skills/`: how a batch of issues, a merge and an independent review are done.
+  `.claude/agents/`: who does each part of that, and on which model.
 
 ## Rules
 
@@ -158,6 +159,13 @@ done looks like. Its plan may not survive the code: let what you find refine it,
 never treat an incomplete issue as a reason to stop. When the work diverges, the pull
 request is the source of truth for what was done.
 
+**What needs a person is said under `## For a human`**, in an issue as in a pull
+request: unticked `- [ ]` items, each one thing only the user can do (a run against
+the real API, a look at what a real run left, a check on their machine). It is said
+where the work is described, so nobody finds out at the end. A decision that is the
+user's is not an item there: it is a stage label (below). An item never holds the
+work: the coder carries it into the pull request and carries on.
+
 **File an issue only on a signal**: it has bitten or will bite, or leaving it costs
 more than fixing it. A small finding is folded into the task at hand, one with no
 signal is dropped, and any other is filed right away. **A change that needs the
@@ -195,8 +203,10 @@ sub-issues that all land in one file are one branch.
 assign the user and tell them.
 
 **Three skills hold the steps**: `issue-batch`, `ci-merge` and `independent-review`.
-This file holds the rules and the reasons. Where they disagree, this file is right
-and the skill is fixed in the change that finds it.
+The agents in `.claude/agents/` (`coder`, `reviewer`, `merge-fixer`) hold who does
+them and on which model. This file holds the rules and the reasons. Where they
+disagree, this file is right and the skill or the agent is fixed in the change that
+finds it.
 
 ### Pull Requests
 

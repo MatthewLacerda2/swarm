@@ -41,7 +41,9 @@ Before the merge, when the pull request hits any **trigger**:
 - **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py`,
   `taskswarm/assignments.py` and `taskswarm/tools.py`.
 - **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/`,
-  `pyproject.toml` and `.python-version`.
+  `pyproject.toml` and `.python-version`; and what Claude Code itself enforces here,
+  `.claude/settings.json` (what may run unasked) and `.claude/hooks/` (what runs after
+  every edit).
 - **A refactor**: the `refactor` label, on the pull request or on an issue it closes,
   or more than 1,000 lines added.
 
@@ -61,20 +63,22 @@ already merged (*Catching up on a merged pull request*, below).
 
 ## Dispatch
 
-- **A fresh agent**: the `Agent` tool with `subagent_type: "general-purpose"` and
-  `model: "opus"`, unless the user says otherwise. **Never `"fork"`**: a fork inherits
-  the coder's whole context, and with it the bias this skill exists to avoid. No
-  `isolation: "worktree"`: it edits nothing.
+- **A fresh agent**: the Agent tool with `subagent_type: "reviewer"`. Its definition
+  (`.claude/agents/reviewer.md`) holds the model (Opus, unless the user says
+  otherwise), its own detached worktree, and that the editing tools are taken from it. **Never `"fork"`**:
+  a fork inherits the coder's whole context, and with it the bias this skill exists to
+  avoid. In a session older than the definition, dispatch `general-purpose` with
+  `model: "opus"` and `isolation: "worktree"`, and point it at that file: without its
+  own worktree it would check the pull request out in the checkout everyone shares.
 - **Its description names the pull request** (`Independent review of PR #<n>`), so
   `make claude-usage` can tie the review's tokens to it.
 - **Read-only.** It may read the pull request, the repository and the issue, and run
-  read-only commands (`gh pr view`, `gh pr diff`, `gh issue view`, `git show`). It makes
-  no edits, commits, pushes, pull request comments or issue comments. It probes in a
-  throwaway clone under the scratchpad (`uv sync` there before running a gate) and
-  deletes the clone afterwards. It never calls the real API: no `task-swarm run`, no
-  `task-swarm resume`, no `make live-check`. The `code-review` skill fetches the pull
-  request into a local `pr<n>` branch of whatever checkout it runs in; the reviewer
-  deletes that ref before it finishes, so the shared checkout gains nothing.
+  read-only commands. It makes no edits, commits, pushes, pull request comments or
+  issue comments. It checks the pull request out in its own worktree and may run a gate
+  there. It never calls the real API: no `task-swarm run`, no `task-swarm resume`, no
+  `make live-check`. The `code-review` skill fetches the pull request into a local
+  `pr<n>` branch, which every worktree of the clone shares; the reviewer deletes that
+  ref before it finishes, so the clone gains nothing.
 - **The prompt carries only what an outsider would get:** the pull request number, the
   issue it closes, the steering for the pull request's nature, and the template below.
   **Not** a summary of the change, the coder's rationale, what was already checked,
@@ -97,10 +101,9 @@ for.">
 
 Run the `code-review` skill on the PR at `high`, without `--comment` and
 without `--fix`. You are read-only: no edits, commits, pushes, PR comments or
-issue comments. You may run read-only commands, and the gates in a throwaway
-clone under the scratchpad that you delete afterwards. Never run anything
-that calls the real Anthropic API (`task-swarm run`, `task-swarm resume`,
-`make live-check`).
+issue comments. You may run read-only commands, and the gates in your own
+worktree. Never run anything that calls the real Anthropic API
+(`task-swarm run`, `task-swarm resume`, `make live-check`).
 
 Look especially for: <the steering list for each trigger the PR hits, pasted
 whole>.

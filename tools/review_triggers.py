@@ -77,11 +77,15 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     # The workflows and the protection on `main`, the task runner, the
     # repository tools (a gate of their own), the hooks, the project file that
     # holds the lint and test settings, and the one Python every gate runs on.
+    # And what Claude Code enforces in a session: the permission rules and the
+    # hooks it runs after an edit.
     "CI and the gates": (
         ".github/**",
         "Makefile",
         "tools/**",
         ".githooks/**",
+        ".claude/settings.json",
+        ".claude/hooks/**",
         "pyproject.toml",
         ".python-version",
     ),

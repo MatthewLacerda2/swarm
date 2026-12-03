@@ -66,6 +66,8 @@ UNGATED = (
     ".gitignore",
     ".git-blame-ignore-revs",
     ".githooks/**",
+    ".claude/hooks/**",
+    ".claude/settings.json",
     ".github/dependabot.yml",
     ".github/rulesets/**",
     "connectors/**",
