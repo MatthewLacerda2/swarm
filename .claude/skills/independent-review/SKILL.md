@@ -39,7 +39,10 @@ Before the merge, when the pull request hits any **trigger**:
   `taskswarm/config.py`, `taskswarm/llm.py`, `taskswarm/searches.py`, and
   `taskswarm/db.py`, which holds what a killed run resumes from.
 - **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py`,
-  `taskswarm/assignments.py` and `taskswarm/tools.py`.
+  `taskswarm/assignments.py`, `taskswarm/tools.py`, `taskswarm/library.py`, which
+  writes the head of a data library's list of tables that agents read, and
+  `taskswarm/library_write.py`, which writes it and keeps it from changing under a run
+  that can resume.
 - **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/`,
   `pyproject.toml` and `.python-version`; and what Claude Code itself enforces here,
   `.claude/settings.json` (what may run unasked) and `.claude/hooks/` (what runs after

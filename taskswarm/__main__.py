@@ -1,4 +1,4 @@
-"""task-swarm run | resume | status | transcript | list"""
+"""task-swarm run | resume | status | plan | transcript | list | library"""
 
 from __future__ import annotations
 
@@ -169,6 +169,12 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_library(args: argparse.Namespace) -> int:
+    from . import library_write
+
+    return library_write.main(args.folder, args.write, tuple(args.never_resume))
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -239,6 +245,33 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("list", help="runs on this machine")
     p.set_defaults(func=cmd_list)
+
+    from . import library
+
+    p = sub.add_parser("library", help="a data library: a folder of earlier work for --data")
+    actions = p.add_subparsers(dest="action", required=True)
+    p = actions.add_parser(
+        "check",
+        help="list every way a library breaks its convention; --write writes its lists of tables",
+        description=library.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("folder", help="the library: the folder you give runs with --data")
+    p.add_argument(
+        "--write",
+        action="store_true",
+        help="also write the lists of tables (README.md, data/<source>/README.md), "
+        "once every card passes",
+    )
+    p.add_argument(
+        "--never-resume",
+        action="append",
+        default=[],
+        metavar="RUN",
+        help="with --write: RUN, given this library and not finished, will never be resumed, "
+        "so its README.md may change. Once per run; it changes nothing in the run",
+    )
+    p.set_defaults(func=cmd_library)
 
     args = ap.parse_args(argv)
     return args.func(args)
