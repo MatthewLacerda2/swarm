@@ -4,7 +4,9 @@ as they run out, refused past the limit. A fake SearXNG, real sandboxes, no API 
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -81,6 +83,13 @@ async def test_gate_counts_passes_on_and_refuses(make_run, searxng, monkeypatch)
             and headers["X-Searches-Used"] == "3"
         )
         assert len(searxng) == 3  # never reached SearXNG
+        # refused, not counted, and logged with what was asked: a further page too
+        assert (await get(gate, "/search?q=one+more&pageno=2&format=json"))[0] == 429
+        refused = run.db.all("SELECT agent, detail FROM events WHERE kind = 'search_refused'")
+        assert [(e["agent"], json.loads(e["detail"])) for e in refused] == [
+            (None, {"q": "one more"}),
+            (None, {"q": "one more", "page": "2"}),
+        ]
         # asking for the count is free, and nothing else is served
         assert (await get(gate, "/count"))[1] == {"used": 3, "limit": 3}
         assert (await get(gate, "/"))[0] == 404 and (await get(gate, "/search?q=x", "POST"))[
@@ -211,32 +220,127 @@ async def test_a_run_is_told_as_its_searches_run_out_and_then_refused(make_run, 
     assert "Web searches 5 of 5" in status.render("t")
 
 
-async def test_the_readme_lists_the_searches_and_marks_the_unanswered(make_run, searxng):
+def _logged_at(run, start: dt.datetime, minutes: list[int]) -> None:
+    """Set when each search event was logged, in id order: `start` plus so many minutes."""
+    events = run.db.all("SELECT id FROM events WHERE kind LIKE 'search%' ORDER BY id")
+    for event, m in zip(events, minutes, strict=True):
+        run.db.execute(
+            "UPDATE events SET created = ? WHERE id = ?",
+            ((start + dt.timedelta(minutes=m)).timestamp(), event["id"]),
+        )
+
+
+async def test_the_readme_lists_the_searches_and_marks_the_unanswered_and_refused(
+    make_run, searxng
+):
     searched = (
         "search 'maker 1'; search --page 2 'maker 1'; search 'blocked maker'; "
-        "search 'blocked maker'; search 'the `tick` maker'; sleep 0.5"
+        "search 'blocked maker'; search 'the `tick` maker'; "
+        "search 'one more'; search 'one more'; search 'last one'; sleep 0.5"
     )
     run, _ = make_run(
         {
             "lead": lead_script(GOAL | {"collections": COLLECTIONS, "tasks": [task("find")]}),
             "find": [[bash(searched)], [call("report", summary="Looked.", how="Searched.")]],
         },
-        max_searches=5,
+        max_searches=3,
     )
     assert "No web search was logged." in readme.render(run)  # before anyone searched
     assert await orchestrator.execute(run) == "done"
 
-    told = (run.cfg.run_dir / "README.md").read_text()
     assert (
-        "## Web searches\n\nIn the order their answers came back, from the `search` and "
-        "`search_unanswered` events in `run.db`. 3 answered, counted against the run's limit "
-        "of 5; 2 not answered and not counted." in told
+        "## Web searches\n\nIn the order they were logged"
+        in (run.cfg.run_dir / "README.md").read_text()
+    )
+    # when each was logged: set to span midnight, so a line names its day
+    _logged_at(run, dt.datetime(2026, 12, 5, 23, 57, tzinfo=dt.UTC), [0, 1, 2, 4, 5, 6, 6])
+    told = readme.render(run)
+    assert (
+        "## Web searches\n\nIn the order they were logged, from the `search`, "
+        "`search_unanswered` and `search_refused` events in `run.db` (the total of refused "
+        "searches from its `search_refusals` meta key). Each line starts with when it was "
+        "logged, in UTC: a search when its answer came back, a refused one when it was asked. "
+        "3 answered, counted against the run's limit of 3; 2 not answered and not counted; 3 "
+        "refused and not counted, because the limit was reached when they were asked, counting "
+        "the searches still waiting for their answer. 2 of the 3 refused are listed: the first "
+        "ones, and a search refused again, with no search let through in between, only once."
+        in told
     )
     assert (
-        "1. `maker 1`\n"
-        "2. `maker 1`, page 2\n"
-        "3. `blocked maker`: **not answered**, the engines did not answer "
-        "(google cse: too many requests) (2 times in a row)\n"
-        "4. `the 'tick' maker`\n" in told
+        "1. 2026-12-05 23:57, `maker 1`\n"
+        "2. 2026-12-05 23:58, `maker 1`, page 2\n"
+        "3. 2026-12-05 23:59 to 2026-12-06 00:01, `blocked maker`: **not answered**, the engines "
+        "did not answer (google cse: too many requests) (2 times in a row)\n"
+        "4. 2026-12-06 00:02, `the 'tick' maker`\n"
+        "5. 2026-12-06 00:03, `one more`: **refused**, the limit was reached when it was asked\n"
+        "6. 2026-12-06 00:03, `last one`: **refused**, the limit was reached when it was asked\n"
+        in told
     )
-    assert run.db.get_meta("searches") == 3
+    assert run.db.get_meta("searches") == 3 and len(searxng) == 5  # refused never reach it
+
+
+async def test_what_refused_searches_leave_in_the_run_is_bounded(make_run):
+    """A refusal costs no round trip, so a retry loop past the limit can send thousands a
+    second: what it leaves in `run.db` and the README is bounded whatever it asks, and the
+    total of refusals is kept, across a resume too."""
+    run, _ = make_run({}, max_searches=1)
+    run.db.set_meta("searches", 1)
+    gate = searches.SearchGate(run)
+    asked = ["x"] * 5 + [f"q{i}" for i in range(30)]
+    for q in asked:
+        assert (await gate._answer("GET", f"/search?q={q}&format=json"))[0] == 429
+    resumed = searches.SearchGate(run)  # all it keeps is in the database
+    for q in ["y"] * 10:
+        assert (await resumed._answer("GET", f"/search?q={q}&format=json"))[0] == 429
+    logged = [
+        json.loads(e["detail"])["q"]
+        for e in run.db.all("SELECT detail FROM events WHERE kind = 'search_refused'")
+    ]
+    assert logged == ["x"] + [f"q{i}" for i in range(searches.REFUSALS_LOGGED - 1)]
+    assert run.db.get_meta("search_refusals")["total"] == 45 and gate.used == 1
+    told = readme.render(run)
+    assert "; 45 refused and not counted" in told and "20 of the 45 refused are listed" in told
+    assert ", `q18`: **refused**" in told and "`q19`" not in told
+
+
+async def test_a_refusal_after_a_search_let_through_is_listed_again(make_run, searxng):
+    run, _ = make_run({}, max_searches=1)
+    gate = searches.SearchGate(run)
+    for q, code in [("x", 200), ("y", 429), ("y", 429)]:
+        assert (await gate._answer("GET", f"/search?q={q}&format=json"))[0] == code
+    gate.limit = 2  # as after `resume --set max_searches=2`
+    for q, code in [("z", 200), ("y", 429)]:
+        assert (await gate._answer("GET", f"/search?q={q}&format=json"))[0] == code
+    kinds = [
+        (e["kind"], json.loads(e["detail"])["q"])
+        for e in run.db.all("SELECT kind, detail FROM events ORDER BY id")
+    ]
+    assert kinds == [
+        ("search", "x"),
+        ("search_refused", "y"),  # its repeat right after is only counted
+        ("search", "z"),
+        ("search_refused", "y"),
+    ]
+    assert "; 3 refused and not counted" in readme.render(run)
+
+
+async def test_a_run_saved_before_refusals_were_logged_reads_as_before(make_run):
+    """A run folder from before `search_refused` was logged: it reached its limit, so some
+    searches may have been refused, but none was logged and the README claims none."""
+    run, _ = make_run({}, max_searches=2)
+    run.db.event(None, "search", {"q": "maker 1"})
+    run.db.event(None, "search_unanswered", {"q": "maker 2", "why": "the engines did not answer"})
+    run.db.event(None, "search", {"q": "maker 3"})
+    run.db.set_meta("searches", 2)
+    told = readme.render(run)
+    section = told[told.index("## Web searches") :]
+    assert (
+        "2 answered, counted against the run's limit of 2; 1 not answered and not counted. "
+        "A search not answered says nothing about what is published.\n\n1. " in section
+    )
+    assert re.search(
+        r"\n1\. [-\d]{10} \d\d:\d\d, `maker 1`\n2\. [-\d]{10} \d\d:\d\d, `maker 2`: \*\*not "
+        r"answered\*\*, the engines did not answer\n3\. [-\d]{10} \d\d:\d\d, `maker 3`",
+        section,
+    )  # its events always had a time, so it shows too
+    assert "refused and not counted" not in section and "**refused**" not in section

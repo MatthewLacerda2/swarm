@@ -13,8 +13,16 @@ the same, and nothing inside a sandbox reaches SearXNG around the gate.
 Every search passed on is logged in the run's events as its answer comes back: a `search`
 that was answered, or a `search_unanswered` with why (the engines that refused, the
 service's HTTP error, or that it could not be reached), with the page when it is not the
-first. So the run's README can tell "searched and found nothing" from "the engines were
-blocked".
+first. A search refused at the limit never reaches SearXNG and is not counted. It is
+logged as a `search_refused` when it is asked, but only the first REFUSALS_LOGGED of them,
+and not one that repeats the refusal logged before it with no search let through in
+between; every refusal adds to a total in
+the `search_refusals` meta key. A refused request costs no round trip, so an agent's retry
+loop can send thousands a second until its assignment ends: this way what it adds to the
+database and to the README is bounded, whatever it asks. So the run's README can tell
+"searched and found nothing" from "the engines were blocked", and shows what the team
+wanted to look up and could not. None of these events names the agent: every sandbox
+reaches the gate through the same port, so the gate cannot tell who asked.
 
 The count lives in the run's database, so it survives a resume.
 """
@@ -44,6 +52,7 @@ REASONS = {
     502: "Bad Gateway",
 }
 JSON = "application/json"
+REFUSALS_LOGGED = 20  # refused searches logged one by one; past it only counted
 
 
 def _fetch(query: str) -> tuple[int, bytes, str]:
@@ -109,6 +118,19 @@ class SearchGate:
             self.db.set_meta("search_notices_sent", sorted(done | set(new)))
         return max(new, default=None)
 
+    def _refused(self, logged: dict[str, str]) -> None:
+        """A search refused at the limit: counted in the total, and logged while fewer than
+        REFUSALS_LOGGED are, unless it repeats the refusal logged before it with no search
+        let through in between (`last`, cleared when one is)."""
+        with self.db.transaction():  # the event and the total agree after a kill
+            seen = self.db.get_meta("search_refusals", {"total": 0, "logged": 0, "last": None})
+            seen["total"] += 1
+            if seen["logged"] < REFUSALS_LOGGED and logged != seen["last"]:
+                self.db.event(None, "search_refused", logged)
+                seen["logged"] += 1
+                seen["last"] = logged
+            self.db.set_meta("search_refusals", seen)
+
     # --- one request ---------------------------------------------------------------------
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -148,15 +170,18 @@ class SearchGate:
             return 200, json.dumps({"used": self.used, "limit": self.limit}).encode(), JSON
         if url.path != "/search":
             return 404, _error("only /search and /count exist here"), JSON
-        used = self.used
-        if self.limit and used >= self.limit:
-            return 429, _error(f"the run's {self.limit} web searches are used up"), JSON
-        # Counted before it is sent, so searches made at the same moment can't pass the limit together.
-        self.db.set_meta("searches", used + 1)
         asked = parse_qs(url.query)
         logged: dict[str, str] = {"q": " ".join(asked.get("q", []))[:300]}
         if (page := asked.get("pageno", ["1"])[0]) != "1":  # a further page of the same query
             logged["page"] = page[:10]
+        used = self.used
+        if self.limit and used >= self.limit:
+            self._refused(logged)
+            return 429, _error(f"the run's {self.limit} web searches are used up"), JSON
+        # Counted before it is sent, so searches made at the same moment can't pass the limit together.
+        self.db.set_meta("searches", used + 1)
+        if (seen := self.db.get_meta("search_refusals")) and seen["last"] is not None:
+            self.db.set_meta("search_refusals", seen | {"last": None})  # a refusal after it is new
         why: str | None
         try:
             status, body, kind = await asyncio.to_thread(_fetch, url.query)
