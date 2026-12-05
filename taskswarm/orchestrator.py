@@ -281,7 +281,7 @@ class Orchestrator(TaskJob, FinalReview):
             "system",
             "Nothing is running and you have not finished.\n"
             + progress.overview(self.run)
-            + "\nAdd or fix tasks with `plan`, or write the deliverable and call `finish`.",
+            + f"\nAdd or fix tasks with `plan`, or write the deliverable, {prompts.CONCLUSIONS}, and call `finish`.",
         )
         self._deliver_mail()
         return True

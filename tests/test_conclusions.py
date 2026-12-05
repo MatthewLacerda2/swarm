@@ -10,7 +10,7 @@ import json
 
 from conftest import COLLECTIONS, GOAL, call, lead_script, task, worker
 
-from taskswarm import assignments, orchestrator
+from taskswarm import assignments, orchestrator, prompts
 from taskswarm.tools import TOOLS
 
 CLAIM = "most makers sell online"
@@ -111,11 +111,17 @@ async def test_each_conclusion_says_how_sure_in_a_word_of_one_scale(make_run):
         "almost certainly not",
     ):
         assert f"*{word}*: " in system
-    assert "give the scale once in the deliverable" in system
-    # the lead is reminded of it when it is about to write, and the final reviewer checks it, later rounds too
-    assert "each conclusion with its word on the scale of how sure" in told[0]
+    assert "Give the scale once in the deliverable, each word with its odds" in system
+    assert "what a source is quoted as saying keeps its own words" in system
+    # the lead is reminded of it whenever it is told to write: when nothing is left, when the budget is used up
+    # (test_run: and when it stalls); the final reviewer checks it, later rounds too
+    assert prompts.CONCLUSIONS in told[0]
+    assert prompts.CONCLUSIONS in prompts.budget_notice_lead(run, 100)
     first = fake.seen["final.review1"][0]
     assert "keeps apart what a source says, what the team concluded and what is missing" in first
     assert "a conclusion surer than its records allow is unsupported" in first
     later = assignments.final_again(run, 2, "answer.md", "Fixed.")
-    assert "or how sure the team is of it on the scale" in later
+    assert "as the deliverable gives that scale in its own language" in first
+    assert (
+        "(or why nothing could be), or doesn't say how sure the team is of it on the scale" in later
+    )

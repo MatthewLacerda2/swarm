@@ -9,6 +9,13 @@ from pathlib import Path
 from . import config
 from .run import Run
 
+# What each conclusion of the deliverable carries, said wherever the lead is told to write it
+# (the system prompt, *If you are the lead*, says what both mean).
+CONCLUSIONS = (
+    "each conclusion saying what was searched for against it (or why nothing could be) and its word on the "
+    "scale of how sure"
+)
+
 
 def _call_cost(model: str, cached: int, fresh: int, output: int) -> str:
     p = config.prices(model)
@@ -142,7 +149,7 @@ def budget_notice_lead(run: Run, mark: int) -> str:
         return (
             f"The run's budget of US$ {cfg.run_budget:.2f} is used up. No new task will start; tasks "
             "that never started are dropped when you finish. Write the deliverable with what "
-            f"exists and call `finish`. The run stops for good at US$ {cfg.hard_stop:.2f}."
+            f"exists, {CONCLUSIONS}, and call `finish`. The run stops for good at US$ {cfg.hard_stop:.2f}."
         )
     if mark > 80:
         return f"Run budget: {mark}% used ({_budget(run)})."

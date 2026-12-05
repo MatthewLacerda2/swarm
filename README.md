@@ -98,7 +98,7 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   one word of a scale that is the same in every run, in the manner of ICD 203 (the US
   intelligence community's standard for analytic writing): *almost certainly*
   (more than 9 chances in 10), *likely*, *as likely as not*, *unlikely*, *almost
-  certainly not* (fewer than 1 in 10). The system prompt defines each word once; the
+  certainly not* (less than 1 in 10). The system prompt defines each word once; the
   final reviewer checks that the scale was used and that each word follows from the
   records behind the conclusion. Without it each lead said how sure it was in its own
   way, and two deliverables could not be compared.

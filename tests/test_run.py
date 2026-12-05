@@ -22,7 +22,7 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, orchestrator
+from taskswarm import config, orchestrator, prompts
 from taskswarm import run as runmod
 from taskswarm.db import DB
 
@@ -363,7 +363,8 @@ async def test_wind_down_drops_what_never_started(make_run):
 async def test_lead_that_does_nothing_stalls(make_run):
     run, fake = make_run({"lead": ["I will think about it."]})
     assert await orchestrator.execute(run) == "stalled"
-    assert sum("Nothing is running and you have not finished" in t for t in fake.seen["lead"]) == 3
+    nudges = [t for t in fake.seen["lead"] if "Nothing is running and you have not finished" in t]
+    assert len(nudges) == 3 and all(prompts.CONCLUSIONS in t for t in nudges)
 
 
 async def test_silent_worker_is_nudged_then_fails(make_run):
