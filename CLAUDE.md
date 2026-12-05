@@ -12,8 +12,8 @@ what it does and how to run it.
   start and what waits.
 - `taskswarm/agent.py`: one agent's loop of model calls and tools. `terminal.py`: its
   bash tool and its sandbox's lifetime. `outcome.py`: how an assignment ends.
-- `taskswarm/plan.py`: the gates on the plan. `taskswarm/store.py`, `schema.py`: the
-  store, a record's gates. `observations.py`: one key's records. `corrections.py`: changes.
+- `taskswarm/plan.py`: the plan's gates. `store.py`, `schema.py`: the store, a record's gates.
+  `observations.py`: a key's records. `corrections.py`: changes. `derivations.py`: a derived record's inputs.
 - `taskswarm/channels.py`: channels, where agents post tips for each other.
 - `taskswarm/tools.py`: the tools every agent has. `handlers.py`, `hand_in.py`,
   `store_tools.py`: what each does, and who may do it.

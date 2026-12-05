@@ -45,6 +45,8 @@ class WriteResult:
     rejected: int = 0
     reasons: Counter = field(default_factory=Counter)
     examples: list[str] = field(default_factory=list)
+    # of the duplicates, derived ones: the `_id` of the stored record that holds the key
+    kept: list[int] = field(default_factory=list)
 
     def text(self, collection: str) -> str:
         lines = [
@@ -56,7 +58,21 @@ class WriteResult:
                 f"{self.confirmed} of the accepted confirm a stored record: the same key and values, read at "
                 "another source. Each is kept as a record of its own, so the value shows every source behind it."
             )
-        if self.duplicates:
+        if self.kept:
+            ids = sorted(set(self.kept))
+            shown = ", ".join(map(str, ids[:20])) + (" and more" if len(ids) > 20 else "")
+            held = (
+                f"record {shown} already holds"
+                if len(ids) == 1
+                else f"records {shown} already hold"
+            )
+            lines.append(
+                f"{len(self.kept)} of those already there are derived: stored {held} the same key with the same "
+                "values, and a derived key is one record, so the stored one keeps its own `inputs`, "
+                "`method` and `assumptions` and nothing of the new one was kept. To give the stored one other "
+                "inputs, use `store_update`."
+            )
+        if self.duplicates > len(self.kept):
             lines.append(
                 "Already there: the same key and values from the same source. One source read twice is one "
                 "record, which keeps the later `retrieved` (a change, logged in /task/store/changes.jsonl)."
@@ -209,6 +225,8 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections):
                     if group is not None and (seen := group.sources.get(source(rec))):
                         res.duplicates += 1
                         sid, was = seen
+                        if spec.get("derived"):
+                            res.kept.append(sid)
                         if rec.get("retrieved") and (was is None or rec["retrieved"] > was):
                             later[sid] = rec["retrieved"]
                             group.sources[source(rec)] = (sid, rec["retrieved"])

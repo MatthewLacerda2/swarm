@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import config
+from .derivations import SENTENCE_CHARS
 from .run import Run
 
 # What each conclusion of the deliverable carries, said wherever the lead is told to write it
@@ -76,6 +77,7 @@ def system_prompt(cfg: config.RunConfig) -> str:
         if cfg.data_dir
         else "",
         "searches_line": _searches_line(cfg),
+        "sentence_chars": SENTENCE_CHARS,
         "worker_name": config.short(cfg.worker_model),
         "lead_name": config.short(cfg.lead_model),
         "task_models": "; ".join(

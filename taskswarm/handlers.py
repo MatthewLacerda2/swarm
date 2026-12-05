@@ -25,6 +25,7 @@ import logging
 import sqlite3
 
 from . import channels, plan, progress
+from .config import MESSAGE_CHARS
 from .db import OPEN
 from .hand_in import _finish, _report, _verdict
 from .outcome import Outcome, Result
@@ -34,7 +35,6 @@ from .tools import ALLOWED
 
 log = logging.getLogger("taskswarm")
 
-MESSAGE_CHARS = 4_000
 NOTE_MIN = 20
 
 

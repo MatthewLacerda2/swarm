@@ -1,7 +1,7 @@
 """A derived record names what it was computed from: the gate refuses one without its
 inputs, method and assumptions, or whose inputs aren't there; a change to an input says
 which derived records rested on it, and their owners are told; a reviewer is shown them
-beside their inputs; a store from before reads and its run resumes."""
+beside their inputs; a store from before reads and its run reopens."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ import json
 
 from conftest import COLLECTIONS, GOAL, FakeLLM, call, lead_script, record, task
 
-from taskswarm import config, handlers, orchestrator, plan, readme
+from taskswarm import config, handlers, orchestrator, plan, prompts, readme
 from taskswarm import run as runmod
-from taskswarm.derivations import DERIVATION, listed_derived
+from taskswarm.config import MESSAGE_CHARS
+from taskswarm.derivations import DERIVATION, SENTENCE_CHARS, _values, listed_derived
 from taskswarm.schema import schema_problems
 from taskswarm.store import Store
+from taskswarm.store_tools import CUT
 
 TOTALS = {
     "totals": {
@@ -69,6 +71,7 @@ def test_the_gate_refuses_a_derived_record_without_what_it_was_computed_from(tmp
         ),
         ([{"table": "data:receita", "rows": "all"}], "this run was given no folder of data"),
         ([{"table": "receita", "rows": "all"}], "names a table as `data:<path>`"),
+        ([{"collection": "companies", "ids": ["1"]}], 'gives the `ids` of `companies` as ["1"]'),
     ]:
         assert why in refusal(store, total("maker") | {"inputs": inputs}), inputs
     # a record read at a source names no inputs, and a derived collection doesn't declare them
@@ -93,6 +96,7 @@ def test_rows_of_a_data_table_are_an_input(tmp_path):
         ({"table": "data:nothing"}, "`inputs` names `nothing`, which is not in /task/data"),
         ({"table": "data:../store"}, "no `..`"),
         ({"rows": " "}, "names `data:receita` without its `rows`"),
+        ({"rows": ["k1"]}, 'gives the `rows` of `data:receita` as ["k1"]: write'),
     ]:
         assert why in refusal(store, total("reseller") | {"inputs": [rows | over]}), over
 
@@ -125,7 +129,9 @@ def store_line(store: Store, name: str, n: int) -> dict:
     return json.loads((store.root / f"{name}.jsonl").read_text().splitlines()[n])
 
 
-async def test_the_owner_of_a_derived_record_is_told_when_its_input_changes(make_run):
+def teams(make_run):
+    """Tasks `a` and `b` under the lead, `b` split into `b.x` and `b.y`; `a` stored Acme
+    and Bolt, and `b`, `b.x` and `a` each a total computed from them."""
     run, _ = make_run({})
     ok, _ = plan.apply(
         run, GOAL | {"collections": COLLECTIONS | TOTALS, "tasks": [task("a"), task("b")]}
@@ -141,9 +147,16 @@ async def test_the_owner_of_a_derived_record_is_told_when_its_input_changes(make
     run.store.write("totals", [total("maker", 1)], "b", "b")
     run.store.write("totals", [total("reseller", 2)], "b.x", "b.x")
     run.store.write("totals", [total("other", 1)], "a", "a")
+    return run
+
+
+async def test_the_owner_of_a_derived_record_is_told_when_its_input_changes(make_run):
+    run = teams(make_run)
     delete = {"collection": "companies", "ids": [1, 2], "reason": "both were resellers"}
     text, err, _ = await handlers.handle(run, "a", False, "store_delete", delete)
     assert not err and "3 derived records were computed from them" in text
+    # `a` is asked to check only the record it can change
+    assert "Check that those you can change still hold (`totals` record 3 (task `a`))" in text
     # b's records go to b's owner, the lead; b.x's to b, whose task runs; a's own to nobody
     assert "Told: `lead`, `b`, who own the tasks that wrote them." in text
     [to_lead] = run.db.take_inbox("lead")
@@ -188,7 +201,60 @@ async def test_a_reviewer_is_shown_each_derived_record_beside_its_inputs(make_ru
     assert "Values the task computed" not in fake.seen["a.review1"][0]
 
 
-def test_a_store_from_before_derived_inputs_reads_and_its_run_resumes(make_run):
+async def test_a_long_reason_is_cut_in_the_message_and_kept_whole_in_the_log(make_run):
+    run = teams(make_run)
+    reason = "why " * 12_500
+    delete = {"collection": "companies", "ids": [1], "reason": reason}
+    await handlers.handle(run, "a", False, "store_delete", delete)
+    [to_lead] = run.db.take_inbox("lead")
+    assert len(to_lead["body"]) <= MESSAGE_CHARS and CUT in to_lead["body"]
+    assert "These derived records were computed from them" in to_lead["body"]
+    [log] = [json.loads(x) for x in (run.store.root / "changes.jsonl").read_text().splitlines()]
+    assert log["reason"] == reason.strip()
+
+
+def test_a_re_read_is_no_change_of_an_input_and_a_correction_is(tmp_path):
+    store = make(tmp_path)
+    store.write("totals", [total("maker", 1), total("reseller", 2)], "t2", "t2")
+    later = record("Acme", retrieved="2026-11-20")
+    assert store.write("companies", [later], "t3", "t3").duplicates == 1
+    assert "changed after" not in listed_derived(store.derived_of("t2"))
+    fix = {"employees": 4}
+    store.change("companies", "t1", lambda r: True, "Acme has four", ids=[1], new_values=fix)
+    shown = listed_derived(store.derived_of("t2")).split("`totals` record 2")
+    assert "changed after the derived record was written" in shown[0]
+    assert "changed after" not in shown[1]
+    # once the derived record is corrected, it was written after its input changed
+    store.change("totals", "t2", lambda r: True, "recounted with 4", ids=[1], new_values={"n": 1})
+    assert "changed after" not in listed_derived(store.derived_of("t2"))
+
+
+def test_a_value_too_long_to_show_is_left_out_whole():
+    rec = {"a": 1234, "b": "x" * 300, "c": 5}
+    assert (
+        _values(rec, ["a", "b", "c"], 200)
+        == '{"a": 1234, "c": 5} and 1 more fields, in /task/store'
+    )
+
+
+def test_a_derived_key_given_again_says_the_stored_record_kept_its_inputs(tmp_path):
+    store = make(tmp_path)
+    store.write("totals", [total("maker", 1, 2)], "t2", "t2")
+    res = store.write("totals", [total("maker", 2, 3)], "t3", "t3")
+    assert (res.accepted, res.duplicates) == (0, 1)
+    assert "stored record 1 already holds the same key with the same values" in res.text("totals")
+    assert "One source read twice" not in res.text("totals")
+    assert store_line(store, "totals", 0)["inputs"] == [{"collection": "companies", "ids": [1, 2]}]
+
+
+def test_agents_are_told_the_limits_on_method_and_assumptions():
+    told = prompts.system_prompt(config.RunConfig(run_id="x"))
+    assert f"at least one, a sentence each, up to {SENTENCE_CHARS} characters each" in told
+    assert f"in a sentence, up to {SENTENCE_CHARS} characters" in told
+    assert f"at most {SENTENCE_CHARS} characters" in DERIVATION["assumptions"]["about"]
+
+
+def test_a_store_from_before_derived_inputs_reads_and_its_run_reopens(make_run):
     """A derived record stored before inputs were asked for has none: it reads, is shown
     as such, can be deleted, and a correction of it must give all three fields."""
     run, _ = make_run({})

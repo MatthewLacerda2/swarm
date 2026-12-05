@@ -17,6 +17,7 @@ import sqlite3
 from collections.abc import Iterator
 
 from . import safeio
+from .config import MESSAGE_CHARS
 from .corrections import derived_list
 from .db import Json
 from .outcome import Handler, Result
@@ -24,6 +25,7 @@ from .run import Run
 from .safeio import _own_file
 
 REASON_MIN = 10
+CUT = "... (cut here: the whole reason is in /task/store/changes.jsonl)"
 
 
 def _jsonl(fd: int, bad: list[int]) -> Iterator[Json]:
@@ -181,13 +183,19 @@ def _flag_derived(
             by_owner.setdefault(owner, []).append((name, rec))
     done = "deleted" if action == "delete" else "updated"
     for owner, recs in by_owner.items():
-        run.send(
-            owner,
-            "system",
-            f"`{agent}` {done} records of `{collection}` (reason: {reason}). These derived records were computed "
-            f"from them, and stay as they are: {derived_list(recs)}. They were written under tasks you own. Check "
-            "that they still hold: correct or delete those that don't, or have the task that wrote them do it.",
+        body = (
+            f"`{agent}` {done} records of `{collection}` (reason: {{reason}}). These derived records were "
+            f"computed from them, and stay as they are: {derived_list(recs)}. They were written under tasks you "
+            "own. Check that they still hold: correct or delete those that don't, or have the task that wrote "
+            "them do it."
         )
+        room = MESSAGE_CHARS - len(body) + len("{reason}")
+        said = (
+            reason  # the whole reason is in the log: the message stays within one message's length
+        )
+        if len(said) > room:
+            said = said[: max(room - len(CUT), 0)] + CUT
+        run.send(owner, "system", body.replace("{reason}", said, 1))
     return list(by_owner)
 
 

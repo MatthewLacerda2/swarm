@@ -103,8 +103,8 @@ The store holds what the team has found, as records in collections whose fields 
 {data_records}- a record may also have `quote`: the words on the page that support it, up to 500 characters;
 - a record of a derived collection is computed from other records, not read at a source, so it says instead what it was computed from, in three fields:
   - `inputs`: a list of what it was computed from. Stored records are an object with `collection`, their collection's name, and `ids`, the `_id` of each, which must be in the store. In a run given a folder of data, rows of a table there are an object with `table`, the table as `data:<path>`, and `rows`, the table's key or the filter in words;
-  - `method`: how it was computed from its inputs, in a sentence, up to 500 characters;
-  - `assumptions`: a list of what it rests on that its inputs don't show, a sentence each.
+  - `method`: how it was computed from its inputs, in a sentence, up to {sentence_chars} characters;
+  - `assumptions`: a list of what it rests on that its inputs don't show, at least one, a sentence each, up to {sentence_chars} characters each.
   When a record it was computed from is corrected or deleted later, it stays as it is, and whoever owns the task that wrote it is told;
 - a record with the same key and values as a stored one, read at another source, confirms it: it is stored as a record of its own, so the value shows every source behind it. A count or a total takes one record per key. Read at the same source again, it is already there, and the stored record keeps the later `retrieved`;
 - a record with the same key as a stored one and different values is a conflict: the stored one is kept, and the new one is written to `signals.jsonl` instead.

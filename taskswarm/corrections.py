@@ -36,6 +36,7 @@ class ChangeResult:
     problems: list[str] = field(default_factory=list)  # why nothing was changed
     # the derived records, by collection, that named a changed record among their inputs
     rested_on: list[tuple[str, dict]] = field(default_factory=list)
+    yours: list[tuple[str, dict]] = field(default_factory=list)  # of those, the caller may change
 
     def text(self, collection: str, action: str) -> str:
         if self.problems:
@@ -47,8 +48,12 @@ class ChangeResult:
         if self.rested_on:
             text += (
                 f"\n{len(self.rested_on)} derived records were computed from them, and stay as they are: "
-                f"{derived_list(self.rested_on)}. Check that they still hold: correct or delete those that "
-                "don't."
+                f"{derived_list(self.rested_on)}."
+            )
+        if self.yours:
+            text += (
+                f" Check that those you can change still hold ({derived_list(self.yours)}): correct or delete "
+                "those that don't."
             )
         return text
 
@@ -190,6 +195,7 @@ class StoreCorrections:
                     for name, r in self._resting_on(collection, gone)
                     if not (name == collection and r.get("_id") in gone)
                 ]
+                res.yours = [(name, r) for name, r in res.rested_on if may_change(r)]
                 if res.rested_on:
                     entry["rested_on"] = {
                         name: [r.get("_id") for n, r in res.rested_on if n == name]

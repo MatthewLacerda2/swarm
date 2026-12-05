@@ -25,10 +25,12 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from pathlib import Path
 
 from .observations import described
 
 DATA = "data:"  # how a table in the run's --data folder is named, as in a record's `source`
+SENTENCE_CHARS = 500  # the longest `method`, and the longest of the `assumptions`
 DERIVATION: dict[str, dict] = {
     "inputs": {
         "type": "inputs",
@@ -40,13 +42,14 @@ DERIVATION: dict[str, dict] = {
     "method": {
         "type": "string",
         "required": True,
-        "max_length": 500,
-        "about": "how it was computed from its inputs, in a sentence",
+        "max_length": SENTENCE_CHARS,
+        "about": f"how it was computed from its inputs, in a sentence of at most {SENTENCE_CHARS} characters",
     },
     "assumptions": {
         "type": "strings",
         "required": True,
-        "about": "what it rests on that its inputs don't show, a list of sentences",
+        "about": "what it rests on that its inputs don't show, a list of at least one sentence, each of at "
+        f"most {SENTENCE_CHARS} characters",
     },
 }
 SHAPE = (
@@ -72,17 +75,24 @@ def inputs_problem(
             table, rows = item["table"], item["rows"]
             if not isinstance(table, str) or not table.startswith(DATA):
                 return f"names a table as `data:<path>`, its path under /task/data, not {json.dumps(table)}"
-            if not isinstance(rows, str) or not rows.strip():
+            if rows is None or (isinstance(rows, str) and not rows.strip()):
                 return (
                     f"names `{table}` without its `rows`: the table's key, or the filter in words"
                 )
+            if not isinstance(rows, str):
+                return f"gives the `rows` of `{table}` as {json.dumps(rows)}: write the table's key, or the filter in words, as one string"
             if problem := table_problem(table[len(DATA) :]):
                 return problem
             continue
         name, ids = item["collection"], item["ids"]
-        if not isinstance(ids, list) or not ids or any(type(i) is not int for i in ids):
+        if ids is None or ids == []:
             return (
                 f"names collection `{name}` without its `ids`: a list of the `_id`s of its records"
+            )
+        if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+            return (
+                f"gives the `ids` of `{name}` as {json.dumps(ids)[:100]}: they are numbers, the `_id` of each "
+                "record, as in [1, 2]"
             )
         if not isinstance(name, str) or name not in stored:
             return f"names collection `{name}`, which the store doesn't have"
@@ -98,8 +108,8 @@ def strings_problem(value: object) -> str | None:
     """What is wrong with a list of sentences, such as `assumptions`, or None."""
     if not isinstance(value, list) or not value:
         return "must be a list of sentences, at least one"
-    if any(not isinstance(s, str) or not s.strip() or len(s) > 500 for s in value):
-        return "must be a list of sentences, each a non-empty string of at most 500 characters"
+    if any(not isinstance(s, str) or not s.strip() or len(s) > SENTENCE_CHARS for s in value):
+        return f"must be a list of sentences, each a non-empty string of at most {SENTENCE_CHARS} characters"
     return None
 
 
@@ -114,8 +124,9 @@ def cites(rec: dict, collection: str, ids: set[int]) -> bool:
 
 class StoreDerivations:
     """The part of Store that follows derived records to their inputs. It uses the Store's
-    `schema`, `lock` and `_records`."""
+    `root`, `schema`, `lock` and `_records`."""
 
+    root: Path
     lock: threading.Lock
     schema: dict
 
@@ -160,11 +171,36 @@ class StoreDerivations:
                 for r in self._records(name)
                 if r.get("_id") in ids
             }
-            fields = {name: set(spec["fields"]) for name, spec in self.schema.items()}
+            fields = {name: list(spec["fields"]) for name, spec in self.schema.items()}
+            changed = self._changed_inputs()
         return [
-            (name, rec, _values(rec, fields[name]), _inputs_shown(rec, have, fields))
+            (
+                name,
+                rec,
+                _values(rec, fields[name], 300),
+                _inputs_shown(rec, have, fields, changed.get((name, rec.get("_id")), set())),
+            )
             for name, rec in found
         ]
+
+    def _changed_inputs(self) -> dict[tuple[str, object], set[tuple[str, object]]]:
+        """For each derived record, the inputs changed or deleted since it was last written,
+        as changes.jsonl tells (`rested_on`). A re-read, which changes no value, names none."""
+        out: dict[tuple[str, object], set[tuple[str, object]]] = {}
+        log = self.root / "changes.jsonl"
+        for line in log.read_text().splitlines() if log.exists() else ():
+            try:
+                entry = json.loads(line)
+                for i in entry["ids"]:  # a derived record corrected since starts afresh
+                    out.pop((entry["collection"], i), None)
+                for name, ids in (entry.get("rested_on") or {}).items():
+                    for d in ids:
+                        out.setdefault((name, d), set()).update(
+                            (entry["collection"], i) for i in entry["ids"]
+                        )
+            except ValueError, KeyError, TypeError, AttributeError:
+                continue
+        return out
 
 
 def _items(rec: dict) -> list[dict]:
@@ -176,11 +212,13 @@ MAX_INPUTS_SHOWN = 10
 
 
 def _inputs_shown(
-    rec: dict, have: dict[tuple[str, object], dict], fields: dict[str, set[str]]
+    rec: dict,
+    have: dict[tuple[str, object], dict],
+    fields: dict[str, list[str]],
+    changed: set[tuple[str, object]],
 ) -> list[str]:
     """A line per input of a derived record: the input as it stands now, or that it changed
     after the record was written, or that it is gone."""
-    written = rec.get("_edited_at") or rec.get("_at") or ""
     lines = []
     for item in _items(rec):
         if "table" in item:
@@ -192,20 +230,28 @@ def _inputs_shown(
             if got is None:
                 lines.append(f"`{name}` record {i}: no longer in the store")
                 continue
-            values = _values(got, fields.get(str(name), set()))[:200]
-            changed = (got.get("_edited_at") or "") > written
+            values = _values(got, fields.get(str(name), []), 200)
             lines.append(
                 f"`{name}` {described(got)}: {values}"
-                + (", changed after the derived record was written" if changed else "")
+                + (", changed after the derived record was written" if (name, i) in changed else "")
             )
     if len(lines) > MAX_INPUTS_SHOWN:
         return lines[:MAX_INPUTS_SHOWN] + [f"and {len(lines) - MAX_INPUTS_SHOWN} more inputs"]
     return lines
 
 
-def _values(rec: dict, fields: set[str]) -> str:
-    """The values of the fields a record's collection declares, as JSON."""
-    return json.dumps({k: rec[k] for k in rec if k in fields}, ensure_ascii=False)
+def _values(rec: dict, fields: list[str], chars: int) -> str:
+    """The values of the fields a record's collection declares, as JSON of at most about
+    `chars` characters. A field that doesn't fit is left out whole, never cut, and counted."""
+    shown: dict = {}
+    left = 0
+    for k in (k for k in fields if k in rec):
+        if len(json.dumps(shown | {k: rec[k]}, ensure_ascii=False)) <= chars:
+            shown[k] = rec[k]
+        else:
+            left += 1
+    text = json.dumps(shown, ensure_ascii=False)
+    return text + (f" and {left} more fields, in /task/store" if left else "")
 
 
 MAX_DERIVED_LISTED = 20
@@ -217,7 +263,7 @@ def listed_derived(found: Iterable[tuple[str, dict, str, list[str]]]) -> str:
     found = list(found)
     out = []
     for name, rec, values, inputs in found[:MAX_DERIVED_LISTED]:
-        head = f"- `{name}` record {rec.get('_id')}: {values[:300]}"
+        head = f"- `{name}` record {rec.get('_id')}: {values}"
         if not any(f in rec for f in DERIVATION):
             out.append(
                 f"{head}\n  It names no inputs: it was stored before task-swarm asked for them."
