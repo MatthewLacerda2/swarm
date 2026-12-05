@@ -171,10 +171,12 @@ def test_a_period_is_read_without_statistics_and_across_files(tmp_path: Path):
 def test_a_file_that_is_not_parquet_is_named_and_nothing_written(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    (tmp_path / "bad.parquet").write_bytes(b"PAR1 not really")
-    code, out = draft(capsys, "--write", tmp_path)
+    folder = tmp_path / "data/novo-caged/monthly"
+    folder.mkdir(parents=True)
+    (folder / "bad.parquet").write_bytes(b"PAR1 not really")
+    code, out = draft(capsys, "--write", folder)
     assert code == 1 and "a Parquet file in it can't be read" in out
-    assert not (tmp_path / "README.md").exists()
+    assert not (folder / "README.md").exists()
 
 
 def test_without_pyarrow_the_command_says_how_to_install_it(
@@ -213,3 +215,19 @@ def test_no_card_is_written_in_a_folder_a_run_that_can_resume_was_given(
     assert draft(capsys, folder)[0] == 0  # printing it changes nothing
     caged(tmp_path / "data/novo-caged/other")
     assert draft(capsys, "--write", tmp_path / "data/novo-caged/other")[0] == 0
+
+
+def test_a_card_is_written_only_in_a_table_folder_where_the_check_reads_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = tmp_path / "library"
+    caged(root / "data/novo-caged/monthly")
+    deeper = root / "data/novo-caged/monthly/part"
+    for folder in (root, root / "data", root / "data/novo-caged", deeper):
+        folder.mkdir(exist_ok=True)
+        with pytest.raises(SystemExit) as e:
+            main(["library", "draft", "--write", str(folder)])
+        assert "not a table's folder, data/<source>/<table>/ in a library" in str(e.value)
+    assert not list(root.rglob("README.md"))
+    code, out = draft(capsys, root / "data/novo-caged")  # printing it writes nothing
+    assert code == 0 and out.startswith("---\n") and not list(root.rglob("README.md"))

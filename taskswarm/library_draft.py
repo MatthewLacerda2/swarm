@@ -8,7 +8,8 @@ refuses: a drafted card can't pass as a finished one. Below the card, a line say
 the draft read: the rows, the files, and the column `period` came from.
 
   task-swarm library draft TABLE_FOLDER          print the card
-  task-swarm library draft --write TABLE_FOLDER  write it as the folder's README.md
+  task-swarm library draft --write TABLE_FOLDER  write it as the folder's README.md; the
+                                                 folder is data/<source>/<table>/ of a library
   task-swarm library draft --all LIBRARY         every data/<source>/<table>/ without a card
 
 `--write` writes a README.md only where there is none, not even a symlink: one that
@@ -249,9 +250,16 @@ def main(folder: str, write: bool, every: bool) -> int:
         import pyarrow.parquet  # noqa: F401  (only to know it is there)
     except ImportError:
         raise SystemExit(INSTALL) from None
-    root = Path(folder).resolve()
+    root = Path(os.path.abspath(folder))  # a table folder that is a link keeps its place
     if not root.is_dir():
         raise SystemExit(f"{folder} is not a folder")
+    if write and not every and root.parent.parent.name != "data":
+        raise SystemExit(
+            f"{folder}: not a table's folder, data/<source>/<table>/ in a library, so no card is "
+            "written in it: `library check` reads a card only there, and a library's README.md "
+            "and data/<source>/README.md hold its lists of tables, which agents read. Without "
+            "--write the draft is printed."
+        )
     waiting = waiting_runs() if write else None
     if not every:
         ok, text = _one(root, folder.rstrip("/") or "/", waiting)
