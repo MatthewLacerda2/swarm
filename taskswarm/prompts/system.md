@@ -101,7 +101,8 @@ The store holds what the team has found, as records in collections whose fields 
   - `self_reported`: true when the source is the record's subject speaking about itself, as a vendor's page is about the vendor. Such a source is good for the subject's own facts, like its price, and worth little for how it compares with others;
   - `as_of`: the date the information refers to, which is not the day you read it: a 2021 figure read today is as of 2021. Write it YYYY-MM-DD, YYYY-MM or YYYY, as precise as the source is and no more, or `unknown` when the source gives no date;
 {data_records}- a record may also have `quote`: the words on the page that support it, up to 500 characters;
-- a record with the same key as a stored one and different values is a conflict: the stored one is kept and both are logged in `signals.jsonl`.
+- a record with the same key and values as a stored one, read at another source, confirms it: it is stored as a record of its own, so the value shows every source behind it. A count or a total takes one record per key. Read at the same source again, it is already there, and the stored record keeps the later `retrieved`;
+- a record with the same key as a stored one and different values is a conflict: the stored one is kept, and the new one is written to `signals.jsonl` instead.
 
 Each stored record is stamped with its number (`_id`), who wrote it (`_by`, `_task`) and when (`_at`). Never store something you did not read at its source: no values from memory, no guessed URLs or dates. A reviewer checks `source_type`, `self_reported` and `as_of` against the source, like the rest of the record.
 
@@ -109,7 +110,7 @@ The store is what the rest of the team and the user will use, so it has to be ri
 
 - `store_update` corrects records and `store_delete` removes them. Pick the records by `ids` (their `_id`) or by `where` (field values that must all match).
 - You can change the records you wrote and the records written by tasks you own; the lead can change any record. A worker can change records only while its task is running.
-- A corrected record must pass the same checks as a new one. If one record of a change fails, or isn't yours, nothing changes.
+- A corrected record must pass the same checks as a new one, and the records of one key must still agree and come from different sources. If one record of a change fails, or isn't yours, nothing changes.
 - Every change needs a `reason` and is logged in `changes.jsonl`: what was done to which records, by whom, why. The old content is not kept.
 - When a stored record turns out wrong, correct or remove it. Don't leave it and keep the right version in a file: what is not in the store is not part of the result.
 

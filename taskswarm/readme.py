@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+from .observations import counted
 from .run import Run
 from .schema import UNIVERSAL
 
@@ -67,7 +68,8 @@ def render(run: Run) -> str:
     if deliverable:
         where.append(f"| `deliverable/{deliverable['file']}` | The result the lead handed in |")
     where += [
-        f"| `store/{name}.jsonl` | {n:,} records: {run.store.schema[name].get('description') or name} |"
+        f"| `store/{name}.jsonl` | {counted(n, run.store.keys.get(name))}: "
+        f"{run.store.schema[name].get('description') or name} |"
         for name, n in run.store.counts.items()
     ]
     if run.store.schema:
@@ -107,7 +109,10 @@ def render(run: Run) -> str:
             f"these fields beside its collection's own:\n\n{universal}\n\nA record stored before task-swarm "
             "asked for `source_type`, `self_reported` and `as_of` (December 2026) has none of the three. The tool "
             "adds `_id` (the record's number), `_by` (the agent), `_task` and `_at` (when it was stored), "
-            "and `_edited_by` and `_edited_at` on a record that was corrected.\n\n"
+            "and `_edited_by` and `_edited_at` on a record that was corrected.\n\nA record is a value as one "
+            "source gave it. Records with the same key agree on every field the collection declares, and each "
+            "was read at a different source: all of them are the sources behind that value. A store written "
+            "before task-swarm kept a second source (December 2026) has one record per key.\n\n"
             + run.store.describe()
         )
 
