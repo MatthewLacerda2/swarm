@@ -165,7 +165,7 @@ change that finds it.
   starting the batch is the approval. In a conversation, the pull request stays open
   while the user is still adding to it, and merges on their word. One that only
   updates dependencies is approved with no asking (its review still owed where it
-  touches a trigger's path), unless it changes the `anthropic` version: that one waits
+  hits a trigger), unless it changes the `anthropic` version: that one waits
   for a live check. Either way, once
   approved it is labelled `queue` and the merge queue (`make queue`, `ci-merge`)
   merges it when CI is green.

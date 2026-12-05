@@ -15,9 +15,10 @@ review guarded stays guarded. `*` stops at a `/`, `**` does not.
 
 Beside the paths, two triggers look at more than a file's name:
 
-- **CI and the gates** counts `pyproject.toml` only when something the gates
-  read changes ([`gated`]): a dependency's new version, or a new dependency of
-  the tool, is not a CI change. Workflows count whatever changes: a new
+- **CI and the gates** counts `pyproject.toml` only when something other than
+  a dependency's version changes there ([`gated`]): a new version is not a CI
+  change, a dependency added or removed is one (the test gate installs it, and
+  pytest loads any plugin it brings). Workflows count whatever changes: a new
   version of an action is new code running in CI;
 - **refactor** is the `refactor` label (on the pull request or an issue it
   closes), or more than [`REFACTOR_LINES`] lines added.
@@ -129,13 +130,12 @@ def matches(patterns: tuple[str, ...], path: str) -> bool:
     return any(PurePosixPath(path).full_match(pattern) for pattern in patterns)
 
 
-# `pyproject.toml` holds the gates' settings beside what the tool depends on.
-# What the tool runs on (`[project]`'s `dependencies` and
-# `optional-dependencies`) is judged by the gates like any code, so it is left
-# out whole; the dependency groups are the gates' own tools, so which ones they
-# name counts, but not the versions they pin. Everything else counts.
+# `pyproject.toml` holds the gates' settings beside the lists of dependencies.
+# Only a dependency's version drops out, in every list (`[project]`'s
+# `dependencies`, each extra, each dependency group): a name, an extra, a
+# marker or a URL added, removed or changed counts, since the test gate
+# installs it and pytest loads any plugin it brings. Everything else counts.
 PYPROJECT = "pyproject.toml"
-RUN_TIME = ("dependencies", "optional-dependencies")
 # A requirement as PEP 508 writes it: a name, its extras, the versions it
 # asks for, then a marker (`; python_version < "3.15"`) or an `@ url`.
 REQUIREMENT = re.compile(r"\s*([A-Za-z0-9][\w.-]*)\s*(\[[^\]]*\])?\s*[^;@]*(.*)", re.DOTALL)
@@ -151,18 +151,30 @@ def unversioned(requirement: object) -> object:
     return (name, (extras or "").replace(" ", ""), rest.strip())
 
 
+def unversioned_all(lists: object) -> object:
+    """A table of lists of requirements (the extras, the dependency groups),
+    each without its versions; anything else as it is."""
+    if not isinstance(lists, dict):
+        return lists
+    return {
+        name: [unversioned(r) for r in group] if isinstance(group, list) else group
+        for name, group in lists.items()
+    }
+
+
 def gate_part(pyproject: str) -> dict:
-    """What the gates read of a `pyproject.toml`: all of it but the tool's own
-    dependencies, with the dependency groups' versions taken out."""
+    """What the gates read of a `pyproject.toml`: all of it, with the versions
+    taken out of every list of dependencies."""
     data = tomllib.loads(pyproject)
-    project, groups = data.get("project"), data.get("dependency-groups")
+    project = data.get("project")
     if isinstance(project, dict):
-        data["project"] = {key: v for key, v in project.items() if key not in RUN_TIME}
-    if isinstance(groups, dict):
-        data["dependency-groups"] = {
-            name: [unversioned(r) for r in group] if isinstance(group, list) else group
-            for name, group in groups.items()
-        }
+        extras = project.get("optional-dependencies")
+        if extras is not None:
+            project["optional-dependencies"] = unversioned_all(extras)
+        if isinstance(project.get("dependencies"), list):
+            project["dependencies"] = [unversioned(r) for r in project["dependencies"]]
+    if "dependency-groups" in data:
+        data["dependency-groups"] = unversioned_all(data["dependency-groups"])
     return data
 
 

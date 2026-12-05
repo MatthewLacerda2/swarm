@@ -126,16 +126,27 @@ def edited(*changes: tuple[str, str]) -> str:
 class Pyproject(unittest.TestCase):
     """`pyproject.toml` counts only when what the gates read of it moves."""
 
-    def test_versions_and_the_tools_own_dependencies_are_no_trigger(self) -> None:
+    def test_a_version_alone_is_no_trigger_in_any_list(self) -> None:
+        extra = '\n[project.optional-dependencies]\nlib = ["pyarrow>={}"]\n'
         for text in (
             edited(('"anthropic>=0.80"', '"anthropic>=0.90"')),
             edited(('"ruff==0.17.3"', '"ruff==0.18.0"'), ('"pytest>=8"', '"pytest >= 9, <10"')),
-            # A new extra of the tool's, with a dependency of its own.
-            PYPROJECT + '\n[project.optional-dependencies]\nlib = ["pyarrow>=20"]\n',
-            edited(('"anthropic>=0.80"', '"anthropic>=0.80", "httpx>=0.28"')),
         ):
             with self.subTest(text):
                 self.assertFalse(review_triggers.gated(PYPROJECT, text))
+        bumped = PYPROJECT + extra.format(20), PYPROJECT + extra.format(21)
+        self.assertFalse(review_triggers.gated(*bumped))
+
+    def test_a_dependency_added_to_any_list_is_a_trigger(self) -> None:
+        for text in (
+            edited(('"anthropic>=0.80"', '"anthropic>=0.80", "pytest-randomly"')),
+            edited(('"anthropic>=0.80"', '"anthropic>=0.80", "x @ git+https://example.com/x"')),
+            edited(('"anthropic>=0.80"', '"anthropic[bedrock]>=0.80"')),
+            # A new extra of the tool's, with a dependency of its own.
+            PYPROJECT + '\n[project.optional-dependencies]\nlib = ["pyarrow>=20"]\n',
+        ):
+            with self.subTest(text):
+                self.assertTrue(review_triggers.gated(PYPROJECT, text))
 
     def test_what_the_gates_read_is_a_trigger(self) -> None:
         for text in (

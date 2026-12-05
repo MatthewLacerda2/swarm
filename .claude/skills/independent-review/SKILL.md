@@ -48,10 +48,10 @@ Before the merge, when the pull request hits any **trigger**:
 - **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/`,
   `pyproject.toml` and `.python-version`; and what Claude Code itself enforces here,
   `.claude/settings.json` (what may run unasked) and `.claude/hooks/` (what runs after
-  every edit). `pyproject.toml` counts on a branch only when what the gates read
-  changes: a dependency's version alone, or the tool's own lists of dependencies, is no
-  trigger (`gated` in `tools/review_triggers.py`). `.github/` counts whatever changes,
-  a new version of an action included: it is new code running in CI.
+  every edit). `pyproject.toml` counts on a branch only when something other than a
+  dependency's version changes there: a version alone is no trigger, a dependency added
+  or removed is one (`gated` in `tools/review_triggers.py`). `.github/` counts whatever
+  changes, a new version of an action included: it is new code running in CI.
 - **A refactor**: the `refactor` label, on the pull request or on an issue it closes,
   or more than 1,000 lines added.
 
