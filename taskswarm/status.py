@@ -41,16 +41,20 @@ def render(run_id: str) -> str:
         f"Spent US$ {spent:.3f} of {cfg.run_budget:.2f} ({100 * spent / cfg.run_budget:.0f}%), "
         f"hard stop at {cfg.hard_stop:.2f}"
     )
+    # The cache and latency figures are of answered calls: a call that ended without its
+    # response (agent._unanswered) has no latency and may have only an estimated prompt.
     u = db.execute(
         "SELECT COUNT(*) n, SUM(input_tokens) i, SUM(cache_write_tokens) w, SUM(cache_read_tokens) r,"
         " SUM(output_tokens) o, SUM(compaction) c, AVG(latency) l FROM usage"
+        " WHERE stop_reason IS NULL OR stop_reason NOT IN ('error', 'cancelled')"
     ).fetchone()
-    if u["n"]:
+    n = db.execute("SELECT COUNT(*) FROM usage").fetchone()[0]
+    if n:
         prompt = (u["i"] or 0) + (u["w"] or 0) + (u["r"] or 0)
         hit = 100 * (u["r"] or 0) / prompt if prompt else 0
         out.append(
-            f"Calls {u['n']}, cache hit {hit:.0f}%, output {u['o'] or 0:,} tokens, compactions {u['c'] or 0}, "
-            f"avg latency {u['l'] or 0:.1f} s, US$ {spent / u['n']:.4f} per call"
+            f"Calls {n}, cache hit {hit:.0f}%, output {u['o'] or 0:,} tokens, compactions {u['c'] or 0}, "
+            f"avg latency {u['l'] or 0:.1f} s, US$ {spent / n:.4f} per call"
         )
     if (searches := _meta(db, "searches", 0)) or cfg.max_searches:
         out.append(

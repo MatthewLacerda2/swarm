@@ -144,10 +144,14 @@ Under it, reused from [swarm](https://github.com/MatthewLacerda2/swarm):
   `tests/test_sandbox_escape.py` tries every way out it knows (writing outside the
   folder, reading the user's home, reaching the LAN or other host ports, gaining
   privileges, outliving a timeout); all must fail.
-- **Budget:** every model call reserves its worst-case cost first, so parallel agents
-  can't overspend. At the run budget no new task starts and the lead is asked to
-  deliver; at the hard stop (1.2 x) the run pauses and can be resumed with more.
-  Each agent has its own cap, and so does each top-level task with everything under it.
+- **Budget:** every model call first reserves the worst case for its estimated prompt,
+  at the long-prompt price whenever the prompt could be over that line, and a call that
+  fails after the API accepted it is counted at what is known of its cost. So parallel
+  agents pass the hard stop only by a call whose prompt is well over its estimate and
+  mostly written to the cache. At the run budget no new task starts and the lead is
+  asked to deliver; at the hard stop (1.2 x) the run pauses and can be resumed with
+  more. Each agent has its own cap, and so does each top-level task with everything
+  under it.
 - **Limits are announced.** The lead and the workers at work are told when 80% of the
   run budget is used, then at every 5%, then at every 1% from 95%, and asked to put
   what is left where it is worth most. An agent gets the same notices about its own
