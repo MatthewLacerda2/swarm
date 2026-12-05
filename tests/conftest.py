@@ -50,6 +50,7 @@ class FakeLLM:
         self.big: set[str] = set()
         self.models: dict[str, str | None] = {}
         self.settings: dict[str, tuple] = {}
+        self.bad: list[str] = []  # malformed script steps, failed on by make_run
 
     @staticmethod
     def who(messages: list[dict]) -> str:
@@ -94,9 +95,12 @@ class FakeLLM:
         elif isinstance(step, str):
             content, stop = [thinking, {"type": "text", "text": step}], "end_turn"
         else:
-            raise AssertionError(
+            # The agent's loop takes this for an API error and stops the agent, so the test
+            # would never see it: make_run fails the test on it at teardown.
+            self.bad.append(
                 f"{agent}'s script gave {step!r}: a step is a list of tool calls or a string"
             )
+            raise AssertionError(self.bad[-1])
         return llm.LLMResponse(
             content, stop, llm.usage_from_dict(usage, config.prices(model)), usage
         )
@@ -142,12 +146,14 @@ def make_run(tmp_path, monkeypatch):
         fake = FakeLLM(scripts, output_tokens)
         cfg.setdefault("plan_model", "")  # the lead plans, unless a test asks for the planner
         run = runmod.open_run(config.RunConfig(run_id=run_id, **cfg), fake, task)
-        made.append(run)
+        made.append((run, fake))
         return run, fake
 
     yield make
-    for run in made:
+    for run, _ in made:
         run.db.conn.close()
+    if bad := [b for _, fake in made for b in fake.bad]:
+        pytest.fail("\n".join(bad))
 
 
 BRIEF = (

@@ -92,9 +92,11 @@ setup:
 	@echo "setup: to commit work in progress anyway, use 'git commit --no-verify'."
 
 # What `make lint` reads, as git pathspecs: every Python file, the settings of
-# ruff and ty, the lock `uv run --locked` holds them to (and the packages ty
-# reads the types of), the Python they run on, and the recipe itself.
-LINT_READS := '*.py' pyproject.toml uv.lock .python-version Makefile
+# ruff and ty (pyproject.toml; a ty.toml would take precedence, so lint runs
+# for one and the house lint refuses it), the lock `uv run --locked` holds them
+# to (and the packages ty reads the types of), the Python they run on, and the
+# recipe itself.
+LINT_READS := '*.py' pyproject.toml ty.toml '*/ty.toml' uv.lock .python-version Makefile
 
 # The hook runs this while git's environment still points at the index being
 # committed, and passes what it prints to `pre-commit`: `lint`, or `skip` when
@@ -129,7 +131,7 @@ pre-commit: docs-lint
 		echo "pre-commit: uv.lock does not match pyproject.toml, so every gate refuses to run. Fix: uv lock, and stage uv.lock."; \
 		exit 1; \
 	elif ! $(MAKE) --no-print-directory lint; then \
-		echo "pre-commit: lint failed. Fix: make fix (file length, test length and marker comments by hand)."; \
+		echo "pre-commit: lint failed. Fix: make fix (type errors, file length, test length, marker comments and silences by hand)."; \
 		exit 1; \
 	fi
 	@echo "pre-commit: ok"

@@ -38,6 +38,7 @@ class Silences(unittest.TestCase):
             f"x = 1\n{CALL}# ty: ignore[invalid-argument-type]\n",
             f"{CALL}# ty: ignore[invalid-argument-type]  # noqa: E501\n",
             f"{CALL}# ty: ignore[invalid-argument-type]  # lint: allow(marker) other\n",
+            f"{CALL}# ty: ignore[invalid-argument-type]  fakes\n",
         ):
             with self.subTest(source=source):
                 (only,) = silences(source)
@@ -48,6 +49,25 @@ class Silences(unittest.TestCase):
         (only,) = silences(f"foo()  # retry once\n{CALL}# ty: ignore[invalid-argument-type]\n")
         self.assertIn("a silence without a reason", only)
 
+    def test_another_tools_instruction_is_not_a_reason(self) -> None:
+        after = ("# fmt: skip", "# pragma: no cover", "# pyright: ignore", "# ty: ignore[other]")
+        above = ("# noqa: E501", "# fmt: off", "# noqa", "# pragma: no cover")
+        sources = [f"{CALL}# ty: ignore[invalid-argument-type]  {c}\n" for c in after] + [
+            f"{c}\n{CALL}# ty: ignore[invalid-argument-type]\n" for c in above
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                self.assertEqual(len(silences(source)), 1, silences(source))
+
+    def test_a_plain_reason_passes_after_or_above(self) -> None:
+        for source in (
+            f"{CALL}# ty: ignore[invalid-argument-type]  the fake is not a GitHub\n",
+            f"# the fake is not a GitHub\n{CALL}# ty: ignore[invalid-argument-type]\n",
+            f"{CALL}# ty: ignore[invalid-argument-type, missing-attribute]  a fake stands in\n",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(silences(source), [])
+
     def test_a_reason_before_another_tools_pragma_passes(self) -> None:
         source = f"{CALL}# ty: ignore[invalid-argument-type]  a fake stands in  # noqa: E501\n"
         self.assertEqual(silences(source), [])
@@ -57,7 +77,11 @@ class Silences(unittest.TestCase):
         self.assertEqual([v.split(": ")[0] for v in silences(source)], [f"{PATH}:2"])
 
     def test_a_silence_must_name_its_rule(self) -> None:
-        for source in (f"{CALL}# ty: ignore  a reason\n", f"{CALL}# ty: ignore[]  a reason\n"):
+        for source in (
+            f"{CALL}# ty: ignore  a reason\n",
+            f"{CALL}# ty: ignore[]  a reason\n",
+            f"{CALL}# ty: ignore[,]  a reason\n",
+        ):
             with self.subTest(source=source):
                 (only,) = silences(source)
                 self.assertIn("names the rule", only)
@@ -103,6 +127,27 @@ class SilencesInSettings(unittest.TestCase):
             (root / "pyproject.toml").write_text('[tool.ty.rules]\ndeprecated = "ignore"\n')
             (only,) = house_lint.scan(root)
         self.assertIn("`deprecated` to ignore", only)
+
+    def test_a_ty_toml_anywhere_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "x.py").write_text("x = 1\n")
+            (root / "sub").mkdir()
+            for name in ("ty.toml", "sub/ty.toml", "pretty.toml"):
+                (root / name).write_text('[rules]\ninvalid-argument-type = "ignore"\n')
+            found = house_lint.scan(root)
+        self.assertEqual(
+            sorted(f.split(": ")[0] for f in found),
+            [str(root / "sub/ty.toml"), str(root / "ty.toml")],
+        )
+        self.assertIn("put ty's settings in pyproject.toml", found[0])
+
+    def test_a_folder_with_its_settings_in_pyproject_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "x.py").write_text("x = 1\n")
+            (root / "pyproject.toml").write_text('[tool.ty.rules]\ndeprecated = "error"\n')
+            self.assertEqual(house_lint.scan(root), [])
 
     def test_the_repositorys_settings_pass(self) -> None:
         settings = house_lint.REPO / "pyproject.toml"
