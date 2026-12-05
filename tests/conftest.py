@@ -185,7 +185,14 @@ def task(tid: str, blocked_by: list[str] | None = None, **over) -> dict:
 
 
 def record(name: str, **over) -> dict:
-    return {"name": name, "source": "https://example.com/" + name, "retrieved": "2026-11-01"} | over
+    return {
+        "name": name,
+        "source": "https://example.com/" + name,
+        "retrieved": "2026-11-01",
+        "source_type": "own",
+        "self_reported": True,
+        "as_of": "2026-10",
+    } | over
 
 
 GOAL = {

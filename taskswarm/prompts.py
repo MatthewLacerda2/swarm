@@ -63,6 +63,11 @@ def system_prompt(cfg: config.RunConfig) -> str:
         if cfg.data_dir
         else "",
         "data_section": _data_section(cfg),
+        "data_records": "- a record read from a table in /task/data names it in `source` as `data:` and the "
+        "table's path there (`data:<folder>/<file>`); its `source_type` is `register`, and its `as_of` is the "
+        "date the table's description gives for the data, not the day you read it;\n"
+        if cfg.data_dir
+        else "",
         "searches_line": _searches_line(cfg),
         "worker_name": config.short(cfg.worker_model),
         "lead_name": config.short(cfg.lead_model),

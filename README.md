@@ -97,8 +97,14 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   is missing listed.
 - **The store is structured before the work starts.** The lead declares collections
   and fields in the plan; every write is checked (`taskswarm/schema.py`). A record
-  with an undeclared field, a wrong type or no `source` and `retrieved` date is
-  refused with the reason. Two records with the same key and different values are a
+  with an undeclared field or a wrong type is refused with the reason, and so is one
+  that doesn't say where it came from and what that is worth: `source` (a URL, or
+  `data:<path>` for a table in the `--data` folder, which must be there), `retrieved`
+  (the day it was read), `source_type` (`register`, `filing`, `own`, `news`,
+  `aggregator`, `forum` or `other`), `self_reported` (the subject speaking about
+  itself) and `as_of` (the date the information refers to, or `unknown`). These are
+  facts a reviewer can check against the page, not a grade of how reliable it is.
+  Two records with the same key and different values are a
   conflict: the first is kept and both are logged as a signal.
 - **A stored record can be corrected or removed** (`store_update`, `store_delete`), by
   the agent that wrote it or by the owner of its task; the lead can change any. The

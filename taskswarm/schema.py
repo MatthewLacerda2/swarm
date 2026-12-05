@@ -3,9 +3,14 @@ passes before it is stored:
 
   - the collection exists and the record has no field the schema doesn't declare;
   - required fields are present and every value has its declared type and range;
-  - every record says where it came from: `source` (an http(s) URL) and `retrieved`
-    (the date it was read). A collection declared `derived` (computed from other
-    records, not read from a page) is exempt.
+  - every record says where it came from and what that source is worth (UNIVERSAL):
+    `source`, `retrieved`, `source_type`, `self_reported` and `as_of`. A collection
+    declared `derived` (computed from other records, not read from a page) is exempt.
+
+A record read from a table in the run's `--data` folder names it as `data:<path>`, the
+table's path under that folder; the gate checks that the path is there
+(`_table_problem`). The folder is the user's and read-only to agents, so nothing an agent
+wrote can be there to be found.
 
 `record_problem` is that gate, for a new record and for a corrected one alike. The
 Store's own side of the schema (whether a plan's collections can be merged into it,
@@ -25,24 +30,64 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 TYPES = ("string", "integer", "number", "boolean", "date", "url")
-NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-# Fields every record may carry; the first two are required unless the collection is derived.
-UNIVERSAL = {
-    "source": {"type": "url"},
-    "retrieved": {"type": "date"},
-    "quote": {"type": "string", "max_length": 500},  # the words on the page that support the record
+# Used with fullmatch: `$` also matches before a final newline, so "2021-06-30\n" would pass.
+NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+AS_OF_RE = re.compile(r"\d{4}(-\d{2}){0,2}")  # a day, a month or a year
+DATA = "data:"  # a `source` that names a table in the run's --data folder
+SOURCE_TYPES = ("register", "filing", "own", "news", "aggregator", "forum", "other")
+# Fields every record may carry, beside those its collection declares. `required` ones are
+# required unless the collection is derived; `about` says what the field is for, in the
+# refusal of a record without it and in the run folder's README. The types `source` and
+# `as_of` are these fields' own: a collection can't declare them.
+UNIVERSAL: dict[str, dict] = {
+    "source": {
+        "type": "source",
+        "required": True,
+        "about": "where the record was read: its http(s) URL, or, in a run given a folder of data, "
+        "`data:<path>` for a table in /task/data",
+    },
+    "retrieved": {"type": "date", "required": True, "about": "the day it was read"},
+    "source_type": {
+        "type": "string",
+        "enum": list(SOURCE_TYPES),
+        "required": True,
+        "about": f"what kind of source it is, one of {', '.join(SOURCE_TYPES)}",
+    },
+    "self_reported": {
+        "type": "boolean",
+        "required": True,
+        "about": "true when the source is the record's subject speaking about itself",
+    },
+    "as_of": {
+        "type": "as_of",
+        "required": True,
+        "about": "the date the information refers to, not the day it was read: YYYY-MM-DD, YYYY-MM or "
+        "YYYY, as precise as the source is, or `unknown` when it gives none",
+    },
+    "quote": {
+        "type": "string",
+        "max_length": 500,
+        "about": "the words on the page that support the record",
+    },
 }
 
 
-def schema_problems(collections: object) -> list[str]:
-    """Everything wrong with a schema, in words the lead can act on."""
+def schema_problems(collections: object, kept: dict | None = None) -> list[str]:
+    """Everything wrong with a schema, in words the lead can act on. `kept` is the schema
+    already stored: a collection in it that declared a field before the name was
+    universal may keep declaring it, since a field of a collection with records can't
+    be removed."""
     if not isinstance(collections, dict):
         return ["`collections` must be an object mapping a collection name to its definition"]
     out: list[str] = []
     for name, c in collections.items():
         where = f"collection `{name}`"
-        if not isinstance(name, str) or not NAME_RE.match(name) or name in ("signals", "schema"):
+        if (
+            not isinstance(name, str)
+            or not NAME_RE.fullmatch(name)
+            or name in ("signals", "schema")
+        ):
             out.append(
                 f"{where}: the name must be lowercase letters, digits and _ (start with a letter), "
                 "and not `signals` or `schema`"
@@ -59,15 +104,17 @@ def schema_problems(collections: object) -> list[str]:
         if not isinstance(fields, dict) or not fields:
             out.append(f"{where}: `fields` must list at least one field")
             continue
+        declared = ((kept or {}).get(name) or {}).get("fields", {})
         for fname, spec in fields.items():
             fwhere = f"{where}, field `{fname}`"
-            if not isinstance(fname, str) or not NAME_RE.match(fname):
+            if not isinstance(fname, str) or not NAME_RE.fullmatch(fname):
                 out.append(
                     f"{fwhere}: the name must be lowercase letters, digits and _ (start with a letter)"
                 )
-            elif fname in UNIVERSAL:
+            elif fname in UNIVERSAL and fname not in declared:
                 out.append(
-                    f"{fwhere}: every record already has `source`, `retrieved` and `quote`; don't declare them"
+                    f"{fwhere}: every record already has {', '.join(f'`{u}`' for u in UNIVERSAL)}; "
+                    "don't declare them"
                 )
             if not isinstance(spec, dict) or spec.get("type") not in TYPES:
                 out.append(f"{fwhere}: needs a `type`, one of {', '.join(TYPES)}")
@@ -109,18 +156,37 @@ def _value_problem(value: object, spec: dict) -> str | None:
         if not isinstance(value, bool):
             return "must be true or false"
     elif t == "date":
-        if not isinstance(value, str) or not DATE_RE.match(value):
+        if not isinstance(value, str) or not DATE_RE.fullmatch(value):
             return "must be a date written YYYY-MM-DD"
         try:
             dt.date.fromisoformat(value)
         except ValueError:
             return "is not a real date"
     elif t == "url":
-        if not isinstance(value, str):
+        if not _is_url(value):
             return "must be an http(s) URL"
-        u = urlparse(value)
-        if u.scheme not in ("http", "https") or not u.netloc or " " in value:
-            return "must be an http(s) URL"
+    elif t == "source":
+        if isinstance(value, str) and value.startswith(DATA):
+            parts = value[len(DATA) :].split("/")
+            if any(p.strip() != p or p in ("", ".", "..") or "\0" in p for p in parts):
+                return (
+                    "must name a table by its path under /task/data, as `data:<folder>/<file>`: no leading "
+                    "/task/data or /, no `..`"
+                )
+        elif not _is_url(value):
+            return (
+                "must be the http(s) URL the record was read from, or, in a run given a folder of data, "
+                "`data:<path>` for a table in /task/data"
+            )
+    elif t == "as_of":
+        if value == "unknown":
+            return None
+        if not isinstance(value, str) or not AS_OF_RE.fullmatch(value):
+            return "must be the date the information refers to, YYYY-MM-DD, YYYY-MM or YYYY, or `unknown`"
+        try:
+            dt.date.fromisoformat((value + "-01-01")[:10])
+        except ValueError:
+            return "is not a real date"
     if "enum" in spec and value not in spec["enum"]:
         return f"must be one of {spec['enum']}"
     if t in ("integer", "number"):
@@ -131,8 +197,17 @@ def _value_problem(value: object, spec: dict) -> str | None:
     return None
 
 
-def record_problem(record: object, collection: dict, today: dt.date) -> str | None:
-    """The first gate this record fails, or None."""
+def _is_url(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    u = urlparse(value)
+    return u.scheme in ("http", "https") and bool(u.netloc) and " " not in value
+
+
+def record_problem(
+    record: object, collection: dict, today: dt.date, data: Path | None = None
+) -> str | None:
+    """The first gate this record fails, or None. `data` is the run's --data folder."""
     if not isinstance(record, dict):
         return "a record must be a JSON object"
     fields = collection["fields"]
@@ -148,18 +223,47 @@ def record_problem(record: object, collection: dict, today: dt.date) -> str | No
             continue
         if problem := _value_problem(value, spec):
             return f"`{name}` {problem}"
-    for name, spec in UNIVERSAL.items():
+    # A collection declared before a name was universal keeps its own: checked as declared.
+    universal = {n: spec for n, spec in UNIVERSAL.items() if n not in fields}
+    missing = [
+        f"`{n}` is required: {spec['about']}"
+        for n, spec in universal.items()
+        if spec.get("required") and not derived and record.get(n) is None
+    ]
+    if missing:  # all at once: a record from before a field existed may lack several
+        return "; ".join(missing)
+    for name, spec in universal.items():
         value = record.get(name)
-        if value is None:
-            if not derived and name != "quote":
-                return f"`{name}` is required: every record says where it came from"
-            continue
-        if problem := _value_problem(value, spec):
+        if value is not None and (problem := _value_problem(value, spec)):
             return f"`{name}` {problem}"
     if record.get("retrieved") and dt.date.fromisoformat(
         record["retrieved"]
     ) > today + dt.timedelta(days=1):
         return "`retrieved` is in the future"
+    return _table_problem(record, data)
+
+
+def _table_problem(record: dict, data: Path | None) -> str | None:
+    """What is wrong with a record read from a table in the --data folder, or None."""
+    source = record.get("source")
+    if not (isinstance(source, str) and source.startswith(DATA)):
+        return None
+    path = source[len(DATA) :]
+    if data is None:
+        return (
+            f"`source` names `{path}` in /task/data, but this run was given no folder of data: give the URL "
+            "the record was read from"
+        )
+    # Resolved, so a symlink in the user's folder that leads out of it tells nothing about
+    # the host: inside the sandbox it leads nowhere either.
+    try:
+        target = (data / path).resolve()
+    except ValueError, OSError:  # a name the file system can't hold, such as a lone surrogate
+        target = None
+    if not (target and target.is_relative_to(data.resolve()) and target.exists()):
+        return f"`source` names `{path}`, which is not in /task/data: give the table's path under /task/data"
+    if record.get("source_type", "register") != "register":
+        return "`source_type` must be `register` for a record read from a table in /task/data"
     return None
 
 
@@ -180,7 +284,7 @@ class StoreSchema:
 
     def merge_problems(self, collections: dict) -> list[str]:
         """What stops `collections` from being merged into the current schema."""
-        out = schema_problems(collections)
+        out = schema_problems(collections, self.schema)
         if out:
             return out
         for name, new in collections.items():
