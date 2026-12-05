@@ -1,7 +1,8 @@
 """The team tries to disprove what it concludes: a claim the plan tests is a checkpoint asking
 whether it survives a search for evidence against it, and a conclusion the findings produce
 gets a task that searches for evidence against it before the deliverable is written. Both are
-guidance, not gates: these tests show that each agent is told its part at the moment it acts."""
+guidance, not gates: these tests show that each agent is told its part at the moment it acts.
+So is the scale each conclusion's confidence is said in."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import json
 
 from conftest import COLLECTIONS, GOAL, call, lead_script, task, worker
 
-from taskswarm import assignments, orchestrator
+from taskswarm import assignments, orchestrator, prompts
 from taskswarm.tools import TOOLS
 
 CLAIM = "most makers sell online"
@@ -80,4 +81,47 @@ async def test_a_claim_and_a_conclusion_are_each_searched_against(make_run):
     assert "a conclusion added since your last review that doesn't say what was searched" in later
     assert (
         "says what was searched for against it and what came back" in fake.seen["final.review1"][0]
+    )
+
+
+async def test_each_conclusion_says_how_sure_in_a_word_of_one_scale(make_run):
+    told = []
+
+    def react(last):
+        if "No task is running" in last and not told:
+            told.append(last)
+
+    run, fake = make_run(
+        {
+            "lead": lead_script(
+                GOAL | {"collections": COLLECTIONS, "tasks": [task("list")]}, react=react
+            ),
+            "list": worker(summary="Listed the makers."),
+        }
+    )
+    assert await orchestrator.execute(run) == "done"
+
+    # the scale is defined once, in the prompt every agent shares, with what each word means
+    system = json.dumps(run.system)
+    for word in (
+        "almost certainly",
+        "likely",
+        "as likely as not",
+        "unlikely",
+        "almost certainly not",
+    ):
+        assert f"*{word}*: " in system
+    assert "Give the scale once in the deliverable, each word with its odds" in system
+    assert "what a source is quoted as saying keeps its own words" in system
+    # the lead is reminded of it whenever it is told to write: when nothing is left, when the budget is used up
+    # (test_run: and when it stalls); the final reviewer checks it, later rounds too
+    assert prompts.CONCLUSIONS in told[0]
+    assert prompts.CONCLUSIONS in prompts.budget_notice_lead(run, 100)
+    first = fake.seen["final.review1"][0]
+    assert "keeps apart what a source says, what the team concluded and what is missing" in first
+    assert "a conclusion surer than its records allow is unsupported" in first
+    later = assignments.final_again(run, 2, "answer.md", "Fixed.")
+    assert "as the deliverable gives that scale in its own language" in first
+    assert (
+        "(or why nothing could be), or doesn't say how sure the team is of it on the scale" in later
     )

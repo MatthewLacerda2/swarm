@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from . import config
+from . import config, prompts
 from .db import OPEN
 from .run import Run
 
@@ -112,7 +112,7 @@ def what_next(run: Run, owner: str | None = None, settled: str | None = None) ->
             "\n\nNo task is running or waiting to start.\n"
             + overview(run)
             + "\nIf the goal is met and each conclusion you will draw has been tested by a search for evidence "
-            "against it, or can't be and the deliverable will say why, write the deliverable and call `finish`; "
-            "otherwise add tasks."
+            f"against it, or can't be, write the deliverable, {prompts.CONCLUSIONS}, and call `finish`; otherwise "
+            "add tasks."
         )
     return text
