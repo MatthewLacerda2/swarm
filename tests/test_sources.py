@@ -50,7 +50,10 @@ def test_the_values_a_source_can_be_described_with(tmp_path):
         for value in values:
             assert refusal(store, record(f"A{value}", **{field: value})) == "", value
     bad = {
-        "as_of": ["2021-13", "2021-02-30", "21", "2021-6", "last year", "", 2021, "Unknown"],
+        # `$` would let the trailing newline through: "2021-06-30\n" is stored as another date
+        "as_of": ["2021-13", "2021-02-30", "21", "2021-6", "last year", "", 2021, "Unknown"]
+        + ["2021-06-30\n"],
+        "retrieved": ["2026-11-01\n"],
         "source_type": ["blog", "Register", ""],
         "self_reported": ["yes", 1, None],
     }
@@ -61,12 +64,18 @@ def test_the_values_a_source_can_be_described_with(tmp_path):
         store, record("B", as_of="2021-6")
     )
     assert "must be one of" in refusal(store, record("B", source_type="blog"))
+    assert schema_problems({"companies\n": COLLECTIONS["companies"]})
 
 
 def test_a_table_in_the_data_folder_is_a_source(tmp_path):
     data = tmp_path / "data"
     (data / "receita").mkdir(parents=True)
     (data / "receita" / "est.parquet").write_bytes(b"PAR1")
+    # a link out of the user's folder says nothing about the host; one inside it is a table
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "secret").write_text("x")
+    (data / "big").symlink_to(tmp_path / "home")
+    (data / "alias").symlink_to("receita")
     store = make(tmp_path, data)
     table = {
         "source": "data:receita/est.parquet",
@@ -75,13 +84,16 @@ def test_a_table_in_the_data_folder_is_a_source(tmp_path):
     }
     assert refusal(store, record("Acme", **table)) == ""
     assert refusal(store, record("Bolt", **table | {"source": "data:receita"})) == ""
+    assert refusal(store, record("Dent", **table | {"source": "data:alias/est.parquet"})) == ""
     for source, why in {
         "data:receita/nothing.parquet": "which is not in /task/data",
+        "data:big/secret": "which is not in /task/data",
+        "data:\ud800": "which is not in /task/data",
         "data:/task/data/receita": "no leading /task/data or /",
         "data:../store/companies.jsonl": "no `..`",
         "data:receita/": "path under /task/data",
         "data:": "path under /task/data",
-        "file:///task/data/receita": "or `data:<path>` for a table in /task/data",
+        "file:///task/data/receita": "in a run given a folder of data, `data:<path>`",
     }.items():
         assert why in refusal(store, record("Coil", **table | {"source": source})), source
     assert refusal(store, record("Coil", **table | {"source_type": "own"})) == (
@@ -157,8 +169,9 @@ def test_a_store_from_before_the_new_fields_still_reads(tmp_path):
             new_values=new_values,
         )
 
+    # one refusal names all three, so the fix takes one try
     assert update({"employees": 3}).problems == [
-        f"record 1: `source_type` is required: {UNIVERSAL['source_type']['about']}"
+        "record 1: " + "; ".join(f"`{n}` is required: {UNIVERSAL[n]['about']}" for n in NEW)
     ]
     assert update({"employees": 3} | {k: record("Acme")[k] for k in NEW}).changed == 1
     assert again.change("companies", "lead", lambda r: True, "Bolt resells", ids=[2]).changed == 1
@@ -166,7 +179,8 @@ def test_a_store_from_before_the_new_fields_still_reads(tmp_path):
 
 def test_a_collection_that_declared_a_now_universal_field_keeps_its_own(tmp_path):
     """Two real runs declared their own `as_of` (a free string in one). A resumed run checks
-    it as declared; a new plan may not declare it."""
+    it as declared and may still re-plan the collection (a field of a collection with
+    records can't be removed); a new collection may not declare it."""
     facts = {
         "facts": {
             "fields": {"fact": {"type": "string", "required": True}, "as_of": {"type": "string"}}
@@ -177,6 +191,10 @@ def test_a_collection_that_declared_a_now_universal_field_keeps_its_own(tmp_path
     assert refusal(store, rec | {"as_of": "undated snapshot"}, "facts") == ""
     assert refusal(store, rec | {"fact": "b"}, "facts") == ""
     assert "don't declare them" in schema_problems(facts)[0]
+    store.write("facts", [rec], "t1", "t1")
+    grown = {"facts": {"fields": facts["facts"]["fields"] | {"unit": {"type": "string"}}}}
+    assert store.merge_problems(grown) == []
+    assert "don't declare them" in store.merge_problems({"other": facts["facts"]})[0]
 
 
 def test_every_agent_and_the_run_folder_are_told_the_fields(make_run):
