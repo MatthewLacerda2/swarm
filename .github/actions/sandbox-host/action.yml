@@ -62,25 +62,12 @@ runs:
         cp deploy/task-swarm.slice ~/.config/systemd/user/
         systemctl --user daemon-reload
 
-    # A sandbox reads the host's /etc/resolv.conf, and on this image that
-    # fails twice. It is a symlink into /run/systemd/resolve/, and a sandbox's
-    # /run is its own empty one, so inside it points at nothing. And what it
-    # names is systemd-resolved's stub, 127.0.0.53: a loopback address, while
-    # the sandbox has a network namespace of its own, whose loopback has
-    # nothing listening. Either way no name resolves inside, and
-    # test_internet_works fails. A plain file with the servers the stub
-    # forwards to works the same inside and out. A developer machine set up
-    # the same way needs the same change (README.md, Requirements).
-    - name: Make /etc/resolv.conf a file that names the real name servers
-      shell: bash
-      run: |
-        sudo cp --remove-destination /run/systemd/resolve/resolv.conf /etc/resolv.conf
-        grep '^nameserver' /etc/resolv.conf
-
     # One sandbox the way taskswarm/sandbox.py starts them, minus the rules,
     # so a runner that cannot start one, or whose sandboxes cannot reach the
     # internet, fails here, with the programs' versions, rather than in every
-    # test.
+    # test. This image's /etc/resolv.conf is systemd-resolved's stub, a link
+    # into /run naming 127.0.0.53; the sandbox gets the servers the stub
+    # forwards to where that link leads, as taskswarm/confinement.py does.
     - name: Start one sandbox
       shell: bash
       run: |
@@ -93,6 +80,7 @@ runs:
           pasta --quiet --foreground --config-net --no-map-gw -t none -u none -U none -- \
           bwrap --unshare-user --unshare-pid --die-with-parent --cap-drop ALL \
             --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/lib /lib \
-            --symlink usr/lib64 /lib64 --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp -- \
+            --symlink usr/lib64 /lib64 --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp \
+            --ro-bind /run/systemd/resolve/resolv.conf "$(readlink -f /etc/resolv.conf)" -- \
             curl -sS -m 10 -o /dev/null -w 'from inside a sandbox, https://example.com answers %{http_code}\n' \
             https://example.com

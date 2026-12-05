@@ -17,8 +17,13 @@ the orchestrator before any agent starts; a spec built without it (the default, 
 the tests) leads straight to SearXNG, and its searches are not counted. With block_lan
 (on by default in `RunConfig`), an nftables table loaded inside that namespace before
 bwrap starts rejects private and link-local destinations (LAN, VPN peers, Docker
-bridges, the host's own addresses), except the DNS servers in /etc/resolv.conf. A spec
-without network gets no pasta and an unshared network.
+bridges, the host's own addresses), except port 53 of the DNS servers a sandbox is given.
+Those are the host's /etc/resolv.conf, or, where it names a server on the host itself
+(systemd-resolved's stub on 127.0.0.53, unreachable from the sandbox's own network), the
+servers systemd-resolved forwards to (`dns_file`). That one file is bound read-only where
+the sandbox's /etc/resolv.conf leads, which on such a host is inside its own /run; a host
+where neither file names a server a sandbox can reach is refused before a run starts
+(`dns_problem`). A spec without network gets no pasta, no DNS and an unshared network.
 
 A change here changes what every sandbox is allowed: it comes with an escape test
 (tests/test_sandbox_escape.py).
@@ -83,22 +88,105 @@ class SandboxSpec:
     search_port: int = config.SEARXNG_PORT  # host port the sandbox's search port leads to
 
 
-def resolv_nameservers() -> list[str]:
+# Where the host keeps its DNS servers (tests point these elsewhere). systemd-resolved's
+# stub, the Ubuntu default, makes /etc/resolv.conf name 127.0.0.53 on the host's own
+# loopback and lists the servers it forwards to in RESOLVED_UPSTREAM.
+HOST_RESOLV = Path("/etc/resolv.conf")
+RESOLVED_UPSTREAM = Path("/run/systemd/resolve/resolv.conf")
+# What a program inside a sandbox reads, whatever the host file was.
+RESOLV_INSIDE = "/etc/resolv.conf"
+
+
+def resolv_nameservers(path: Path) -> list[str]:
+    """The DNS servers a resolv.conf names, without an IPv6 zone; none if it can't be read."""
     servers = []
     try:
-        for line in Path("/etc/resolv.conf").read_text().splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and parts[0] == "nameserver":
-                servers.append(parts[1].split("%")[0])
+        lines = path.read_text().splitlines()
     except OSError:
-        pass
+        return []
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "nameserver":
+            try:
+                servers.append(str(ipaddress.ip_address(parts[1].split("%")[0])))
+            except ValueError:
+                continue  # the resolver skips it too
     return servers
 
 
-def egress_rules() -> str:
-    """nftables table loaded inside the sandbox's network namespace."""
+def _on_this_host(server: str) -> bool:
+    ip = ipaddress.ip_address(server)
+    return ip.is_loopback or ip.is_unspecified
+
+
+def dns_file() -> Path | None:
+    """The host file a sandbox reads as its resolv.conf: /etc/resolv.conf, unless it names
+    a server on the host itself (systemd-resolved's stub), which a sandbox cannot reach
+    from its own network; then the servers systemd-resolved forwards to. None when neither
+    names a server, or both name one on the host (`dns_problem` says what to do)."""
+    for path in (HOST_RESOLV, RESOLVED_UPSTREAM):
+        servers = resolv_nameservers(path)
+        if servers and not any(_on_this_host(s) for s in servers):
+            return path
+    return None
+
+
+def dns_problem() -> str | None:
+    """Why no name would resolve in a sandbox on this host, and what to do; None if one would."""
+    if dns_file() is not None:
+        return None
+    local = [s for s in resolv_nameservers(HOST_RESOLV) if _on_this_host(s)]
+    said = f"names {', '.join(local)}, on this machine itself" if local else "names no DNS server"
+    return (
+        f"{HOST_RESOLV} {said}, and a sandbox has a network of its own, so no name would "
+        f"resolve in it. {RESOLVED_UPSTREAM}, where systemd-resolved lists the servers it "
+        f"forwards to, names none a sandbox can reach either. Make {HOST_RESOLV} name the DNS "
+        "servers this machine uses (your router's, or your provider's)."
+    )
+
+
+def _leads_to(path: str, root: str = "/") -> str:
+    """Where `path` leads inside a sandbox. Links are followed as the host has them in the
+    directories a sandbox shares with the host; one it gets empty (its own /run) holds
+    none, so there the rest of the path is taken as written. `root` is the host's / (a
+    test gives another)."""
+    done, rest, hops = "/", path.split("/"), 0
+    while rest:
+        part = rest.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            done = os.path.dirname(done)
+            continue
+        here = os.path.join(done, part)
+        if here.split("/")[1] in _NOT_BOUND:
+            return os.path.normpath(os.path.join(here, *rest))
+        host = os.path.join(root, here.lstrip("/"))
+        if not os.path.islink(host):
+            done = here
+            continue
+        hops += 1
+        if hops > 40:
+            raise SandboxError(f"{path} on this host: too many levels of symbolic links")
+        target = os.readlink(host)
+        rest = target.split("/") + rest
+        if target.startswith("/"):
+            done = "/"
+    return done
+
+
+def _dns_bind(resolv: Path | None) -> list[str]:
+    """The host's DNS file, read-only, where the sandbox's resolv.conf leads. On a host
+    where /etc/resolv.conf links into /run (systemd-resolved, NetworkManager), that is
+    the sandbox's own empty /run, so without this the link would lead nowhere."""
+    return [] if resolv is None else ["--ro-bind", str(resolv), _leads_to(RESOLV_INSIDE)]
+
+
+def egress_rules(dns_servers: list[str]) -> str:
+    """nftables table loaded inside the sandbox's network namespace: `dns_servers` are
+    the only private addresses it reaches, on port 53 only."""
     allow = []
-    for ns in resolv_nameservers():
+    for ns in dns_servers:
         ip = ipaddress.ip_address(ns)
         fam = "ip" if ip.version == 4 else "ip6"
         allow.append(f"    {fam} daddr {ns} meta l4proto {{ udp, tcp }} th dport 53 accept")
@@ -153,7 +241,8 @@ def _mountpoint_dirs(binds: list[Bind]) -> list[str]:
     return args
 
 
-def bwrap_args(spec: SandboxSpec) -> list[str]:
+def bwrap_args(spec: SandboxSpec, resolv: Path | None = None) -> list[str]:
+    """`resolv` is the host's DNS file (`dns_file`), for a sandbox with network."""
     args = [
         "bwrap",
         "--unshare-user",
@@ -193,6 +282,8 @@ def bwrap_args(spec: SandboxSpec) -> list[str]:
         "--tmpfs",
         ROOT,
     ]
+    if spec.network:
+        args += _dns_bind(resolv)
     args += _mountpoint_dirs(spec.binds)
     # Read-only binds first, then writable ones (which may be nested inside them).
     for b in sorted(spec.binds, key=lambda b: (b.writable, b.inside.count("/"))):
@@ -226,9 +317,10 @@ def full_command(spec: SandboxSpec, unit: str) -> list[str]:
         f"CPUQuota={spec.cpus * 100}%",
         "--",
     ]
-    inner = bwrap_args(spec)
     if not spec.network:
-        return scope + inner
+        return scope + bwrap_args(spec)
+    resolv = dns_file()
+    inner = bwrap_args(spec, resolv)
     pasta = [
         "pasta",
         "--quiet",
@@ -250,7 +342,7 @@ def full_command(spec: SandboxSpec, unit: str) -> list[str]:
             raise SandboxError("state_dir is required for the egress rules")
         spec.state_dir.mkdir(parents=True, exist_ok=True)
         rules = spec.state_dir / "egress.nft"
-        rules.write_text(egress_rules())
+        rules.write_text(egress_rules(resolv_nameservers(resolv) if resolv else []))
         # Inside pasta's namespace we are root: load the egress filter, then drop
         # into bwrap, which takes every capability away.
         pasta += ["/bin/sh", "-c", 'nft -f "$0" && exec "$@"', str(rules)]
