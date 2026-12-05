@@ -70,8 +70,8 @@ any rule in this file, with a reason that still holds.
   change goes against this file or changes a **decision** (what agents are told: the
   system prompt, a tool's description, a message; what a gate refuses; the format of
   the store or of a run folder, and how the folder of a finished run is read; what the
-  sandbox allows; a default in `RunConfig`; a rule here or in `taskswarm/CLAUDE.md`), or when several
-  options are valid, none clearly wins, and the choice is costly to undo.
+  sandbox allows; a default in `RunConfig`; a rule here or in `taskswarm/CLAUDE.md`), or
+  when several options are valid, none clearly wins, and the choice is costly to undo.
   **Everything else Claude decides**, taste included: it names the choice and why in
   the pull request and goes on, and the user overrules what they want to. Making a
   description true or complete (a README, a comment, a docstring, a skill, this file)
@@ -180,8 +180,8 @@ change that finds it.
 - **Decisions are written down, never waited on.** A call the issue left open is
   yours unless *Take the initiative* keeps it for the user (then the pull request is a
   draft that names it, and with the user away it goes in the box): follow what points
-  the way (a rule here, the code's own conventions, earlier decisions) and record it,
-  with its reason, in the pull request.
+  the way (a rule here or in `taskswarm/CLAUDE.md`, the code's own conventions, earlier
+  decisions) and record it, with its reason, in the pull request.
 
 ## Working agreement
 
