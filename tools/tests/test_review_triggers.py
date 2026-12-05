@@ -17,6 +17,8 @@ from tools.merge_queue import repo
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / ".claude/skills/independent-review/SKILL.md"
+# A command piped into the tool, however the pipe is spaced or wrapped.
+PIPED = re.compile(r"\|\s*python3(\.\d+)?\s+-m\s+tools\.review_triggers")
 
 
 def hit(*paths: str, **more) -> list[str]:
@@ -118,13 +120,23 @@ class TheSkill(unittest.TestCase):
     def test_the_skill_points_here(self) -> None:
         self.assertIn("tools/review_triggers.py", self.text)
 
-    def test_no_skill_or_agent_pipes_into_it(self) -> None:
+    def test_no_doc_agents_follow_pipes_into_it(self) -> None:
         # It reads git or `--paths`, never stdin: a piped command is answered
         # about something else.
         claude = SKILL.parents[2]
-        for doc in sorted([*claude.glob("skills/*/*.md"), *claude.glob("agents/*.md")]):
-            flat = " ".join(doc.read_text(encoding="utf-8").split())
-            self.assertNotIn("| python3.14 -m tools.review_triggers", flat, doc)
+        docs = [ROOT / "CLAUDE.md", *claude.glob("skills/*/*.md"), *claude.glob("agents/*.md")]
+        self.assertGreater(len(docs), 4, "are the skills and agents still read?")
+        for doc in sorted(docs):
+            self.assertIsNone(PIPED.search(doc.read_text(encoding="utf-8")), doc)
+
+    def test_a_pipe_is_seen_however_it_is_spaced_or_wrapped(self) -> None:
+        for piped in (
+            "git diff --name-only | python3.14 -m tools.review_triggers",
+            "git diff --name-only |python3 -m tools.review_triggers",
+            "git diff --name-only |\n  python3.14 -m tools.review_triggers",
+        ):
+            self.assertIsNotNone(PIPED.search(piped), piped)
+        self.assertIsNone(PIPED.search("`python3.14 -m tools.review_triggers --paths a | b`"))
 
 
 class SkillPaths(unittest.TestCase):

@@ -52,10 +52,11 @@ queue reads it to hold a triggered pull request until its review record exists, 
 `make tools` fails while a path named above is missing from it. A file split into
 several adds its new paths to the trigger of the file it came from, there and here, so
 what the review guarded stays guarded. Ask it about the branch checked out with
-`python3.14 -m tools.review_triggers`, after a `git fetch origin main` (another commit:
-add it, as in `git fetch origin pull/<n>/head` then `FETCH_HEAD`): it names the
-triggers hit and the review's level. For paths not written yet, an issue's plan,
-`--paths <path>...` answers by path alone.
+`python3.14 -m tools.review_triggers`, after a `git fetch origin main`: it names the
+triggers hit and the review's level. Another commit is named after it, by its sha or
+as `FETCH_HEAD` after a fetch of its own, made last (`git fetch origin pull/<n>/head`):
+one fetch of two refs leaves `FETCH_HEAD` on the first. For paths not written yet, an
+issue's plan, `--paths <path>...` answers by path alone.
 
 The list is the floor, not the whole of it. Code moved between files in a small diff,
 or a gate that starts reading a file not listed, is for the session that labels the

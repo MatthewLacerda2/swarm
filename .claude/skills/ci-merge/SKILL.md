@@ -117,8 +117,9 @@ is a change here.
 4. **Label it `queue`, once merging is approved.** `CLAUDE.md`, *Pull Requests*, says
    when: in a batch, starting the batch was the approval; in a conversation, the user's
    word; an update of dependencies alone needs neither, short of a change of the
-   `anthropic` version. Nobody waits to read the code. A pull request the user said to leave alone is
-   not labelled.
+   `anthropic` version. Its review is still owed where it touches a trigger's path
+   (`pyproject.toml`, a workflow). Nobody waits to read the code. A pull request the
+   user said to leave alone is not labelled.
 5. **The queue does the rest** (*Feeding the merge queue*, below): it waits for `CI ok`
    on the head, rebases a conflict, merges as soon as everything is green, deletes the
    branch and frees the worktree, and hands back what needs somebody. If CI fails, the

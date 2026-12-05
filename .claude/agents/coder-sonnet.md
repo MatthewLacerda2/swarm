@@ -35,9 +35,10 @@ there is yours to decide.
   written `#N`, never with a real number, in the description, the title and every
   commit message: a keyword counts wherever it stands.
 - **Ready means finished.** `make check` is green and the change, committed, hits no
-  review trigger (`python3.14 -m tools.review_triggers`): mark it ready. When it hits
-  one, leave it a draft and say so: the batch's session runs the review, and ready
-  waits for its findings answered.
+  review trigger (`python3.14 -m tools.review_triggers`), and neither the pull request
+  nor its issue carries `refactor`, which the tool cannot see: mark it ready. When a
+  trigger hits, leave it a draft and say so: the batch's session runs the review, and
+  ready waits for its findings answered.
 - **Never merge, never label `queue`, never review your own pull request.** Findings
   come back to you to answer; the record is yours to post (`independent-review`,
   *Answering the findings*).

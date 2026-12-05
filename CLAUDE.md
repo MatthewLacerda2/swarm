@@ -167,7 +167,7 @@ request is the source of truth for what was done.
 request: unticked `- [ ]` items, each one thing only the user can do (a run against
 the real API, a look at what a real run left, a check on their machine). It is said
 where the work is described, so nobody finds out at the end. A decision that is the
-user's is not an item there: it is a stage label (below). An item never holds the
+user's is not an item there: it is settled in the issue or asked in the box (below). An item never holds the
 work: the coder carries it into the pull request and carries on.
 
 **File only a problem someone hit**: the work, a test or a run ran into it (a wrong
@@ -221,9 +221,9 @@ assign the user and tell them.
 **Three skills hold the steps**: `issue-batch`, `ci-merge` and `independent-review`.
 The agents in `.claude/agents/` (`coder`, with `coder-sonnet` on Sonnet, `reviewer`,
 `merge-fixer`) hold who does them, on which model, and each role's standing rules, so
-a brief carries only what one branch adds. This file holds the rules and the reasons. Where they
-disagree, this file is right and the skill or the agent is fixed in the change that
-finds it.
+a brief carries only what one branch adds. This file holds the rules and the reasons.
+Where they disagree, this file is right and the skill or the agent is fixed in the
+change that finds it.
 
 ### Pull Requests
 
@@ -236,9 +236,10 @@ finds it.
 - **Every pull request is assigned to the user.**
 - **When to merge depends on how the work started.** In a batch (`issue-batch`),
   starting the batch is the approval. In a conversation, the pull request stays open
-  while the user is still adding to it, and merges on their word. A pull request that
-  only updates dependencies is approved once CI is green, with no asking, unless it
-  changes the `anthropic` version: that one waits for a live check. Either way, once
+  while the user is still adding to it, and merges on their word. One that only
+  updates dependencies is approved with no asking (its review still owed where it
+  touches a trigger's path), unless it changes the `anthropic` version: that one waits
+  for a live check. Either way, once
   approved it is labelled `queue` and the merge queue (`make queue`, `ci-merge`)
   merges it when CI is green.
 - **"Do" an issue means the whole chain**, with no asking between steps: assign the

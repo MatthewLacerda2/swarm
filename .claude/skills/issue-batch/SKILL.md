@@ -21,9 +21,10 @@ work.
 - **Independent reviewers are subagents** too: the `reviewer` agent
   (`independent-review`).
 - **Each kind of work has its model**, and the agent definitions in `.claude/agents/`
-  hold it, unless the user says otherwise: `coder` and `reviewer` run on Opus;
-  `coder-sonnet` on Sonnet; `merge-fixer`, which repairs a branch the queue handed back for a mechanical reason
-  (a conflict where both sides are kept, a one-line red), runs on Sonnet, and so does
+  hold it, unless the user says otherwise: `coder` and `reviewer` run on Opus,
+  `coder-sonnet` on Sonnet, and `merge-fixer`, which repairs a branch the queue handed
+  back for a mechanical reason (a conflict where both sides are kept, a one-line red),
+  runs on Sonnet, and so does
   any agent given steps with nothing to decide. The batch's session keeps what needs
   the whole picture: the plan, the briefs, the issues it files, the answer to a
   finding, and the prose of `CLAUDE.md` and the skills. A coder whose change makes
@@ -37,7 +38,8 @@ work.
 - **At most five agents write code at once**, cloud and local together. More buy
   conflicts and rebases, and the queue drains them no faster.
 - Independent reviewers do not count, and neither do agents that only read and
-  think (research, review, planning): they write no branch, so there is no limit.
+  think (research, review, planning): they write no branch. A reviewer that runs
+  `make test` still shares the machine (below).
 - A coder answering its review's findings is writing code, and counts. Review rounds
   stack on top of new work, so start the next coder only once the answering ones are
   back under five.
@@ -247,9 +249,9 @@ brief: a `sonnet` label that no longer holds comes off.
 - **Dispatch by the agent, never by `model`.** A `sonnet` issue goes to `coder-sonnet`
   (`.claude/agents/coder-sonnet.md`, the `coder` definition pinned to Sonnet), any
   other to `coder`. A `model` argument to the Agent tool overrides the pin.
-- **Back to Opus after two rounds.** A `coder-sonnet` branch whose review findings
-  went back twice is taken over by a `coder`, briefed with the pull request and the
-  findings still open.
+- **Back to Opus after two rounds.** A `coder-sonnet` branch that went back to its
+  coder twice (a review's findings, a red CI, a hand-back from the queue) is taken
+  over by a `coder`, briefed with the pull request and what is still open.
 - **A small `sonnet` issue rides in a branch in flight** when it edits files that
   branch already edits: that branch's brief takes it, and its pull request closes both,
   a `Closes #N` line each. No second coder, conflict or CI round is paid.
@@ -282,10 +284,13 @@ mechanical reason, a conflict where both sides are kept or a one-line red, goes 
 `merge-fixer` agent instead (`.claude/agents/merge-fixer.md`): it runs on a cheaper
 model and stops when the fix is not mechanical. **Take `queue` off first**
 (`gh api -X DELETE repos/{owner}/{repo}/issues/N/labels/queue`): a hand-back is not a
-removal, and the queue would merge the fixer's push the moment CI is green. After it
-pushes, read what it resolved, then put the label back: a resolution that did more
-than keep both sides owes the review a look first (`independent-review`, *Answering
-the findings*).
+removal, and the queue would merge the fixer's push the moment CI is green (the price:
+the queue forgets how long an unlabelled pull request waited, and takes it as new).
+After it pushes, read what it resolved, then put the label back. On a pull request
+that hit a review trigger, a conflict resolved by hand moved the head its record
+names, and the queue holds it for a record naming the new one: post it when both
+sides were kept and nothing else, and send what did more to a reviewer first
+(`independent-review`, *Answering the findings*).
 
 ## When to hand back to the user
 
@@ -339,8 +344,8 @@ is a question in the box (`CLAUDE.md`, *Issues*, the stage labels).
 
 **Otherwise, file it and keep going.** File an agent's "follow-up, not in this pull
 request" notes and a pull request's open decisions the moment you read them, not at the
-end: each one that passes the filing bar; the rest are dropped. Every issue you file on your
-own carries `agent`.
+end: each one that passes the filing bar; the rest are dropped. Every issue you file on
+your own carries `agent`.
 
 **At the end, run a retro before reporting back:**
 
