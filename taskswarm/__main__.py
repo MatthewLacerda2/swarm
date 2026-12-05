@@ -172,7 +172,7 @@ def cmd_list(args: argparse.Namespace) -> int:
 def cmd_library(args: argparse.Namespace) -> int:
     from . import library
 
-    return library.main(args.folder, args.write)
+    return library.main(args.folder, args.write, tuple(args.never_resume))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -262,6 +262,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also write the lists of tables (README.md, data/<source>/README.md), "
         "once every card passes",
+    )
+    p.add_argument(
+        "--never-resume",
+        action="append",
+        default=[],
+        metavar="RUN",
+        help="with --write: RUN, given this library and not finished, will never be resumed, "
+        "so its README.md may change. Once per run; it changes nothing in the run",
     )
     p.set_defaults(func=cmd_library)
 

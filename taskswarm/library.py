@@ -38,9 +38,12 @@ The card is the first lines of a table's README.md, between two `---` lines, one
   lesson: lessons/novo-caged.md
   ---
 
-- Every field is there, and no other. A list is written `[a, b]`.
-- `source`: who publishes it. Under data/derived/, the list of its sources, two or more.
-- `period`: a date, or `<date> to <date>`; a date is YYYY, YYYY-MM or YYYY-MM-DD.
+- Every field is there, and no other. Every value is one line of text, except three
+  lists: `files` and `columns`, `a, b` or `[a, b]`, and the `source` of a derived table.
+- `source`: who publishes it. Under data/derived/, the list of its sources, two or more,
+  written `[a, b]`.
+- `period`: a date, or `<date> to <date>` with the first not after the second; a date is
+  YYYY, YYYY-MM or YYYY-MM-DD, and a real one.
 - `files`: the table's files, relative to its folder: one name, or a list. `*` matches
   any part of a name and `**` any folders, for a table split by year. Each one matches a
   file, and together they are one format: Parquet, or CSV for a small table people open
@@ -54,25 +57,32 @@ and period. When that would make README.md longer than what agents are given of 
 (`DATA_README_CHARS` in taskswarm/config.py), README.md lists the sources instead, and
 each data/<source>/README.md lists its tables, as it always does.
 
-A run that is paused resumes only with the README.md it started with (README.md, *Known
-limits*): `--write` while none is waiting to resume.
+The README.md files are read as UTF-8, and one that is not is left alone. What `--write`
+writes keeps the rest of the file as it was: its bytes, its line endings, its mode, and
+the file a symlink points to.
+
+A run that has not finished resumes only with the README.md it started with (README.md,
+*Known limits*), so `--write` refuses to change the README.md of a library a run that
+can still resume was given, and names the runs. `--never-resume RUN` says that run will
+not be resumed, for this one invocation; it changes nothing in the run.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import config
+from . import config, library_runs
 
 FIELDS = ("source", "row", "place", "period", "files", "columns", "made_by", "checked", "lesson")
-LISTS = ("files", "columns")  # one value is a list of one; `source` is a list under derived/
+LISTS = ("files", "columns")  # brackets or not; `source` is a list only in brackets
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_DATE = r"\d{4}(?:-\d{2}(?:-\d{2})?)?"
-PERIOD = re.compile(rf"{_DATE}(?: to {_DATE})?")
+DATE = re.compile(r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?")
 FORMATS = (".parquet", ".csv")
 DERIVED = "derived"
 NO_LESSON = "none"
@@ -114,7 +124,7 @@ class Table:
 
 def parse_card(text: str) -> tuple[Card, list[str]]:
     """The card at the top of a table's README.md, and what is wrong with its form."""
-    lines = text.splitlines()
+    lines = text.removeprefix("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
         return {}, [
             "does not open with a card: `---`, then one `field: value` per line, then `---`"
@@ -132,8 +142,9 @@ def parse_card(text: str) -> tuple[Card, list[str]]:
             )
         elif key in card:
             problems.append(f"`{key}` is in the card twice")
-        elif value.startswith("[") and value.endswith("]"):
-            card[key] = [item.strip() for item in value[1:-1].split(",")]
+        elif key in LISTS or (key == "source" and value.startswith("[") and value.endswith("]")):
+            inner = value[1:-1] if value.startswith("[") and value.endswith("]") else value
+            card[key] = [item.strip() for item in inner.split(",")]
         else:
             card[key] = value
     for field in FIELDS:
@@ -152,9 +163,6 @@ def _as_list(value: str | list[str]) -> list[str]:
 def _form(source: str, card: Card) -> list[str]:
     """What is wrong with the card's values that the folder they sit in can't tell."""
     problems = []
-    for field in FIELDS:
-        if isinstance(card[field], list) and field not in (*LISTS, "source"):
-            problems.append(f"`{field}` is one line of text, not a list")
     if source == DERIVED and len(_as_list(card["source"])) < 2:
         problems.append(
             "`source` of a derived table is the list of its sources, two or more: "
@@ -162,12 +170,30 @@ def _form(source: str, card: Card) -> list[str]:
         )
     elif source != DERIVED and isinstance(card["source"], list):
         problems.append("`source` is one source: a table built from several goes in data/derived/")
-    if not PERIOD.fullmatch(str(card["period"])):
+    if not _period(str(card["period"])):
         problems.append(
-            f"`period` is {card['period']!r}: write a date or `<date> to <date>`, "
-            "a date being YYYY, YYYY-MM or YYYY-MM-DD"
+            f"`period` is {card['period']!r}: write a date or `<date> to <date>`, the first "
+            "not after the second, a date being a real YYYY, YYYY-MM or YYYY-MM-DD"
         )
     return problems
+
+
+def _day(text: str) -> date | None:
+    """The first day `text` covers, if it is a date of the card's three forms."""
+    found = DATE.fullmatch(text)
+    if not found:
+        return None
+    year, month, day = (int(part or 1) for part in found.groups())
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _period(text: str) -> bool:
+    days = [_day(part) for part in text.split(" to ")]
+    first, last = days[0], days[-1]
+    return len(days) <= 2 and first is not None and last is not None and first <= last
 
 
 def _lesson(root: Path, source: str, lesson: str) -> list[str]:
@@ -188,10 +214,23 @@ def _files(folder: Path, patterns: list[str]) -> list[str]:
     problems: list[str] = []
     formats: set[str] = set()
     for pattern in patterns:
-        if pattern.startswith("/") or ".." in PurePosixPath(pattern).parts:
-            problems.append(f"`files` names {pattern!r}: name it relative to the table's folder")
+        parts = PurePosixPath(pattern).parts
+        if pattern.startswith("/") or ".." in parts or not parts or parts == (".",):
+            problems.append(
+                f"`files` names {pattern!r}: name the files, relative to the table's folder"
+            )
             continue
-        found = [p for p in folder.glob(pattern) if p.is_file() and p.name != "README.md"]
+        try:
+            matched = list(folder.glob(pattern))
+        except ValueError:
+            matched = []
+        found = [
+            p
+            for p in matched
+            if p.is_file()
+            and p.name != "README.md"
+            and not any(part.startswith(".") for part in p.relative_to(folder).parts)
+        ]
         if not found:
             problems.append(f"`files` names {pattern!r}, and no file in the folder matches it")
         formats |= {p.suffix.lower() for p in found}
@@ -284,56 +323,82 @@ def _block(head: str, lines: list[str]) -> str:
 
 
 def _place(text: str | None, block: str) -> str | None:
-    """`text` with `block` where its generated list is, or added at its end; None when the
-    marker lines are not one of each, in order."""
+    """`text` with `block` where its generated list is, or added at its end, every other
+    byte as it was; None when the marker lines are not one of each, in order."""
     if not text or not text.strip():
         return block + "\n"
-    lines = text.splitlines()
+    nl = "\r\n" if "\r\n" in text else "\n"
+    block = block.replace("\n", nl)
+    lines = text.splitlines(keepends=True)
     begins = [i for i, line in enumerate(lines) if line.strip() == BEGIN]
     ends = [i for i, line in enumerate(lines) if line.strip() == END]
     if not begins and not ends:
-        return text.rstrip() + "\n\n" + block + "\n"
+        return text + ("" if text.endswith(nl) else nl) + nl + block + nl
     if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
         return None
-    return "\n".join([*lines[: begins[0]], block, *lines[ends[0] + 1 :]]) + "\n"
+    return "".join(lines[: begins[0]]) + block + nl + "".join(lines[ends[0] + 1 :])
 
 
 def _read(path: Path) -> str | None:
-    return path.read_text(errors="replace") if path.is_file() else None
+    """The file's text as it is on disk, line endings kept; None when there is no file.
+    A file that is not UTF-8 raises UnicodeDecodeError: it is never decoded and written
+    back, which would lose what did not decode."""
+    if not path.is_file():
+        return None
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
 
 
-def lists(root: Path, tables: list[Table]) -> tuple[dict[Path, str], list[str]]:
-    """What each README.md that holds a list should say, and what stops one being written."""
+Change = tuple[str | None, str]  # a README.md's text now (None: no file), and what it should be
+
+
+def _change(root: Path, path: Path, block: str, problems: list[str]) -> Change | None:
+    rel = path.relative_to(root).as_posix()
+    try:
+        now = _read(path)
+    except UnicodeDecodeError:
+        problems.append(f"{rel}: not UTF-8 text, so it is left as it is; save it as UTF-8")
+        return None
+    text = _place(now, block)
+    if text is None:
+        problems.append(
+            f"{rel}: its marker lines are not one of each in order, so it is left as it is; "
+            f"keep one {BEGIN!r} and one {END!r} after it, or neither"
+        )
+        return None
+    return now, text
+
+
+def lists(root: Path, tables: list[Table]) -> tuple[dict[Path, Change], list[str]]:
+    """Each README.md that holds a list, as it is and as the cards say it should be, and
+    why any other is left as it is."""
     sources: dict[str, list[Table]] = {}
     for table in sorted(tables, key=lambda t: t.path):
         sources.setdefault(table.source, []).append(table)
-    wanted: dict[Path, str | None] = {}
+    problems: list[str] = []
+    wanted: dict[Path, Change] = {}
     for source, own in sources.items():
         path = root / "data" / source / "README.md"
-        wanted[path] = _place(
-            _read(path), _block(HEAD_SOURCE.format(source=source), [_line(t) for t in own])
-        )
+        block = _block(HEAD_SOURCE.format(source=source), [_line(t) for t in own])
+        if change := _change(root, path, block, problems):
+            wanted[path] = change
     top = root / "README.md"
     every = [_line(t) for t in sorted(tables, key=lambda t: t.path)]
-    text = _place(_read(top), _block(HEAD, every))
+    change = _change(root, top, _block(HEAD, every), problems)
     limit = config.DATA_README_CHARS
-    problems = []
-    if text and len(text.strip()) > limit:
+    if change and len(change[1].strip()) > limit:
         by_source = [f"- `data/{s}/`: {_count(len(own), 'table')}" for s, own in sources.items()]
-        text = _place(_read(top), _block(HEAD_SOURCES, by_source))
-        if text and len(text.strip()) > limit:
+        change = _change(root, top, _block(HEAD_SOURCES, by_source), problems)
+        if change and len(change[1].strip()) > limit:
             problems.append(
-                f"README.md: {len(text.strip()):,} characters with only the sources listed, and agents "
-                f"are given the first {limit:,}: shorten the text around the list"
+                f"README.md: {len(change[1].strip()):,} characters with only the sources listed, "
+                f"and agents are given the first {limit:,}, so it is left as it is: shorten the "
+                "text around the list"
             )
-    wanted[top] = text
-    for path, want in wanted.items():
-        if want is None:
-            problems.append(
-                f"{path.relative_to(root).as_posix()}: its marker lines are not one of each in order; "
-                f"keep one {BEGIN!r} and one {END!r} after it, or neither"
-            )
-    return {p: t for p, t in wanted.items() if t is not None}, problems
+            change = None
+    if change:
+        wanted[top] = change
+    return wanted, problems
 
 
 def check(root: Path) -> list[str]:
@@ -345,36 +410,50 @@ def check(root: Path) -> list[str]:
     return problems + [
         f"{path.relative_to(root).as_posix()}: its list of tables is not what the cards say; "
         f"`{COMMAND} {root}` writes it"
-        for path, text in wanted.items()
-        if _read(path) != text
+        for path, (now, text) in wanted.items()
+        if now != text
     ]
 
 
 def _write(path: Path, text: str) -> None:
-    """Whole or not at all: a cut-off README would be given to every agent."""
-    tmp = path.with_name(f".{path.name}.writing")
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    """Whole or not at all, into the file a symlink names, keeping the file's mode."""
+    target = path.resolve()
+    tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.writing")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        if target.exists():
+            os.chmod(tmp, target.stat().st_mode & 0o7777)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
-def write(root: Path, out: Callable[[str], None] = print) -> list[str]:
+def write(
+    root: Path, never_resume: tuple[str, ...] = (), out: Callable[[str], None] = print
+) -> list[str]:
     """Write every list that is out of date, once every card passes; what is still wrong."""
     tables, problems = survey(root)
     if problems:
         return problems + ["Nothing was written: the lists are written once every card passes."]
     wanted, problems = lists(root, tables)
-    for path, text in wanted.items():
-        if _read(path) != text:
+    top = wanted.get(root / "README.md")
+    if top and top[0] != top[1] and (held := library_runs.held(root, never_resume)):
+        return [*problems, held]
+    for path, (now, text) in wanted.items():
+        if now != text:
             _write(path, text)
             out(f"wrote {path.relative_to(root).as_posix()}")
     return problems
 
 
-def main(folder: str, write_lists: bool) -> int:
+def main(folder: str, write_lists: bool, never_resume: tuple[str, ...] = ()) -> int:
     root = Path(folder).resolve()
     if not root.is_dir():
         raise SystemExit(f"{folder} is not a folder")
-    problems = write(root) if write_lists else check(root)
+    problems = write(root, never_resume) if write_lists else check(root)
     for problem in problems:
         print(problem)
     if problems:

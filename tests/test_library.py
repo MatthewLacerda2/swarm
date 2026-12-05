@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -44,11 +46,19 @@ def edit(card: str, field: str, value: str | None) -> str:
     return "\n".join(lines) + "\n"
 
 
+@pytest.fixture(autouse=True)
+def runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """This machine's runs, none at first: a test never reads the real ones."""
+    monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
+    return tmp_path / "runs"
+
+
 @pytest.fixture
 def lib(tmp_path: Path) -> Path:
-    table(tmp_path, "data/novo-caged/monthly-by-occupation")
-    (tmp_path / "README.md").write_text("# My library\n\nWhat it is for.\n")
-    return tmp_path
+    root = tmp_path / "library"
+    table(root, "data/novo-caged/monthly-by-occupation")
+    (root / "README.md").write_text("# My library\n\nWhat it is for.\n")
+    return root
 
 
 def problems_of(root: Path) -> str:
@@ -94,8 +104,12 @@ def test_the_list_is_replaced_in_place_and_the_prose_around_it_kept(lib: Path):
             edit(CARD, "source", "[Novo CAGED, PNAD]"),
             "a table built from several goes in data/derived/",
         ),
-        (edit(CARD, "row", "[a, b]"), "`row` is one line of text, not a list"),
         ("Just prose.\n", "does not open with a card"),
+        (edit(CARD, "period", "2021-13"), "`period` is '2021-13'"),
+        (edit(CARD, "period", "2021-02-30"), "`period` is '2021-02-30'"),
+        (edit(CARD, "period", "2026-09 to 2021-01"), "the first not after the second"),
+        (edit(CARD, "period", "0000"), "`period` is '0000'"),
+        (edit(CARD, "files", "."), "`files` names '.': name the files"),
     ],
 )
 def test_a_broken_card_is_named_with_what_to_do(tmp_path: Path, card: str, said: str):
@@ -212,9 +226,11 @@ def test_a_list_too_long_for_agents_lists_sources(lib: Path, monkeypatch: pytest
 def test_a_readme_too_long_even_with_sources_only_is_a_problem(
     lib: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    before = (lib / "README.md").read_text()
     monkeypatch.setattr(config, "DATA_README_CHARS", 100)
     problems = library.write(lib, out=lambda _: None)
-    assert problems and "shorten the text around the list" in problems[0]
+    assert problems and "so it is left as it is: shorten the text around the list" in problems[0]
+    assert (lib / "README.md").read_text() == before
 
 
 def test_the_command_exits_1_on_a_problem_and_0_when_clean(
@@ -226,3 +242,77 @@ def test_the_command_exits_1_on_a_problem_and_0_when_clean(
     assert "wrote README.md" in capsys.readouterr().out
     assert main(["library", "check", str(lib)]) == 0
     assert "library: 1 table from 1 source;" in capsys.readouterr().out
+
+
+def test_a_card_reads_lists_with_or_without_brackets_and_text_with_them(tmp_path: Path):
+    card = edit(edit(CARD, "columns", "period, cbo2"), "checked", "[see the note below]")
+    table(tmp_path, "data/novo-caged/monthly", "\ufeff" + card)
+    tables, problems = library.survey(tmp_path)
+    assert problems == []
+    assert tables[0].card["columns"] == ["period", "cbo2"]
+    assert tables[0].card["checked"] == "[see the note below]"
+
+
+def test_hidden_files_are_not_part_of_a_table(tmp_path: Path):
+    files = ("year=2021/part.parquet", "year=2021/.part.parquet.crc")
+    table(tmp_path, "data/novo-caged/monthly", edit(CARD, "files", "year=*/*"), files)
+    assert "monthly/README.md" not in problems_of(tmp_path)
+
+
+def test_a_readme_not_in_utf8_is_left_as_it_is(lib: Path):
+    latin = "# Biblioteca\n\nDados de admissão e demissão.\n".encode("latin-1")
+    (lib / "README.md").write_bytes(latin)
+    problems = library.write(lib, out=lambda _: None)
+    assert problems == ["README.md: not UTF-8 text, so it is left as it is; save it as UTF-8"]
+    assert (lib / "README.md").read_bytes() == latin
+
+
+def test_writing_keeps_line_endings_mode_and_the_file_a_symlink_names(lib: Path):
+    real = lib / "notes" / "library-readme.md"
+    real.parent.mkdir()
+    real.write_bytes(b"# Mine\r\n\r\nProse.\r\n")
+    real.chmod(0o600)
+    (lib / "README.md").unlink()
+    (lib / "README.md").symlink_to(real)
+    assert library.write(lib, out=lambda _: None) == []
+    assert (lib / "README.md").is_symlink()
+    text = real.read_bytes()
+    assert text.startswith(b"# Mine\r\n\r\nProse.\r\n\r\n" + library.BEGIN.encode() + b"\r\n")
+    assert b"\n" not in text.replace(b"\r\n", b"")
+    assert real.stat().st_mode & 0o777 == 0o600
+    assert library.check(lib) == []
+
+
+def run_db(runs: Path, run: str, data_dir: Path, status: str) -> None:
+    (runs / run).mkdir(parents=True)
+    conn = sqlite3.connect(runs / run / "run.db")
+    conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    config_value = json.dumps({"run_id": run, "data_dir": str(data_dir)})
+    conn.executemany(
+        "INSERT INTO meta VALUES (?, ?)", [("config", config_value), ("status", json.dumps(status))]
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_the_readme_of_a_library_a_run_can_still_resume_with_is_not_changed(lib: Path, runs: Path):
+    run_db(runs, "done-1", lib, "done")
+    run_db(runs, "other-1", lib.parent, "paused")
+    run_db(runs, "paused-1", lib, "paused")
+    before = (lib / "README.md").read_text()
+    problems = library.write(lib, out=lambda _: None)
+    assert len(problems) == 1
+    assert "paused-1 (paused)" in problems[0] and "--never-resume paused-1" in problems[0]
+    assert "done-1" not in problems[0] and "other-1" not in problems[0]
+    assert (lib / "README.md").read_text() == before
+    assert not (lib / "data/novo-caged/README.md").exists()
+    assert library.write(lib, ("paused-1",), out=lambda _: None) == []
+    assert library.BEGIN in (lib / "README.md").read_text()
+
+
+def test_a_run_whose_database_cannot_be_read_holds_the_readme(lib: Path, runs: Path):
+    (runs / "cut-1").mkdir(parents=True)
+    (runs / "cut-1" / "run.db").write_bytes(b"not a database, cut off by a power cut")
+    problems = library.write(lib, out=lambda _: None)
+    assert "cut-1 (its run.db can't be read)" in problems[-1]
+    assert main(["library", "check", "--write", "--never-resume", "cut-1", str(lib)]) == 0

@@ -80,13 +80,15 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     ),
     # The system prompt, the tools and the assignments every agent is given,
     # and the head of a data library's generated list of tables, which every
-    # agent of a run given that library reads in its system prompt.
+    # agent of a run given that library reads in its system prompt, with what
+    # keeps that list from changing under a run that can still resume.
     "what agents are told": (
         "taskswarm/prompts/**",
         "taskswarm/prompts.py",
         "taskswarm/assignments.py",
         "taskswarm/tools.py",
         "taskswarm/library.py",
+        "taskswarm/library_runs.py",
     ),
     # The workflows and the protection on `main`, the task runner, the
     # repository tools (a gate of their own), the hooks, the project file that
