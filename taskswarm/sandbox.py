@@ -1,11 +1,22 @@
-"""One sandbox per agent: systemd-run (limits) -> pasta (network) -> bwrap.
+"""An agent's sandbox while it runs: one persistent bash, started, given commands, stopped.
 
-What an agent's sandbox is given (its folders, its environment, its limits) is
-`agent_spec`. How a spec becomes a confined process (the mounts, the namespaces, the
-limits, the egress filter) is in confinement.py.
+`Sandbox` starts the confined process that `confinement.full_command` builds from a
+`SandboxSpec` (how it is confined is confinement.py's), then runs every command in that
+one bash, so cd, variables and functions carry over; a command's stdin is /dev/null, so
+it can't eat the protocol stream. Output comes back through the pipe, up to a marker
+unique to the command; past MAX_CAPTURE bytes only the head and a rolling tail of
+TAIL_KEEP bytes are kept. A command past its timeout, or whose output ends because the
+sandbox died, kills the whole systemd scope. A sandbox found dead before a command or on
+a broken pipe is only reported (`sandbox_died`); `close` is what cleans it up.
 
-Commands run in one persistent bash. The orchestrator never reads or writes paths
-inside agent folders while handling output; output comes back through the pipe.
+`agent_spec` is what an agent's sandbox is given: everyone's folders, the store, the
+channels, the deliverable and saved outputs read-only, its own folder read-write, the
+user's `--data` folder read-only, and two things from the host read-only: the agents'
+commands (`config.AGENT_BIN`) at /task/bin and, when it exists, uv from the user's home
+(`config.UV_BINARY`) at /task/tools/uv. Its environment is `agent_env`'s, fixed; its
+limits and `block_lan` come from `RunConfig`.
+
+The orchestrator never reads or writes paths inside agent folders while handling output.
 """
 
 from __future__ import annotations

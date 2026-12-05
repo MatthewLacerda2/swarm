@@ -1,17 +1,24 @@
-"""Calls to Claude: caching, compaction, cost accounting and the budget.
+"""Calls to Claude: the request, what it cost, and the budget it is paid from.
 
-Context limit (the API bills a whole request at 5x above 100k prompt tokens):
-  - after every call we estimate the next prompt (last prompt + output + new tool
-    results). At >= compaction_trigger (85k) the orchestrator sends an on-demand
-    compaction request (beta compact-2026-09-04) before sampling again. The last
-    sampled prompt was below the trigger, so the compaction request stays below
-    100k: 85k + max_tokens (12k) + capped tool output (~1.5k).
-  - if an estimate is ever above refuse_above (99k), nothing is sent and the
-    agent is stopped.
+Cost: `usage_from_dict` prices a response from its usage, compaction iterations
+included, at the prices in `config.MODELS`. Before a call, `Budget.reserve` holds its
+worst case for the estimated prompt (`worst_case_cost`), so parallel agents can't push
+spending past the hard stop unless a prompt is larger than its estimate;
+`Budget.settle` then books what it really cost.
+
+Context: the agent's loop (agent.py) estimates the next prompt after every call (last
+prompt + output + new tool results). At `compaction_trigger` it sends an on-demand
+compaction request (`compact`, beta compact-2026-09-04) before sampling again. Above
+`refuse_above` nothing is sent, a compaction request included, and the agent is
+stopped. The estimate is what is compared, never the real prompt (about 3 characters a
+token, `estimate_tokens`). The defaults set `refuse_above` 1k under
+`Prices.long_prompt`, above which a model with a long-prompt multiplier bills the whole
+request at that multiple, so a prompt larger than its estimate can still cross it.
 
 Caching: tools + system are identical for every agent of a run, whatever its role,
-with an explicit 1h breakpoint at the end of the system; top-level automatic caching
-(1h) covers each agent's growing history.
+with an explicit breakpoint at the end of the system; top-level automatic caching
+covers each agent's growing history. Both are kept for an hour, or five minutes for
+the planner (`Run.call_settings`).
 """
 
 from __future__ import annotations
@@ -70,7 +77,7 @@ def _cache_split(u: dict) -> tuple[int, int]:
         return cc.get("ephemeral_5m_input_tokens", 0) or 0, cc.get(
             "ephemeral_1h_input_tokens", 0
         ) or 0
-    return 0, total  # we only ever ask for 1h; price conservatively
+    return 0, total  # no breakdown: price it all as 1-hour writes, the dearer
 
 
 def usage_from_dict(u: dict, prices: config.Prices) -> CallUsage:

@@ -1,16 +1,24 @@
-"""How a sandbox is confined: the systemd-run (limits) -> pasta (network) -> bwrap command
-line built from a SandboxSpec.
+"""How a sandbox is confined: the systemd-run (limits) -> pasta (network) -> bwrap
+(mounts, namespaces) command line built from a `SandboxSpec`.
 
-The agent sees the system directories read-only, its own folder read-write, and the
-run's shared state under /task. /home, /mnt, /media, /run and /tmp are replaced by
-empty or private mounts, so the user's personal files and every credential in their
-home directory are invisible.
+Limits: each sandbox is a systemd scope in task-swarm.slice, with its memory (no swap),
+its tasks and its CPU capped.
 
-Network: pasta gives the sandbox its own network namespace. Loopback inside it only
-reaches the host port forwarded with -T (SearXNG). With block_lan (the default), an
-nftables table loaded inside that namespace before bwrap starts rejects private and
-link-local destinations (LAN, VPN peers, Docker bridges, the host's own addresses),
-except the DNS servers in /etc/resolv.conf.
+Mounts: the system directories are bound read-only, and /proc, /dev, /run and /tmp are
+the sandbox's own. /home, /mnt and /media are empty, so the user's personal files and
+every credential in their home directory are invisible. /task is a read-only tmpfs that
+holds only the spec's binds, each read-only unless it is marked writable. bwrap drops
+every capability and replaces the environment with the spec's.
+
+Network: pasta gives the sandbox its own network namespace. Loopback inside it reaches
+one host port only, forwarded with -T: the sandbox's SEARXNG_PORT leads to the spec's
+`search_port`. In a run that is the port of the run's search gate (searches.py), set by
+the orchestrator before any agent starts; a spec built without it (the default, as in
+the tests) leads straight to SearXNG, and its searches are not counted. With block_lan
+(on by default in `RunConfig`), an nftables table loaded inside that namespace before
+bwrap starts rejects private and link-local destinations (LAN, VPN peers, Docker
+bridges, the host's own addresses), except the DNS servers in /etc/resolv.conf. A spec
+without network gets no pasta and an unshared network.
 
 A change here changes what every sandbox is allowed: it comes with an escape test
 (tests/test_sandbox_escape.py).

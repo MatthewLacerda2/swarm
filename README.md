@@ -126,7 +126,9 @@ Under it, reused from [swarm](https://github.com/MatthewLacerda2/swarm):
 - **Sandbox** (`systemd-run` + `pasta` + `bwrap`): every agent has a terminal with
   internet access, sees the system read-only, and can write only in its own folder.
   The user's home and other drives are not mounted at all.
-  `tests/test_sandbox_escape.py` tries to get out in 55 ways; all must fail.
+  `tests/test_sandbox_escape.py` tries every way out it knows (writing outside the
+  folder, reading the user's home, reaching the LAN or other host ports, gaining
+  privileges, outliving a timeout); all must fail.
 - **Budget:** every model call reserves its worst-case cost first, so parallel agents
   can't overspend. At the run budget no new task starts and the lead is asked to
   deliver; at the hard stop (1.2 x) the run pauses and can be resumed with more.
