@@ -29,7 +29,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .observations import Group
+from .observations import Group, counted
 
 TYPES = ("string", "integer", "number", "boolean", "date", "url")
 # Used with fullmatch: `$` also matches before a final newline, so "2021-06-30\n" would pass.
@@ -325,7 +325,7 @@ class StoreSchema:
             return "The store has no collections."
         lines = []
         for name, c in self.schema.items():
-            head = f"- `{name}` ({self.counts[name]} records)"
+            head = f"- `{name}` ({counted(self.counts[name], self.keys.get(name))})"
             if c.get("derived"):
                 head += ", derived"
             if c.get("key"):

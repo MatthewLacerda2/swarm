@@ -8,7 +8,7 @@ import json
 
 from conftest import COLLECTIONS, GOAL, FakeLLM, lead_script, record, task, worker
 
-from taskswarm import config, handlers, orchestrator, readme
+from taskswarm import config, handlers, orchestrator, prompts, readme
 from taskswarm import run as runmod
 from taskswarm.store import Store
 
@@ -59,8 +59,14 @@ def test_the_same_source_read_again_is_one_record_with_the_later_retrieved(tmp_p
     )
     [one] = lines(store)
     assert (one["retrieved"], one["_by"], one["_id"]) == ("2026-11-20", "t1", 1)
-    # an earlier reading changes nothing, and the later date survives a restart
+    # a change like any other: stamped with who read it again, and logged with that task
+    assert one["_edited_by"] == "t2" and store.changes == 1
+    [log] = [json.loads(x) for x in (store.root / "changes.jsonl").read_text().splitlines()]
+    assert (log["by"], log["task"], log["ids"], log["fields"]) == ("t2", "t2", [1], ["retrieved"])
+    # an earlier reading changes nothing, nor does the page with a fragment or a final `/`
     store.write("companies", [acme(A, retrieved="2026-10-01")], "t2", "t2")
+    res = store.write("companies", [acme(A + "/#top"), acme(A + "/")], "t3", "t3")
+    assert (res.accepted, res.duplicates, store.changes) == (0, 2, 1)
     again = Store(tmp_path / "store")
     assert lines(again)[0]["retrieved"] == "2026-11-20"
     assert again.write("companies", [acme(A, retrieved="2026-11-02")], "t2", "t2").duplicates == 1
@@ -76,11 +82,15 @@ def test_a_correction_keeps_the_records_of_a_key_in_agreement(tmp_path):
 
     res = update("the news got it wrong", ids=[2], new_values={"employees": 13})
     assert res.changed == 0 and res.problems == [
-        "record 2: record 1 has the key acme with other values. The records of one key are one "
-        "value read at different sources, so they must agree: change them together, or delete the wrong one"
+        "record 2: record 1 (task `t1`) has the key acme with other values. The records of one key "
+        "are one value read at different sources, so they must agree: change them together, or "
+        "delete the wrong one"
     ]
     res = update("both pages were read again", ids=[2], new_values={"source": A})
-    assert res.problems == ["record 2: record 1 has the key acme from the same source"]
+    assert res.problems == [
+        "record 2: record 1 (task `t1`) has the key acme from the same source, and one source is "
+        "one record: delete one of them"
+    ]
     assert (
         update("both say 13 now", where={"name": "acme"}, new_values={"employees": 13}).changed == 2
     )
@@ -155,3 +165,53 @@ async def test_a_reviewer_is_shown_every_source_behind_a_value(make_run):
         run, "lead", False, "store_write", {"collection": "companies", "records": [acme(C)]}
     )
     assert "confirm a stored record" in text
+
+
+def test_a_refusal_names_who_holds_the_other_records_and_what_to_do(tmp_path):
+    """Once t2 confirmed t1's record, t1 alone can't correct it: it is told whose the other
+    record is and who can change both. A derived record has no source to tell apart."""
+    store = make(tmp_path)
+    store.write("companies", [acme(A)], "t1", "t1")
+    store.write("companies", [acme(B)], "t2", "t2")
+    res = store.change(
+        "companies",
+        "t1",
+        lambda r: r["_by"] == "t1",
+        "12 is wrong",
+        ids=[1],
+        new_values={"employees": 3},
+    )
+    assert "record 1: record 2 (task `t2`) has the key acme with other values" in res.problems[0]
+    assert "changed by that task, by the owner of that task, or by `lead`" in res.problems[1]
+    regions = {
+        "regions": {
+            "derived": True,
+            "key": ["region"],
+            "fields": {
+                "region": {"type": "string", "required": True},
+                "total": {"type": "integer"},
+            },
+        }
+    }
+    store.merge(regions)
+    store.write(
+        "regions", [{"region": "north", "total": 4}, {"region": "south", "total": 4}], "lead", None
+    )
+    res = store.change(
+        "regions", "lead", lambda r: True, "same region", ids=[2], new_values={"region": "north"}
+    )
+    assert res.problems == [
+        "record 2: record 1 (task `lead`) has the key north with the same values. Without a source, "
+        "a key is one record: delete one of them"
+    ]
+
+
+def test_counts_say_how_many_keys_the_records_are(tmp_path):
+    """A confirmation is a record of its own: the store's description, read by every agent,
+    and the run's README say how many values the records hold."""
+    store = make(tmp_path)
+    store.write("companies", [acme(A), acme(B), acme(C), record("Bolt")], "t1", "t1")
+    assert "`companies` (4 records of 2 keys)" in store.describe()
+    assert "A count or a total takes one record per key." in prompts.system_prompt(
+        config.RunConfig(run_id="x")
+    )

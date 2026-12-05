@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+from .observations import counted
 from .run import Run
 from .schema import UNIVERSAL
 
@@ -67,7 +68,8 @@ def render(run: Run) -> str:
     if deliverable:
         where.append(f"| `deliverable/{deliverable['file']}` | The result the lead handed in |")
     where += [
-        f"| `store/{name}.jsonl` | {n:,} records: {run.store.schema[name].get('description') or name} |"
+        f"| `store/{name}.jsonl` | {counted(n, run.store.keys.get(name))}: "
+        f"{run.store.schema[name].get('description') or name} |"
         for name, n in run.store.counts.items()
     ]
     if run.store.schema:

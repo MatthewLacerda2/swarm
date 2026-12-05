@@ -13,7 +13,7 @@ what it does and how to run it.
 - `taskswarm/agent.py`: one agent's loop of model calls and tools. `terminal.py`: its
   bash tool and its sandbox's lifetime. `outcome.py`: how an assignment ends.
 - `taskswarm/plan.py`: the gates on the plan. `taskswarm/store.py`, `schema.py`: the
-  store, and the gates a record passes.
+  store, a record's gates. `observations.py`: one key's records. `corrections.py`: changes.
 - `taskswarm/channels.py`: channels, where agents post tips for each other.
 - `taskswarm/tools.py`: the tools every agent has. `handlers.py`, `hand_in.py`,
   `store_tools.py`: what each does, and who may do it.
@@ -99,7 +99,8 @@ what it does and how to run it.
 - **The store is corrected in the store.** A wrong record is updated or deleted
   (`Store.change`), never left in place with the right version kept in a file. Who
   may change a record follows who owns the task that wrote it; every change is
-  all-or-nothing, passes the write gates, and is logged without the old content.
+  all-or-nothing, passes the write gates, leaves the records of one key in agreement,
+  and is logged without the old content.
 - **A plan the user gives passes the same gates as one an agent sets** (`plan.give`),
   and no planner is called for it.
 - **A channel post is a tip: it wakes nobody and changes no task.** Posts ride along

@@ -31,6 +31,8 @@ from .corrections import MAX_REASONS, StoreCorrections
 from .observations import STAMPS, Group, digest, key, now, source
 from .schema import StoreSchema, record_problem
 
+REREAD = "read again at its source, later: the record keeps the later `retrieved`"
+
 
 @dataclass
 class WriteResult:
@@ -55,12 +57,12 @@ class WriteResult:
         if self.duplicates:
             lines.append(
                 "Already there: the same key and values from the same source. One source read twice is one "
-                "record, which keeps the later `retrieved`."
+                "record, which keeps the later `retrieved` (a change, logged in /task/store/changes.jsonl)."
             )
         if self.conflicts:
             lines.append(
                 "A conflict is a record with the same key as a stored one and different values. The stored "
-                "one was kept and both were logged in /task/store/signals.jsonl. If the stored one is the "
+                "one was kept, and the new one was written to /task/store/signals.jsonl instead. If the stored one is the "
                 "wrong one, correct it with `store_update`; otherwise say so in your report."
             )
         if self.rejected:
@@ -216,14 +218,30 @@ class Store(StoreSchema, StoreCorrections):
                         group.add(stamped)
                     self.counts[collection] += 1
                     res.accepted += 1
-            if later:
+            if (
+                later
+            ):  # a change like any other: stamped, and logged with the task that read it again
+                edited = {"_edited_by": agent, "_edited_at": stamp}
                 self._rewrite(
                     collection,
                     (
-                        r | {"retrieved": later[r["_id"]]} if r.get("_id") in later else r
+                        r | {"retrieved": later[r["_id"]]} | edited if r.get("_id") in later else r
                         for r in self._records(collection)
                     ),
                 )
+                with (self.root / "changes.jsonl").open("a") as log:
+                    entry = {
+                        "at": stamp,
+                        "by": agent,
+                        "task": task,
+                        "collection": collection,
+                        "action": "update",
+                        "ids": sorted(later),
+                        "reason": REREAD,
+                        "fields": ["retrieved"],
+                    }
+                    log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                self.changes += 1
         return res
 
     # --- reads -----------------------------------------------------------------------

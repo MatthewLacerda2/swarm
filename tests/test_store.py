@@ -245,12 +245,12 @@ def test_an_update_is_checked_like_a_new_record_and_is_all_or_nothing(tmp_path):
     refused("record 1: `name` is required", ids=[1], new_values={"name": None})
     refused("record 1: `source` is required", ids=[1], new_values={"source": None})
     refused(
-        "record 1: record 2 has the key bolt with other values",
+        "record 1: record 2 (task `t1`) has the key bolt with other values",
         ids=[1],
         new_values={"name": "Bolt"},
     )
     refused(
-        "record 2: record 1 has the key same with other values",
+        "record 2: record 1 (task `t1`) has the key same with other values",
         where={"_task": "t1"},
         new_values={"name": "Same"},
     )
