@@ -199,21 +199,30 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _at(t: float, since: float | None = None) -> str:
+    """When a search was logged, in UTC to the minute like the rest of the README; only the
+    time when it is the same day as `since`."""
+    at = dt.datetime.fromtimestamp(t, dt.UTC)
+    same_day = since is not None and dt.datetime.fromtimestamp(since, dt.UTC).date() == at.date()
+    return at.strftime("%H:%M" if same_day else "%Y-%m-%d %H:%M")
+
+
 def _searches(run: Run) -> str:
-    """Every web search the gate logged, which ones were not answered and which were refused
-    at the run's limit: so "searched and found nothing", "never searched", "the engines were
-    blocked" and "wanted to and could not" read differently. The same search not answered
-    several times in a row (an agent retrying blocked engines) is one line. The gate logs
-    only the first refusals (searches.REFUSALS_LOGGED) and counts them all, so the list says
-    when it shows fewer than were refused. A run saved before refusals were logged (December
-    2026) has none, and its section claims none: their count is given only when there is one."""
+    """Every web search the gate logged, when, which ones were not answered and which were
+    refused at the run's limit: so "searched and found nothing", "never searched", "the
+    engines were blocked" and "wanted to and could not" read differently. The same search not
+    answered several times in a row (an agent retrying blocked engines) is one line, with the
+    first and the last time. The gate logs only the first refusals (searches.REFUSALS_LOGGED)
+    and counts them all, so the list says when it shows fewer than were refused. A run saved
+    before refusals were logged (December 2026) has none, and its section claims none: their
+    count is given only when there is one."""
     rows = run.db.all(
-        "SELECT kind, detail FROM events"
+        "SELECT kind, detail, created FROM events"
         " WHERE kind IN ('search', 'search_unanswered', 'search_refused') ORDER BY id"
     )
     if not rows:
         return "## Web searches\n\nNo web search was logged."
-    lines: list[tuple[str, int]] = []  # (the line, how many times in a row)
+    lines: list[list] = []  # [the line, how many times in a row, first time, last time]
     unanswered = refused = 0
     for r in rows:
         d = json.loads(r["detail"])
@@ -228,16 +237,20 @@ def _searches(run: Run) -> str:
             refused += 1
             text += ": **refused**, the limit was reached when it was asked"
         if lines and r["kind"] == "search_unanswered" and lines[-1][0] == text:
-            lines[-1] = (text, lines[-1][1] + 1)
+            lines[-1][1] += 1
+            lines[-1][3] = r["created"]
         else:
-            lines.append((text, 1))
+            lines.append([text, 1, r["created"], r["created"]])
     limit = run.cfg.max_searches
     counted = (
-        f"counted against the run's limit of {limit}" if limit else "counted (no limit was set)"
+        f"counted against the run's limit of {limit}" if limit else "counted (no limit is set now)"
     )
     listed = "\n".join(
-        f"{n}. {text}" + (f" ({times} times in a row)" if times > 1 else "")
-        for n, (text, times) in enumerate(lines, 1)
+        f"{n}. {_at(first)}"
+        + (f" to {_at(last, first)}" if _at(last) != _at(first) else "")
+        + f", {text}"
+        + (f" ({times} times in a row)" if times > 1 else "")
+        for n, (text, times, first, last) in enumerate(lines, 1)
     )
     answered = len(rows) - unanswered - refused
     totals = f"{answered} answered, {counted}; {unanswered} not answered and not counted"
@@ -249,13 +262,14 @@ def _searches(run: Run) -> str:
     if refused < total:
         totals += (
             f". {refused} of the {total} refused are listed: the first ones, and a search "
-            "refused again right after itself only once"
+            "refused again, with no search let through in between, only once"
         )
     return (
         "## Web searches\n\nIn the order they were logged, from the `search`, "
-        "`search_unanswered` and `search_refused` events in `run.db`: a search when its answer "
-        f"came back, a refused one when it was asked. {totals}. A search not answered says "
-        "nothing about what is published.\n\n" + listed
+        "`search_unanswered` and `search_refused` events in `run.db` (the total of refused "
+        "searches from its `search_refusals` meta key). Each line starts with when it was "
+        "logged, in UTC: a search when its answer came back, a refused one when it was asked. "
+        f"{totals}. A search not answered says nothing about what is published.\n\n" + listed
     )
 
 

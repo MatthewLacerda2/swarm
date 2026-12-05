@@ -15,7 +15,8 @@ that was answered, or a `search_unanswered` with why (the engines that refused, 
 service's HTTP error, or that it could not be reached), with the page when it is not the
 first. A search refused at the limit never reaches SearXNG and is not counted. It is
 logged as a `search_refused` when it is asked, but only the first REFUSALS_LOGGED of them,
-and not one that repeats the refusal logged before it; every refusal adds to a total in
+and not one that repeats the refusal logged before it with no search let through in
+between; every refusal adds to a total in
 the `search_refusals` meta key. A refused request costs no round trip, so an agent's retry
 loop can send thousands a second until its assignment ends: this way what it adds to the
 database and to the README is bounded, whatever it asks. So the run's README can tell
@@ -119,7 +120,8 @@ class SearchGate:
 
     def _refused(self, logged: dict[str, str]) -> None:
         """A search refused at the limit: counted in the total, and logged while fewer than
-        REFUSALS_LOGGED are and it is not the same as the one logged before it."""
+        REFUSALS_LOGGED are, unless it repeats the refusal logged before it with no search
+        let through in between (`last`, cleared when one is)."""
         with self.db.transaction():  # the event and the total agree after a kill
             seen = self.db.get_meta("search_refusals", {"total": 0, "logged": 0, "last": None})
             seen["total"] += 1
@@ -178,6 +180,8 @@ class SearchGate:
             return 429, _error(f"the run's {self.limit} web searches are used up"), JSON
         # Counted before it is sent, so searches made at the same moment can't pass the limit together.
         self.db.set_meta("searches", used + 1)
+        if (seen := self.db.get_meta("search_refusals")) and seen["last"] is not None:
+            self.db.set_meta("search_refusals", seen | {"last": None})  # a refusal after it is new
         why: str | None
         try:
             status, body, kind = await asyncio.to_thread(_fetch, url.query)
