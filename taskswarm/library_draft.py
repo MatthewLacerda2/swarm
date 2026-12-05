@@ -42,6 +42,7 @@ INSTALL = (
     "`pip install 'task-swarm[parquet]'`."
 )
 LISTED = 3  # up to this many files at the top of the folder are named; more, a pattern
+GLOB = ",[]*?\n"  # what a name in `files` can't hold: the card reads it as a list or a pattern
 TEXT_DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")  # YYYY alone is too often a code
 
 
@@ -79,7 +80,9 @@ class Draft:
             "place": fill("the place it covers"),
             "period": self.period or fill("the period it covers, `<date> to <date>`"),
             "files": files,
-            "columns": f"[{', '.join(self.columns)}]",
+            "columns": f"[{', '.join(self.columns)}]"
+            if all(c.strip() and not set(c) & {",", "\n", "\r"} for c in self.columns)
+            else fill("the columns: a name in the files is empty or holds a comma or a line break"),
             "made_by": fill("who made the table, and when"),
             "checked": fill("how it was checked"),
             "lesson": fill(f"{lesson}, or none"),
@@ -109,7 +112,9 @@ def _files(folder: Path, found: list[Path]) -> list[str]:
     names = [p.relative_to(folder).as_posix() for p in found]
     if any("/" in name for name in names):
         return ["**/*.parquet"]
-    return names if len(names) <= LISTED else ["*.parquet"]
+    if len(names) > LISTED or any(set(name) & set(GLOB) for name in names):
+        return ["*.parquet"]  # a name the card would read as a list or a pattern
+    return names
 
 
 def _day(value: object) -> str | None:

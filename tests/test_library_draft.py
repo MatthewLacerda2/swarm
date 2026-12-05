@@ -290,3 +290,22 @@ def test_one_table_that_fails_never_stops_the_others(
     assert "b-locked/README.md: not written: Permission denied" in out
     assert out.endswith("wrote 1 card; 0 tables already have one; 2 tables not drafted\n")
     assert (root / "data/novo-caged/c-fine/README.md").exists()
+
+
+def test_names_a_card_cannot_hold_are_not_written_as_they_are(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = tmp_path / "library"
+    folder = root / "data/novo-caged/odd"
+    for name in ("a,b.parquet", "x[1].parquet"):
+        parquet(folder / name, period=[date(2021, 1, 1)])
+    assert draft(capsys, "--write", folder)[0] == 0
+    card = (folder / "README.md").read_text()
+    assert "files: *.parquet" in card
+    assert library._files(folder, ["*.parquet"]) == []
+    (folder / "README.md").unlink()
+    parquet(folder / "a,b.parquet", **{"a,b": [1]})
+    (folder / "x[1].parquet").unlink()
+    assert draft(capsys, "--write", folder)[0] == 0
+    columns = library.parse_card((folder / "README.md").read_text())[0]["columns"]
+    assert "<fill in: the columns: a name in the files is empty or holds a comma" in columns[0]
