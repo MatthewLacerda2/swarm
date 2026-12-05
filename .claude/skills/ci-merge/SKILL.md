@@ -117,7 +117,8 @@ is a change here.
 4. **Label it `queue`, once merging is approved.** `CLAUDE.md`, *Pull Requests*, says
    when: in a batch, starting the batch was the approval; in a conversation, the user's
    word; an update of dependencies alone needs neither, short of a change of the
-   `anthropic` version. Its review is still owed where it touches a trigger's path
+   `anthropic` version, which the queue holds for a live check (*Feeding the merge
+   queue*). Its review is still owed where it touches a trigger's path
    (`pyproject.toml`, a workflow). Nobody waits to read the code. A pull request the
    user said to leave alone is not labelled.
 5. **The queue does the rest** (*Feeding the merge queue*, below): it waits for `CI ok`
@@ -160,8 +161,9 @@ spends no tokens.
   `origin/main` requires (`CI ok`) passed on the head commit; the review record names
   that head when a trigger hits (`independent-review`, *Answering the findings*); what
   the pull request closes may be closed; the `regression` verdict on the head was
-  reached for what it closes now (else the job is re-run and waited on); it does not
-  conflict with `main`; and `main` is not red. While that file is missing from
+  reached for what it closes now (else the job is re-run and waited on); a change of
+  the `anthropic` version `uv.lock` resolves has a `Live check` record for the head
+  (*The live check*, below); it does not conflict with `main`; and `main` is not red. While that file is missing from
   `origin/main`, the queue says so and stops, and `make mergeable` answers no.
 - **One watch per clone, in the background**:
   `make queue ARGS=--watch > <scratchpad>/queue.log 2>&1`, and follow the log for
@@ -209,6 +211,20 @@ pass (a push, an edited description, a review record) merges on its own.
   no reading where a test is owed now (push, or mark it draft and ready again, for a run
   that records one); a re-run that still disagrees, or that has not started ten minutes
   after the queue asked for it (re-run the job from its page, or push).
+- **The live check**: the pull request changes the `anthropic` version in `uv.lock`
+  (the head against its merge base with `main`), and no `Live check` record covers its
+  head. The tests run a scripted model, so only a real run says whether the new SDK
+  still works against the API, and a real run is the user's: an agent relays the
+  hand-back and never runs it. Its lines are the command, pasted from any shell in the
+  clone: it makes a worktree of that head, copies the main checkout's
+  `taskswarm/config.local.toml` into it, and runs `make live-check`, which quotes the
+  cost and sends nothing before a `y`. If the run worked, the user comments on the pull
+  request: first line `## Live check`, next line `Checked head: <the full sha>`, then
+  the run's id and what it showed. Only a comment by a person of the repository counts
+  (its owner, a member, a collaborator), so not a bot's. The run's entry goes in the
+  main checkout's `smoke-log.local.md`, and the worktree is removed by hand afterwards
+  (the last line says how). A later push owes a new run, unless it is a clean rebase
+  that left `uv.lock` exactly as the checked head had it. Asked only once CI is green.
 - **`` `main` is red ``** is not a hand-back but a hold: a merge broke `main` (two green
   branches, red together). It is judged per job, since a push run skips `test` when
   the push did not touch what the tests read: a later docs-only merge's green `CI ok`
