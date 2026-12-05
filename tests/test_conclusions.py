@@ -9,7 +9,7 @@ import json
 
 from conftest import COLLECTIONS, GOAL, call, lead_script, task, worker
 
-from taskswarm import orchestrator
+from taskswarm import assignments, orchestrator
 from taskswarm.tools import TOOLS
 
 CLAIM = "most makers sell online"
@@ -69,13 +69,15 @@ async def test_a_claim_and_a_conclusion_are_each_searched_against(make_run):
     assert "make its test a checkpoint whose question names the claim" in system
     assert "a claim. Write it as a question" in json.dumps(TOOLS)
     assert run.db.task("claim")["holds"] == "yes"
-    # once the findings are in, the lead is told to test its conclusions, and finishing waits for that
+    # once the findings are in, the lead is told to test its conclusions; the task it adds runs before the review
     assert "has been tested by a search for evidence against it" in told[0]
     assert "add a task that tries to disprove the conclusions" in system
     lead = "\n".join(fake.seen["lead"])
     assert "Tasks have not started: refute" in lead
     assert fake.calls.index("refute") < fake.calls.index("final.review1")
-    # the final reviewer checks that each conclusion says what was searched against it
+    # the final reviewer checks that each conclusion says what was searched against it, in later rounds too
+    later = assignments.final_again(run, 2, "answer.md", "Fixed.")
+    assert "a conclusion added since your last review that doesn't say what was searched" in later
     assert (
         "says what was searched for against it and what came back" in fake.seen["final.review1"][0]
     )

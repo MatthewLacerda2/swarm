@@ -275,8 +275,9 @@ checking and parallel work.
 
 ## Limits today
 
-- **Checkpoints are tested with a scripted model only.** No real run has used one
-  yet. A checkpoint forces a recorded decision; it cannot force a good one.
+- **A checkpoint forces a recorded decision; it cannot force a good one.** In the
+  first real run with one, its reviewer answered `no` on a fleet estimate, and the
+  lead recorded why and redefined the three tasks built on it before they started.
 - **A reviewer checks a record against its source, not how the source was read.** Two
   runs stored different entry prices for the same product, one from the page's hidden
   structured data and one from the visible page, and both passed review.
