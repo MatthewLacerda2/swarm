@@ -84,6 +84,15 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   shown to the tasks after it and to the final reviewer. Without it a plan is a
   straight line: in one real run an estimate failed its own test and the team built
   two ranked lists on it anyway.
+- **The team tries to disprove what it concludes.** A claim the plan tests is a
+  checkpoint whose question is whether the claim survives a search for evidence
+  against it. A conclusion the findings produce (a cause, a trend, a ranking, that
+  something does not exist) gets a task the lead adds before writing the deliverable,
+  which searches for evidence against it; the deliverable says with each conclusion
+  what was searched for and what came back, and the final reviewer checks that it
+  does. This is guidance, not a gate. In one real run the report read "0% MEI" as a
+  fact about barber shops when it was an artifact of the register, and every review
+  passed it.
 - **A reference figure is a check, never a target.** Workers are told not to scale,
   shift or filter a result until it agrees with a known figure, and reviewers not to
   pass work that did. Planners are told to give such a figure as something to

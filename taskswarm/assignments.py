@@ -297,6 +297,8 @@ def final_first(
         f"(records updated or deleted after they were stored): {run.store.changes}, in changes.jsonl.",
         "Check the deliverable against the store and the sources, not only against itself: a claim in it should "
         "trace to a record or a file. Check too that it is honest about what was not found.",
+        "Check too that each conclusion it draws (anything no single record or source says by itself) says what "
+        "was searched for against it and what came back, and still stands given what came back.",
         "Check too that it answers what the user asked. Where a checkpoint's answer (above) was `no` or `unclear`, "
         "see what the lead did about it: a deliverable that still presents as a result what the checkpoint showed "
         "does not work gets `fail`, however clearly it lists the weakness further down.",
