@@ -15,6 +15,7 @@ opened read-only, which writes nothing a log does not already hold.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
@@ -94,10 +95,27 @@ def held(root: Path, changing: list[Path], never_resume: tuple[str, ...]) -> lis
     return problems
 
 
-def _write(path: Path, text: str) -> None:
+def _link(tmp: Path, target: Path) -> None:
+    """`tmp` becomes `target` only if nothing is at `target`. A hard link refuses anything
+    there, a dangling symlink too, at the moment it is made, where a rename would replace
+    it. On a file system without hard links (exFAT), it is a rename after a look."""
+    try:
+        os.link(tmp, target)
+    except OSError as e:
+        if e.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+        if os.path.lexists(target):
+            raise FileExistsError(errno.EEXIST, "already there", str(target)) from None
+        os.rename(tmp, target)
+        return
+    tmp.unlink()
+
+
+def _write(path: Path, text: str, new: bool = False) -> None:
     """Whole or not at all, into the file a symlink names, keeping the file's mode. A
-    temporary file a power cut left beside it is removed by the next write."""
-    target = path.resolve()
+    temporary file a power cut left beside it is removed by the next write. `new`: only
+    where nothing is, not even a symlink; FileExistsError, and nothing written, otherwise."""
+    target = path if new else path.resolve()
     for stale in target.parent.glob(f".{target.name}.*.writing"):
         stale.unlink(missing_ok=True)
     tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.writing")
@@ -107,9 +125,12 @@ def _write(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        if target.exists():
-            os.chmod(tmp, target.stat().st_mode & 0o7777)
-        os.replace(tmp, target)
+        if new:
+            _link(tmp, target)
+        else:
+            if target.exists():
+                os.chmod(tmp, target.stat().st_mode & 0o7777)
+            os.replace(tmp, target)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

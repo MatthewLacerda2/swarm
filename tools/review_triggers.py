@@ -96,7 +96,8 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     # The system prompt, the tools and the assignments every agent is given,
     # and the head of a data library's generated list of tables, which every
     # agent of a run given that library reads in its system prompt, and what
-    # writes it and keeps it from changing under a run that can still resume.
+    # writes it and keeps it from changing under a run that can still resume;
+    # and what drafts a table's card, whose placeholders the check must refuse.
     "what agents are told": (
         "taskswarm/prompts/**",
         "taskswarm/prompts.py",
@@ -104,6 +105,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "taskswarm/tools.py",
         "taskswarm/library.py",
         "taskswarm/library_write.py",
+        "taskswarm/library_draft.py",
     ),
     # The workflows and the protection on `main`, the task runner, the
     # repository tools (a gate of their own), the hooks, the project file that

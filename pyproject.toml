@@ -10,9 +10,18 @@ dependencies = [
 [project.scripts]
 task-swarm = "taskswarm.__main__:main"
 
+[project.optional-dependencies]
+# `task-swarm library draft` reads a table's Parquet files; nothing else in the tool
+# imports pyarrow, so a run never needs it.
+parquet = [
+    "pyarrow>=22",
+]
+
 [dependency-groups]
 dev = [
     "httpx2>=2.16",
+    # The tests of `library draft` make Parquet files (the `parquet` extra's one package).
+    "pyarrow>=22",
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "ruff==0.17.3",

@@ -3,7 +3,9 @@ that an agent can say "if we have it, it is right here", check one place, and be
 
 `task-swarm library check DIR` lists every way DIR breaks the convention below, and
 fails if there is one. With `--write` it also writes the lists of tables, once every card
-passes. It writes nothing else: it never moves, renames or deletes a file.
+passes. It writes nothing else: it never moves, renames or deletes a file. A run started
+or resumed with `--data` on a library that fails the check prints the first problems and
+starts all the same; a folder with no data/ in it is not a library and is not checked.
 
 Layout (paths are relative to the library, which a run sees at /task/data):
 
@@ -51,6 +53,9 @@ The card is the first lines of a table's README.md, between two `---` lines, one
 - `columns`: the table's columns.
 - `lesson`: `lessons/<source>.md` with the table's own source folder name (any lesson
   for a derived table), or `none`. A lesson it names exists.
+- No value holds `<fill in: ...>`, what `task-swarm library draft` leaves for a person.
+  It drafts a card from a table's Parquet files (`files` and `columns`, and a `period` to
+  confirm when a column holds dates); see `task-swarm library draft --help`.
 
 The list in README.md gives each table one line: its folder, what one row is, its place
 and period. When that would make README.md longer than what agents are given of it
@@ -88,6 +93,7 @@ NO_LESSON = "none"
 BEGIN = "<!-- library: generated from the cards by `task-swarm library check --write` -->"
 END = "<!-- library: end of the generated list -->"
 COMMAND = "task-swarm library check --write"
+TO_FILL = "<fill in:"  # what a drafted card (library_draft.py) leaves for a person to write
 
 # What agents read at the head of each list. A proposal: the user decides the wording.
 HEAD = (
@@ -152,6 +158,8 @@ def parse_card(text: str) -> tuple[Card, list[str]]:
             problems.append(f"the card has no `{field}`")
         elif not value or (isinstance(value, list) and "" in value):
             problems.append(f"`{field}` is empty: say what it is")
+        elif any(TO_FILL in item for item in _as_list(value)):
+            problems.append(f"`{field}` is still the draft's `{TO_FILL} ...>`: say what it is")
     return card, problems
 
 
@@ -232,7 +240,7 @@ def _files(folder: Path, patterns: list[str]) -> list[str]:
             for p in matched
             if p.is_file()
             and p.name != "README.md"
-            and not any(part.startswith(".") for part in p.relative_to(folder).parts)
+            and not any(hidden(part) for part in p.relative_to(folder).parts)
         ]
         if not found:
             problems.append(f"`files` names {pattern!r}, and no file in the folder matches it")
@@ -245,9 +253,14 @@ def _files(folder: Path, patterns: list[str]) -> list[str]:
     return problems
 
 
+def hidden(name: str) -> bool:
+    """A name the check never reads, nor a table's files: a hidden file or folder."""
+    return name.startswith(".")
+
+
 def _entries(folder: Path) -> list[Path]:
     """What a folder holds, hidden files left out, in name order."""
-    return sorted(p for p in folder.iterdir() if not p.name.startswith("."))
+    return sorted(p for p in folder.iterdir() if not hidden(p.name))
 
 
 def _name(rel: str, name: str, what: str) -> list[str]:
@@ -427,3 +440,27 @@ def check(root: Path) -> list[str]:
         for path, (now, text) in wanted.items()
         if now != text
     ]
+
+
+def warning(root: Path, shown: int = 3) -> str | None:
+    """What the user is told before a run given `root` with `--data` starts or resumes, when
+    `root` is a library (it has a data/ folder) that fails the check. None when it passes,
+    and for a folder that is not a library at all. It never stops the run: a stale list
+    costs an agent time, it does not make a run wrong."""
+    if not (root / "data").is_dir():
+        return None
+    try:
+        problems = check(root)
+    except Exception as e:  # a warning never stops a run, whatever the folder holds
+        problems = [f"the check could not finish: {type(e).__name__}: {e}"]
+    if not problems:
+        return None
+    first = f"The first {shown}:" if len(problems) > shown else "In full:"
+    return "\n".join(
+        [
+            f"Warning: the data library {root} fails its check, "
+            f"{count(len(problems), 'problem')}. {first}",
+            *(f"  - {p}" for p in problems[:shown]),
+            f"`task-swarm library check {root}` lists every one. This does not stop the run.",
+        ]
+    )

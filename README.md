@@ -241,7 +241,18 @@ every agent reads:
 uv run task-swarm library check ~/library           # what breaks the convention; changes nothing
 uv run task-swarm library check --write ~/library   # and write the lists, once every card passes
 uv run task-swarm library check --help              # the convention: layout, names, the card's fields
+
+uv run task-swarm library draft ~/library/data/rais/jobs          # a card drafted from the table's Parquet files
+uv run task-swarm library draft --write ~/library data/rais/jobs  # written as that table's README.md
+uv run task-swarm library draft --all --write ~/library           # one for each table without a README.md
 ```
+
+A draft fills in `files` and `columns` from the files and leaves `<fill in: ...>` for the
+rest, which `library check` refuses until you write it; when a column holds dates, the
+`period` placeholder suggests their span, for you to confirm. Drafting reads Parquet with pyarrow, the `parquet` extra
+(`uv sync --extra parquet`; `uv sync` installs it with the development tools anyway). A
+run given a library that fails `library check` prints its first problems before it
+starts, and starts all the same.
 
 ## Working on task-swarm
 

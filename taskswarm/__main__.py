@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
 import logging
 import sys
@@ -41,9 +42,11 @@ def _check_host() -> None:
 
 
 def _execute(run: Run) -> int:
-    from . import orchestrator, readme, status
+    from . import library, orchestrator, readme, status
 
     try:
+        if run.cfg.data_dir and (warning := library.warning(Path(run.cfg.data_dir))):
+            print(warning, flush=True)
         asyncio.run(orchestrator.execute(run))
     except KeyboardInterrupt:
         run.db.set_meta("status", "interrupted")
@@ -186,6 +189,10 @@ def cmd_library(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # A name read off the disk in another encoding (a Latin-1 folder) is printed with
+        # its bytes escaped, never a reason for a command or a run to stop.
+        sys.stdout.reconfigure(errors="backslashreplace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     ap = argparse.ArgumentParser(prog="task-swarm")
@@ -282,6 +289,19 @@ def main(argv: list[str] | None = None) -> int:
         "so its README.md may change. Once per run; it changes nothing in the run",
     )
     p.set_defaults(func=cmd_library)
+    from . import library_draft  # imports no pyarrow until a draft is made
+
+    p = actions.add_parser(
+        "draft",
+        help="draft a table's card from its Parquet files; you fill in the rest",
+        description=library_draft.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("folder", help="a table's folder; with a TABLE or --all, the library")
+    p.add_argument("table", nargs="?", help="data/<source>/<table>, in the library")
+    p.add_argument("--write", action="store_true", help="write it as README.md, where none is")
+    p.add_argument("--all", action="store_true", help="every table of the library without a card")
+    p.set_defaults(func=lambda a: library_draft.main(a.folder, a.table, a.write, a.all))
 
     args = ap.parse_args(argv)
     return args.func(args)
