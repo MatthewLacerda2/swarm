@@ -7,7 +7,7 @@ head file has it and no test of the base's version has its source, dedented:
 no diff is read, so how `git diff` is configured changes nothing, dropping a
 decorator changes its test, and renaming its class does not. The names:
 
-    pytest    node ids, `tests/x.py::TestA::test_b`: one names every case of
+    pytest    node ids, `tests/<file>.py::TestA::test_b`: one names every case of
               a parametrized test
     unittest  the method's qualified name, `A.test_b`, matched against the
               class that defines it, so a test a subclass inherits counts too
