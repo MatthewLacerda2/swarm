@@ -118,6 +118,14 @@ class TheSkill(unittest.TestCase):
     def test_the_skill_points_here(self) -> None:
         self.assertIn("tools/review_triggers.py", self.text)
 
+    def test_no_skill_or_agent_pipes_into_it(self) -> None:
+        # It reads git or `--paths`, never stdin: a piped command is answered
+        # about something else.
+        claude = SKILL.parents[2]
+        for doc in sorted([*claude.glob("skills/*/*.md"), *claude.glob("agents/*.md")]):
+            flat = " ".join(doc.read_text(encoding="utf-8").split())
+            self.assertNotIn("| python3.14 -m tools.review_triggers", flat, doc)
+
 
 class SkillPaths(unittest.TestCase):
     """How the skill is read, on a page made up here, so it is tested before the skill exists."""
