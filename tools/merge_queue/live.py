@@ -22,9 +22,20 @@ nothing, and neither does a bot's.
 
 **It vouches for one commit**, as the independent review's record does
 (`review.py`): a push after it owes a new run, except a rebase that resolved
-nothing (`repo.Clone.covers`), which replays the same lock onto a newer
-`main`. A rebase that touched `uv.lock` gives another tree, and the run is
-owed again.
+nothing (`repo.Clone.covers`) **and** left `uv.lock` exactly as the record's
+head had it. A clean rebase onto a `main` that changed another package in
+the lock (`httpx`, which the SDK talks through) gives a set of packages
+nobody ran against the API, and the run is owed again.
+
+**The command it prints** runs the check in a detached worktree of that head
+beside the main checkout, never in a worktree somebody works in. A new
+worktree lacks the gitignored `*.local.*` files, so the command copies the
+main checkout's `taskswarm/config.local.toml` into it (the API key file and
+the runs root are read from there). It reuses a worktree it made before for
+the same head, so pasting it again after a failed run runs again, and it
+removes nothing: a `runs_root` set relative to where the run starts puts the
+run folder inside it. The lines after it say where the smoke-log entry goes
+and how to remove the worktree once the record is posted.
 
 Like the review's, the record is a process guard, not a permission boundary.
 """
@@ -41,28 +52,32 @@ LOCK = "uv.lock"
 PEOPLE = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HEADING = review.heading("live check")
 CHECKED_HEAD = review.head_line("checked head")
-# What `version` answers for a lock `tomllib` cannot read: never equal to a
-# version, so a broken lock is owed a check rather than waved through.
+# What `version` answers for a lock `tomllib` cannot read: a head that has
+# one is owed a check whatever its base had, never waved through.
 UNREADABLE = f"an unreadable {LOCK}"
 
 
 def version(lock: str | None) -> str | None:
-    """The version of `anthropic` a `uv.lock` resolves; `None` without one."""
+    """The versions of `anthropic` a `uv.lock` resolves, as words (a lock
+    whose resolution forks by markers can hold several); `None` without one."""
     if lock is None:
         return None
     try:
         packages = tomllib.loads(lock).get("package", [])
     except tomllib.TOMLDecodeError:
         return UNREADABLE
-    found = (p.get("version") for p in packages if isinstance(p, dict) and p.get("name") == SDK)
-    return next(found, None)
+    found = {
+        str(p.get("version")) for p in packages if isinstance(p, dict) and p.get("name") == SDK
+    }
+    return " and ".join(sorted(found)) or None
 
 
 def change(base: str | None, head: str | None) -> tuple[str, str] | None:
-    """The SDK's version at the merge base and at the head, as words, when
-    they differ; `None` when the pull request leaves it as it was."""
+    """The SDK's versions at the merge base and at the head, as words, when
+    they differ or the head's lock cannot be read; `None` when the pull
+    request leaves them as they were."""
     old, new = version(base), version(head)
-    if old == new:
+    if old == new and new != UNREADABLE:
         return None
     return old or "none", new or "none"
 
@@ -77,15 +92,25 @@ def records(comments: Iterable[tuple[str, ...]]) -> list[str]:
     return review.named(bodies, HEADING, CHECKED_HEAD)
 
 
-def command(number: int, head: str) -> str:
-    """The live check on `head`, from the clone's root: a detached worktree of
-    that commit (named for it, so a later head gets its own), where
-    `uv run --locked` installs the lock it carries."""
-    where = f".claude/worktrees/live-check-{number}-{head[:7]}"
-    return (
-        f"git fetch origin pull/{number}/head && git worktree add --detach {where} {head}"
-        f" && make -C {where} live-check"
-    )
+def worktree(number: int, head: str) -> str:
+    """Where the live check on `head` runs, from the main checkout: named for
+    the head, so a later head gets its own."""
+    return f".claude/worktrees/live-check-{number}-{head[:7]}"
+
+
+def command(number: int, head: str) -> list[str]:
+    """The live check on `head`, as lines to paste into a shell anywhere in the
+    clone: to the main checkout, a detached worktree of that commit (made once,
+    reused after), the main checkout's local config copied in, and the run,
+    where `uv run --locked` installs the lock the head carries."""
+    where, config = worktree(number, head), "taskswarm/config.local.toml"
+    return [
+        'cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && \\',
+        f"git fetch origin pull/{number}/head && \\",
+        f"{{ [ -d {where} ] || git worktree add --detach {where} {head}; }} && \\",
+        f"{{ [ ! -f {config} ] || cp {config} {where}/{config}; }} && \\",
+        f"make -C {where} live-check",
+    ]
 
 
 def verdict(
@@ -118,8 +143,11 @@ def verdict(
         f"it changes `{SDK}` in `{LOCK}` from {old} to {new}, and {why}: the tests"
         " cannot tell whether the new SDK still works against the real API.",
         f"A person runs the live check on {head} (it quotes the cost and asks before"
-        " it sends anything), from the clone's root:",
-        f"    {command(number, head)}",
+        " it sends anything), from a shell anywhere in the clone:",
+        *(f"    {line}" for line in command(number, head)),
         "and, if the run worked, comments on the pull request: first line `## Live check`,"
         f" next line `Checked head: {head}`, then the run's id and what it showed.",
+        "The run's entry goes in the main checkout's `smoke-log.local.md` (`CLAUDE.md`);"
+        " once the record is posted, the worktree goes with"
+        f" `git worktree remove --force {worktree(number, head)}` from there.",
     ]

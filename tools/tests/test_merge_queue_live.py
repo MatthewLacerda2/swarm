@@ -6,7 +6,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from tools.merge_queue import __main__ as cli
 from tools.merge_queue import judge, live
@@ -28,6 +33,7 @@ version = "{}"
 """
 OLD, NEW = LOCK.format("2.10.0", "0.17.3"), LOCK.format("2.16.0", "0.17.3")
 RECORD = "## Live check\nChecked head: {}\n\nlive-check-20261205-101500: US$ 0.08, worked."
+HERMETIC = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 # What Dependabot writes: nobody here writes it, and nothing in it names a check.
 DEPENDABOT = "Bumps the uv-minor group with 2 updates: anthropic and ruff."
 
@@ -43,6 +49,56 @@ class Versions(unittest.TestCase):
         self.assertEqual(live.change(OLD, NEW), ("2.10.0", "2.16.0"))
         self.assertIsNone(live.change(OLD, LOCK.format("2.10.0", "0.18.0")))
         self.assertEqual(live.change(OLD, "not = [toml"), ("2.10.0", live.UNREADABLE))
+        # Owed whatever the base had: a `main` with a broken lock waves nothing through.
+        self.assertEqual(live.change("x = [", "x = ["), (live.UNREADABLE, live.UNREADABLE))
+
+    def test_every_resolution_of_the_sdk_counts(self) -> None:
+        forked = OLD + '\n[[package]]\nname = "anthropic"\nversion = "2.9.0"\n'
+        self.assertEqual(live.version(forked), "2.10.0 and 2.9.0")
+        moved = forked.replace('"2.9.0"', '"2.16.0"')
+        self.assertEqual(live.change(forked, moved), ("2.10.0 and 2.9.0", "2.10.0 and 2.16.0"))
+
+
+def git(cwd: Path, *args: str) -> str:
+    who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+    done = subprocess.run(["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+class TheCommand(unittest.TestCase):
+    """The printed lines, pasted into bash from another worktree of the clone,
+    with the run's `make` swapped for reading what the worktree holds."""
+
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(os.environ, HERMETIC))
+        self.place = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        origin, main = self.place / "origin.git", self.place / "main"
+        git(self.place, "init", "-q", "--bare", "-b", "main", str(origin))
+        git(self.place, "init", "-q", "-b", "main", str(main))
+        git(main, "remote", "add", "origin", str(origin))
+        (main / "uv.lock").write_text(OLD)
+        (main / "taskswarm").mkdir()
+        (main / "taskswarm" / "__init__.py").write_text("")
+        git(main, "add", "uv.lock", "taskswarm")
+        git(main, "commit", "-q", "-m", "base")
+        git(main, "push", "-q", "origin", "HEAD:main")
+        (main / "uv.lock").write_text(NEW)
+        git(main, "commit", "-q", "-am", "bump")
+        git(main, "push", "-q", "origin", "HEAD:refs/pull/9/head")  # GitHub's ref for it
+        self.head = git(main, "rev-parse", "HEAD")
+        git(main, "reset", "-q", "--hard", "HEAD~1")
+        (main / "taskswarm" / "config.local.toml").write_text('api_key_file = "/k"\n')
+        git(main, "worktree", "add", "-q", "--detach", str(self.place / "other"))
+
+    def test_it_runs_the_head_with_the_main_checkouts_local_config_and_again(self) -> None:
+        lines, where = live.command(9, self.head), live.worktree(9, self.head)
+        lines[-1] = f"cat {where}/uv.lock {where}/taskswarm/config.local.toml"
+        for _ in range(2):  # pasted again after a failed run: the worktree is reused
+            script = ["bash", "-c", "\n".join(lines)]
+            done = subprocess.run(script, cwd=self.place / "other", capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn('version = "2.16.0"', done.stdout)
+            self.assertIn('api_key_file = "/k"', done.stdout)
 
 
 class TheRecord(unittest.TestCase):
@@ -71,6 +127,7 @@ class TheRecord(unittest.TestCase):
         )
         self.assertIn("make -C .claude/worktrees/live-check-9-ddddddd live-check", said)
         self.assertIn(f"`Checked head: {head}`", said)
+        self.assertIn("main checkout's `smoke-log.local.md`", said)
 
     def test_an_older_head_counts_only_for_a_clean_rebase(self) -> None:
         old, head = "e" * 40, "f" * 40
@@ -116,7 +173,16 @@ class Queue(unittest.TestCase):
         self.assertFalse(self.sweep(pull))
         self.assertIn("names " + "b" * 40, self.out.getvalue())
         self.clone.same.add(frozenset(("b" * 40, pull["head"])))  # a clean rebase of it
+        self.clone.at[("b" * 40, "uv.lock")] = NEW  # with the same lock
         self.assertTrue(self.sweep(pull))
+
+    def test_a_clean_rebase_that_brought_in_another_lock_owes_a_new_run(self) -> None:
+        pull, old = self.bump(9), "b" * 40
+        self.hub.notes[9] = [("me", RECORD.format(old), "OWNER")]
+        self.clone.same.add(frozenset((old, pull["head"])))  # a clean rebase of it...
+        self.clone.at[(old, "uv.lock")] = NEW.replace("0.17.3", "0.17.2")  # ...onto a new lock
+        self.assertFalse(self.sweep(pull))
+        self.assertIn("names " + old, self.out.getvalue())
 
     def test_a_lock_change_that_leaves_the_sdk_merges_without_one(self) -> None:
         pull = self.bump(9, head_lock=LOCK.format("2.10.0", "0.18.0"))
@@ -130,5 +196,5 @@ class Queue(unittest.TestCase):
         self.assertEqual(status, cli.HANDED_STATUS)
         said = self.out.getvalue()
         self.assertIn("mergeable #9: no", said)
-        self.assertIn("git fetch origin pull/9/head && git worktree add --detach", said)
+        self.assertIn("git fetch origin pull/9/head && \\\n", said)
         self.assertIn(f"make -C .claude/worktrees/live-check-9-{pull['head'][:7]} live-check", said)

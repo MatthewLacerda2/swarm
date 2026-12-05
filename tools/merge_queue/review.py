@@ -38,14 +38,16 @@ from collections.abc import Callable, Collection, Iterable
 def heading(title: str) -> re.Pattern[str]:
     """A record's first line: the title as a heading, alone or with a short
     note in parentheses (`(second round)`)."""
-    return re.compile(rf"^[#*_\s]*{title}(?:\s*\([^()\n]{{1,60}}\))?[#*_\s.:]*$", re.IGNORECASE)
+    return re.compile(
+        rf"^[#*_\s]*{re.escape(title)}(?:\s*\([^()\n]{{1,60}}\))?[#*_\s.:]*$", re.IGNORECASE
+    )
 
 
 def head_line(label: str) -> re.Pattern[str]:
     """The line under a record's heading naming the commit it vouches for,
     alone (bold or code marks allowed), as a full SHA: a short one names no head."""
     return re.compile(
-        rf"^[*_`\s]*{label}[*_`\s]*:[*_`\s]*([0-9a-f]{{40}})[*_`\s.]*$", re.IGNORECASE
+        rf"^[*_`\s]*{re.escape(label)}[*_`\s]*:[*_`\s]*([0-9a-f]{{40}})[*_`\s.]*$", re.IGNORECASE
     )
 
 

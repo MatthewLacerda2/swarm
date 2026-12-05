@@ -24,6 +24,7 @@ GitHub to re-run a stale `regression` job, which a dry run only says it would.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from tools import regression_owed, review_triggers
@@ -121,13 +122,21 @@ class Judge:
             moved = live.change(self.clone.file(base, live.LOCK), self.clone.file(head, live.LOCK))
         if moved is not None:
             named = live.records(self.hub.comments(pull["number"]))
-            ok, why = live.verdict(
-                moved, named, pull["number"], head, lambda sha: self.clone.covers(sha, head)
-            )
+            ok, why = live.verdict(moved, named, pull["number"], head, self.same_lock(head))
             if not ok:
                 return why
         self.checked.add(head)
         return []
+
+    def same_lock(self, head: str) -> Callable[[str], bool]:
+        """Whether an older head's live check counts for `head`: a rebase that
+        resolved nothing, and `uv.lock` exactly as that head had it."""
+
+        def counts(sha: str) -> bool:
+            covers = self.clone.covers(sha, head)  # fetches `sha` when missing
+            return covers and self.clone.file(sha, live.LOCK) == self.clone.file(head, live.LOCK)
+
+        return counts
 
     def regression_verdict(
         self, pull: dict, runs: list[dict], red: bool
