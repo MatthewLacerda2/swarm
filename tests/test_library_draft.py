@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -325,7 +327,20 @@ def test_names_a_card_cannot_hold_are_not_written_as_they_are(
     (folder / "x[1].parquet").unlink()
     assert write_one(capsys, folder)[0] == 0
     columns = library.parse_card((folder / "README.md").read_text())[0]["columns"]
-    assert "<fill in: the columns: a name in the files is empty or holds a comma" in columns[0]
+    assert columns == ["<fill in: the columns: a name in the files can't stand in a card as it is>"]
+
+
+@pytest.mark.parametrize("odd", ["when\n---", "a\x85b", "a\u2028b", "a\rb", " padded"])
+def test_one_rule_for_every_name_a_card_cannot_hold(tmp_path: Path, odd: str):
+    from taskswarm import library_draft
+
+    table = pa.table({odd: [date(2021, 1, 1)], "plain": [1]})
+    pq.write_table(table, tmp_path / f"{odd}.parquet")
+    card = library_draft.read(tmp_path).card("novo-caged", False)
+    parsed, problems = library.parse_card(card)
+    assert len(card.splitlines()) == 13 and "is not `field: value`" not in "".join(problems)
+    assert parsed["files"] == ["*.parquet"] and "a name in the files" in parsed["columns"][0]
+    assert parsed["period"] == "<fill in: confirm 2021-01-01, from a column>"
 
 
 def test_a_period_found_is_a_suggestion_the_check_refuses_until_confirmed(
@@ -343,3 +358,62 @@ def test_a_period_found_is_a_suggestion_the_check_refuses_until_confirmed(
     assert "`period` is still the draft's `<fill in: ...>`" in "\n".join(library.check(root))
     (folder / "README.md").write_text(fill(card).replace("2021-01 to 2026-09", "1900-01-01"))
     assert library_write.write(root, out=lambda _: None) == [] and library.check(root) == []
+
+
+def test_a_hidden_table_or_source_is_refused_as_the_check_never_reads_it(tmp_path: Path):
+    root = tmp_path / "library"
+    for table in ("data/novo-caged/.monthly", "data/.novo-caged/monthly"):
+        caged(root / table)
+        with pytest.raises(SystemExit) as e:
+            main(["library", "draft", "--write", str(root), table])
+        assert "a table is named in its library as data/<source>/<table>" in str(e.value)
+    assert not list(root.rglob("README.md"))
+
+
+def test_the_hint_for_a_readme_already_there_works_from_anywhere(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    folder = tmp_path / "my library/data/novo-caged/monthly"
+    caged(folder)
+    (folder / "README.md").write_text("Notes of mine.\n")
+    out = write_one(capsys, folder)[1]
+    hint = out.split("`")[1]
+    assert hint == f"task-swarm library draft '{folder}'"
+    assert main(shlex.split(hint)[1:]) == 0 and capsys.readouterr().out.startswith("---\n")
+
+
+def test_a_bug_in_the_card_is_not_blamed_on_the_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from taskswarm import library_draft
+
+    def broken(self, source: str, derived: bool) -> str:
+        raise AssertionError("a field more")
+
+    caged(tmp_path / "library/data/novo-caged/monthly")
+    monkeypatch.setattr(library_draft.Draft, "card", broken)
+    with pytest.raises(AssertionError, match="a field more"):
+        main(["library", "draft", "--all", str(tmp_path / "library")])
+
+
+def latin1(root: Path) -> Path:
+    """A library with a table whose folder's name is Latin-1 bytes, as old Brazilian files have."""
+    caged(root / "data/novo-caged/monthly")
+    odd = os.fsencode(root / "data/novo-caged") + b"/caf\xe9"
+    os.makedirs(odd)
+    with open(odd + b"/t.parquet", "wb") as f:  # pyarrow takes no such name itself
+        pq.write_table(pa.table({"n": [1]}), f)
+    return Path(os.fsdecode(odd))
+
+
+def test_a_name_in_another_encoding_never_stops_a_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = tmp_path / "library"
+    odd = latin1(root)
+    assert main(["library", "check", str(root)]) == 1
+    assert "data/novo-caged/caf\\udce9: a table's name is" in capsys.readouterr().out
+    code, out = draft(capsys, "--all", "--write", root)
+    assert code == 0 and "wrote data/novo-caged/caf\\udce9/README.md" in out
+    card, _ = library.parse_card((odd / "README.md").read_text())
+    assert card["source"] == "<fill in: who publishes novo-caged>"

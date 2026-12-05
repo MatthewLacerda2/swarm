@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
@@ -49,7 +50,7 @@ INSTALL = (
     "`pip install 'task-swarm[parquet]'`."
 )
 LISTED = 3  # up to this many files at the top of the folder are named; more, a pattern
-GLOB = ",[]*?\n"  # what a name in `files` can't hold: the card reads it as a list or a pattern
+GLOB = ",[]*?"  # what a name in `files` can't hold: the card reads it as a list or a pattern
 TEXT_DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")  # YYYY alone is too often a code
 
 
@@ -59,6 +60,17 @@ class NoParquet(Exception):
 
 def fill(what: str) -> str:
     return f"{library.TO_FILL} {what}>"
+
+
+def holds(name: str) -> bool:
+    """Whether a card can hold `name` as it is: `parse_card` reads its lines with
+    `splitlines()` and strips each value, and the card is written as UTF-8. A name read
+    off the disk in another encoding, or holding any line break, is not written as it is."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return bool(name) and name.strip() == name and name.splitlines() == [name]
 
 
 @dataclass
@@ -74,12 +86,14 @@ class Draft:
     partial: list[str] = field(default_factory=list)  # columns only some files have
 
     def card(self, source: str, derived: bool) -> str:
+        source = source if holds(source) else "<source>"
         own = (
             f"[{fill('a source it is built from')}, {fill('another')}]"
             if derived
             else fill(f"who publishes {source}")
         )
         lesson = "lessons/<name>.md" if derived else f"lessons/{source}.md"
+        column = f"the column `{self.period_from}`" if holds(self.period_from) else "a column"
         files = self.files[0] if len(self.files) == 1 else f"[{', '.join(self.files)}]"
         values = {
             "source": own,
@@ -88,13 +102,13 @@ class Draft:
             # A suggestion, never a value: the first column of dates may be a birth date,
             # and 1900-01-01 or 9999-12-31 may stand for "unknown"; a period that passed
             # unseen would reach agents as a fact about the table.
-            "period": fill(f"confirm {self.period}, from the column `{self.period_from}`")
+            "period": fill(f"confirm {self.period}, from {column}")
             if self.period
             else fill("the period it covers, `<date> to <date>`"),
             "files": files,
             "columns": f"[{', '.join(self.columns)}]"
-            if all(c.strip() and not set(c) & {",", "\n", "\r"} for c in self.columns)
-            else fill("the columns: a name in the files is empty or holds a comma or a line break"),
+            if all(holds(c) and "," not in c for c in self.columns)
+            else fill("the columns: a name in the files can't stand in a card as it is"),
             "made_by": fill("who made the table, and when"),
             "checked": fill("how it was checked"),
             "lesson": fill(f"{lesson}, or none"),
@@ -123,7 +137,7 @@ def _files(folder: Path, found: list[Path]) -> list[str]:
     names = [p.relative_to(folder).as_posix() for p in found]
     if any("/" in name for name in names):
         return ["**/*.parquet"]
-    if len(names) > LISTED or any(set(name) & set(GLOB) for name in names):
+    if len(names) > LISTED or any(set(name) & set(GLOB) or not holds(name) for name in names):
         return ["*.parquet"]  # a name the card would read as a list or a pattern
     return names
 
@@ -146,23 +160,22 @@ def _bounds(paths: list[Path], name: str) -> tuple[Any, Any] | None:
 
     low = high = None
     for path in paths:
-        handle = pq.ParquetFile(path)
-        meta = handle.metadata
-        index = {meta.schema.column(j).path: j for j in range(meta.num_columns)}
-        if name not in index:
-            continue
-        for g in range(meta.num_row_groups):
-            stats = meta.row_group(g).column(index[name]).statistics
-            if stats is not None and stats.has_min_max:
-                pair = (stats.min, stats.max)
-            else:
-                column = handle.read_row_group(g, columns=[name]).column(name)
-                found = pc.call_function("min_max", [column])
-                pair = (found["min"].as_py(), found["max"].as_py())
-            if pair[0] is None or pair[1] is None:
-                continue
-            low = pair[0] if low is None or pair[0] < low else low
-            high = pair[1] if high is None or pair[1] > high else high
+        with open(path, "rb") as f:  # opened here: pyarrow takes no name it can't encode
+            handle = pq.ParquetFile(f)
+            meta = handle.metadata
+            index = {meta.schema.column(j).path: j for j in range(meta.num_columns)}
+            for g in range(meta.num_row_groups) if name in index else ():
+                stats = meta.row_group(g).column(index[name]).statistics
+                if stats is not None and stats.has_min_max:
+                    pair = (stats.min, stats.max)
+                else:
+                    column = handle.read_row_group(g, columns=[name]).column(name)
+                    found = pc.call_function("min_max", [column])
+                    pair = (found["min"].as_py(), found["max"].as_py())
+                if pair[0] is None or pair[1] is None:
+                    continue
+                low = pair[0] if low is None or pair[0] < low else low
+                high = pair[1] if high is None or pair[1] > high else high
     return None if low is None else (low, high)
 
 
@@ -194,12 +207,17 @@ def read(folder: Path) -> Draft:
     paths = _parquet(folder)
     if not paths:
         raise NoParquet("no Parquet file in it; a card is drafted from a table's Parquet files")
-    schemas = [pq.read_schema(p) for p in paths]
+    schemas, rows = [], 0
+    for path in paths:
+        with open(path, "rb") as f:  # opened here: pyarrow takes no name it can't encode
+            handle = pq.ParquetFile(f)
+            schemas.append(handle.schema_arrow)
+            rows += handle.metadata.num_rows
     fields: dict[str, pa.Field] = {}
     for schema in schemas:
         fields |= {f.name: f for f in schema if f.name not in fields}
-    partial = [f"`{name}`" for name in fields if not all(name in s.names for s in schemas)]
-    rows = sum(pq.ParquetFile(p).metadata.num_rows for p in paths)
+    some = [name for name in fields if not all(name in s.names for s in schemas)]
+    partial = [f"`{name}`" for name in some if holds(name)]
     period, period_from = _period(paths, list(fields.values()))
     # A table split into folders named key=value (Hive's way) has a column `key` more
     # for whoever reads it as one table, as DuckDB and pyarrow do.
@@ -240,18 +258,19 @@ def _one(folder: Path, label: str, write: list[Waiting] | None) -> tuple[bool, s
     readme = folder / "README.md"
     there = (
         f"{label}/README.md: already there, and a draft never writes over one; "
-        f"`task-swarm library draft {label}` prints the card to put at its head"
+        f"`task-swarm library draft {shlex.quote(str(folder))}` prints the card to put at its head"
     )
     if write is not None and os.path.lexists(readme):
         return False, there
     if write is not None and (held := _held(folder, write)):
         return False, f"{label}/README.md: {held}"
     try:
-        card = read(folder).card(folder.parent.name, folder.parent.name == library.DERIVED)
+        found = read(folder)
     except NoParquet as e:
         return False, f"{label}/: {e}"
     except Exception as e:  # one table's files never stop the others'
         return False, f"{label}/: a Parquet file in it can't be read: {type(e).__name__}: {e}"
+    card = found.card(folder.parent.name, folder.parent.name == library.DERIVED)
     if write is None:
         return True, card
     try:
@@ -272,7 +291,7 @@ def _tables(root: Path) -> list[Path]:
 def _table(root: Path, table: str) -> Path:
     """LIBRARY/TABLE, where TABLE is data/<source>/<table> within it."""
     parts = PurePosixPath(table).parts
-    if len(parts) != 3 or parts[0] != "data" or {".", ".."} & set(parts):
+    if len(parts) != 3 or parts[0] != "data" or any(library.hidden(p) for p in parts):
         raise SystemExit(
             f"{table}: a table is named in its library as data/<source>/<table>, the one place "
             "`library check` reads a card: a library's README.md and data/<source>/README.md "

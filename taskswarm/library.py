@@ -240,7 +240,7 @@ def _files(folder: Path, patterns: list[str]) -> list[str]:
             for p in matched
             if p.is_file()
             and p.name != "README.md"
-            and not any(part.startswith(".") for part in p.relative_to(folder).parts)
+            and not any(hidden(part) for part in p.relative_to(folder).parts)
         ]
         if not found:
             problems.append(f"`files` names {pattern!r}, and no file in the folder matches it")
@@ -253,9 +253,14 @@ def _files(folder: Path, patterns: list[str]) -> list[str]:
     return problems
 
 
+def hidden(name: str) -> bool:
+    """A name the check never reads, nor a table's files: a hidden file or folder."""
+    return name.startswith(".")
+
+
 def _entries(folder: Path) -> list[Path]:
     """What a folder holds, hidden files left out, in name order."""
-    return sorted(p for p in folder.iterdir() if not p.name.startswith("."))
+    return sorted(p for p in folder.iterdir() if not hidden(p.name))
 
 
 def _name(rel: str, name: str, what: str) -> list[str]:

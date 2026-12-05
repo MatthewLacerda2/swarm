@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -488,3 +489,11 @@ def test_the_command_line_imports_no_orchestrator_to_read_its_arguments():
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
     assert "taskswarm.library_draft" in out and "taskswarm.orchestrator" not in out
+
+
+def test_a_run_given_a_library_with_a_name_in_another_encoding_starts(
+    lib: Path, started: list[str], capsys: pytest.CaptureFixture[str]
+):
+    os.makedirs(os.fsencode(lib / "data/novo-caged") + b"/caf\xe9")
+    assert main(["run", "--id", "probe", "--data", str(lib), "do a thing"]) == 1  # not done
+    assert "data/novo-caged/caf\\udce9" in capsys.readouterr().out and started == ["probe"]
