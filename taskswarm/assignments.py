@@ -297,6 +297,9 @@ def final_first(
         f"(records updated or deleted after they were stored): {run.store.changes}, in changes.jsonl.",
         "Check the deliverable against the store and the sources, not only against itself: a claim in it should "
         "trace to a record or a file. Check too that it is honest about what was not found.",
+        "Check too that each conclusion it draws (anything no single record or source says by itself) says what "
+        "was searched for against it and what came back, or why it could not be, and still stands given what came "
+        "back.",
         "Check too that it answers what the user asked. Where a checkpoint's answer (above) was `no` or `unclear`, "
         "see what the lead did about it: a deliverable that still presents as a result what the checkpoint showed "
         "does not work gets `fail`, however clearly it lists the weakness further down.",
@@ -324,7 +327,9 @@ def final_again(run: Run, n: int, deliverable: str, summary: str) -> str:
             _final_tasks(run),
             "Check that each problem in your findings is fixed, and that the fixes are right: re-read what changed and "
             "re-run what it rests on. What you already checked and found right stands unless the lead changed it, so "
-            "don't start the review over. A new problem counts only if it makes something the deliverable says wrong. "
+            "don't start the review over. A new problem counts only if it makes something the deliverable says wrong, "
+            "or is a conclusion added since your last review that doesn't say what was searched for against it (or "
+            "why nothing could be). "
             "Then give your `verdict` again; in `findings`, say for each earlier problem whether it is fixed.",
         ]
     )

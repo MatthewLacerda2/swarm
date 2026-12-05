@@ -38,7 +38,7 @@ _TASK = {
         "checkpoint": {
             "type": "string",
             "description": "Only for a task that tests something the tasks blocked by it rest on and that is not "
-            "yet known to work: an estimate, a method, a source. Write it as a question with a yes or "
+            "yet known to work: an estimate, a method, a source, a claim. Write it as a question with a yes or "
             "no answer (\"Can a shop's revenue be estimated from its listing better than a plain "
             'guess?"). The reviewer answers it, and the tasks blocked by this one wait until you '
             "have read the result and ruled with `decide`: go on, or change the plan first.",
