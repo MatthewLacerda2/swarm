@@ -45,6 +45,10 @@ LISTED = 3  # up to this many files at the top of the folder are named; more, a 
 TEXT_DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")  # YYYY alone is too often a code
 
 
+class NoParquet(Exception):
+    """A folder with no Parquet file to draft a card from."""
+
+
 def fill(what: str) -> str:
     return f"{library.TO_FILL} {what}>"
 
@@ -155,9 +159,11 @@ def _period(paths: list[Path], fields: list[pa.Field]) -> tuple[str, str]:
     for column in [*dated, *text]:
         try:
             bounds = _bounds(paths, column.name)
-        except TypeError:  # the files disagree on what the column holds
+            first, last = (_day(v) for v in bounds) if bounds else (None, None)
+        except Exception:
+            # Values that can't be dates (a year past 9999, a nanosecond Python can't
+            # hold, two columns of one name, files that disagree) cost only the period.
             continue
-        first, last = (_day(v) for v in bounds) if bounds else (None, None)
         if first is None or last is None or len(first) != len(last):
             continue
         return (first if first == last else f"{first} to {last}"), column.name
@@ -165,13 +171,13 @@ def _period(paths: list[Path], fields: list[pa.Field]) -> tuple[str, str]:
 
 
 def read(folder: Path) -> Draft:
-    """What a draft takes from the folder's Parquet files. Raises ValueError for a folder
-    with none, and pyarrow's errors (OSError among them) for a file it can't read."""
+    """What a draft takes from the folder's Parquet files. Raises NoParquet for a folder
+    with none, and whatever pyarrow raises for a file it can't read."""
     import pyarrow.parquet as pq
 
     paths = _parquet(folder)
     if not paths:
-        raise ValueError("no Parquet file in it; a card is drafted from a table's Parquet files")
+        raise NoParquet("no Parquet file in it; a card is drafted from a table's Parquet files")
     schemas = [pq.read_schema(p) for p in paths]
     fields: dict[str, pa.Field] = {}
     for schema in schemas:
@@ -213,8 +219,6 @@ def _held(folder: Path, waiting: list[Waiting]) -> str | None:
 def _one(folder: Path, label: str, write: list[Waiting] | None) -> tuple[bool, str]:
     """A table folder drafted: (True, the card or what was written), or (False, why not).
     `write` is None to print the card, else the runs that can still resume."""
-    from pyarrow import ArrowException
-
     readme = folder / "README.md"
     there = (
         f"{label}/README.md: already there, and a draft never writes over one; "
@@ -226,16 +230,18 @@ def _one(folder: Path, label: str, write: list[Waiting] | None) -> tuple[bool, s
         return False, f"{label}/README.md: {held}"
     try:
         card = read(folder).card(folder.parent.name, folder.parent.name == library.DERIVED)
-    except (ArrowException, OSError) as e:  # before ValueError, which ArrowInvalid is too
-        return False, f"{label}/: a Parquet file in it can't be read: {e}"
-    except ValueError as e:
+    except NoParquet as e:
         return False, f"{label}/: {e}"
+    except Exception as e:  # one table's files never stop the others'
+        return False, f"{label}/: a Parquet file in it can't be read: {type(e).__name__}: {e}"
     if write is None:
         return True, card
     try:
         _write(readme, card, new=True)
     except FileExistsError:
         return False, there
+    except OSError as e:  # a folder it may not write in, a full disk: this table only
+        return False, f"{label}/README.md: not written: {e.strerror or e}"
     return True, f"wrote {label}/README.md"
 
 

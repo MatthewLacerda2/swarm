@@ -231,3 +231,62 @@ def test_a_card_is_written_only_in_a_table_folder_where_the_check_reads_it(
     assert not list(root.rglob("README.md"))
     code, out = draft(capsys, root / "data/novo-caged")  # printing it writes nothing
     assert code == 0 and out.startswith("---\n") and not list(root.rglob("README.md"))
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        pa.array([3_000_000], pa.date32()),  # past the year 9999
+        pa.array([-800_000], pa.date32()),  # before the year 1
+        pa.array([10**18 * 9], pa.timestamp("us")),
+        pa.array([1_600_000_000_123_456_789], pa.timestamp("ns")),  # not a whole microsecond
+    ],
+)
+def test_dates_python_cannot_hold_cost_only_the_period(tmp_path: Path, column: pa.Array):
+    from taskswarm import library_draft
+
+    for statistics in (True, False):
+        parquet(tmp_path / "t.parquet", statistics, day=column)
+        found = library_draft.read(tmp_path)
+        assert found.columns == ["day"] and found.period == ""
+
+
+def test_two_columns_of_one_name_cost_only_the_period(tmp_path: Path):
+    from taskswarm import library_draft
+
+    days = pa.array([date(2021, 1, 1)])
+    pq.write_table(pa.Table.from_arrays([days, days], names=["day", "day"]), tmp_path / "t.parquet")
+    pq.write_table(
+        pa.Table.from_arrays([days, days], names=["day", "day"]),
+        tmp_path / "u.parquet",
+        write_statistics=False,
+    )
+    assert library_draft.read(tmp_path).period == ""
+
+
+def test_one_table_that_fails_never_stops_the_others(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    from taskswarm import library_draft
+
+    root = tmp_path / "library"
+    for name in ("a-broken", "b-locked", "c-fine"):
+        caged(root / f"data/novo-caged/{name}")
+    read = library_draft.read
+
+    def breaks(folder: Path) -> library_draft.Draft:
+        if folder.name == "a-broken":
+            raise OverflowError("date value out of range")
+        return read(folder)
+
+    monkeypatch.setattr(library_draft, "read", breaks)
+    (root / "data/novo-caged/b-locked").chmod(0o555)
+    try:
+        code, out = draft(capsys, "--all", "--write", root)
+    finally:
+        (root / "data/novo-caged/b-locked").chmod(0o755)
+    assert code == 1
+    assert "a-broken/: a Parquet file in it can't be read: OverflowError: date value" in out
+    assert "b-locked/README.md: not written: Permission denied" in out
+    assert out.endswith("wrote 1 card; 0 tables already have one; 2 tables not drafted\n")
+    assert (root / "data/novo-caged/c-fine/README.md").exists()
