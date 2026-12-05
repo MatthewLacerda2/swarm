@@ -21,6 +21,8 @@ what it does and how to run it.
   `assignments.py`: the texts built for one agent and one assignment.
 - `taskswarm/sandbox.py`, `confinement.py`, `safeio.py`: what keeps agents inside their
   folder.
+- `taskswarm/library.py`, `library_runs.py`: the convention of a `--data` library, its
+  check, and the hold on rewriting one that a run not yet finished still reads.
 - `connectors/`: scripts that turn regulators' open files into the tables a run gets
   with `--data`, and a description of each table. Not part of the tool; no data here.
 - `Makefile`: every gate. `tools/`: the checks and the merge queue behind its targets.
