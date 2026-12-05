@@ -281,7 +281,7 @@ only in CI or only locally.
 
 ```
 make check       # everything: lint, tools, test
-make lint        # ruff, the formatter, and the house lint (file and test length, markers)
+make lint        # ruff, the formatter, ty (types), and the house lint (length, markers, silences)
 make tools       # the repository tools' own tests, and the docs lint
 make test        # the project's tests
 make fix         # apply the formatter and the safe lint fixes
