@@ -34,9 +34,8 @@ tests of `tools/`), and `make test` (the whole suite on real sandboxes, about 10
 seconds). While working, run the one you need; `make fix` applies the formatter and
 ruff's safe fixes, and repairs no type error: those are fixed by hand, or silenced
 inline as `ty: ignore[<rule>]` with a written reason where the checker is wrong. CI
-runs these
-exact targets, so a local green is a real prediction, as long as your environment
-matches CI's (*CI as it runs today*, below). `uv run --locked` refuses a `uv.lock` that
+runs these exact targets, so a local green is a real prediction, as long as your
+environment matches CI's (*CI as it runs today*, below). `uv run --locked` refuses a `uv.lock` that
 no longer matches `pyproject.toml`, so a stale lock fails the gate instead of judging
 other packages; run `uv lock` and commit it.
 
