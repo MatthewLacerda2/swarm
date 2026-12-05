@@ -238,10 +238,13 @@ async def test_the_readme_lists_the_searches_and_marks_the_unanswered_and_refuse
 
     told = (run.cfg.run_dir / "README.md").read_text()
     assert (
-        "## Web searches\n\nIn the order their answers came back, from the `search`, "
-        "`search_unanswered` and `search_refused` events in `run.db`. 3 answered, counted "
-        "against the run's limit of 3; 2 not answered and not counted; 3 refused because the "
-        "run's limit was reached, and not counted." in told
+        "## Web searches\n\nIn the order they were logged, from the `search`, "
+        "`search_unanswered` and `search_refused` events in `run.db`: a search when its answer "
+        "came back, a refused one when it was asked. 3 answered, counted against the run's "
+        "limit of 3; 2 not answered and not counted; 3 refused and not counted, because the "
+        "limit was reached when they were asked, counting the searches still waiting for their "
+        "answer. 2 of the 3 refused are listed: the first ones, and a search refused again "
+        "right after itself only once." in told
     )
     assert (
         "1. `maker 1`\n"
@@ -249,10 +252,34 @@ async def test_the_readme_lists_the_searches_and_marks_the_unanswered_and_refuse
         "3. `blocked maker`: **not answered**, the engines did not answer "
         "(google cse: too many requests) (2 times in a row)\n"
         "4. `the 'tick' maker`\n"
-        "5. `one more`: **refused**, the run's searches were used up (2 times in a row)\n"
-        "6. `last one`: **refused**, the run's searches were used up\n" in told
+        "5. `one more`: **refused**, the limit was reached when it was asked\n"
+        "6. `last one`: **refused**, the limit was reached when it was asked\n" in told
     )
     assert run.db.get_meta("searches") == 3 and len(searxng) == 5  # refused never reach it
+
+
+async def test_what_refused_searches_leave_in_the_run_is_bounded(make_run):
+    """A refusal costs no round trip, so a retry loop past the limit can send thousands a
+    second: what it leaves in `run.db` and the README is bounded whatever it asks, and the
+    total of refusals is kept, across a resume too."""
+    run, _ = make_run({}, max_searches=1)
+    run.db.set_meta("searches", 1)
+    gate = searches.SearchGate(run)
+    asked = ["x"] * 5 + [f"q{i}" for i in range(30)]
+    for q in asked:
+        assert (await gate._answer("GET", f"/search?q={q}&format=json"))[0] == 429
+    resumed = searches.SearchGate(run)  # all it keeps is in the database
+    for q in ["y"] * 10:
+        assert (await resumed._answer("GET", f"/search?q={q}&format=json"))[0] == 429
+    logged = [
+        json.loads(e["detail"])["q"]
+        for e in run.db.all("SELECT detail FROM events WHERE kind = 'search_refused'")
+    ]
+    assert logged == ["x"] + [f"q{i}" for i in range(searches.REFUSALS_LOGGED - 1)]
+    assert run.db.get_meta("search_refusals")["total"] == 45 and gate.used == 1
+    told = readme.render(run)
+    assert "; 45 refused and not counted" in told and "20 of the 45 refused are listed" in told
+    assert "20. `q18`: **refused**" in told and "`q19`" not in told
 
 
 async def test_a_run_saved_before_refusals_were_logged_reads_as_before(make_run):
@@ -271,4 +298,4 @@ async def test_a_run_saved_before_refusals_were_logged_reads_as_before(make_run)
         "1. `maker 1`\n2. `maker 2`: **not answered**, the engines did not answer\n3. `maker 3`"
         in section
     )
-    assert "refused because" not in section and "**refused**" not in section
+    assert "refused and not counted" not in section and "**refused**" not in section

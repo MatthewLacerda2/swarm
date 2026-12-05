@@ -202,10 +202,11 @@ def _one_line(text: str) -> str:
 def _searches(run: Run) -> str:
     """Every web search the gate logged, which ones were not answered and which were refused
     at the run's limit: so "searched and found nothing", "never searched", "the engines were
-    blocked" and "wanted to and could not" read differently. The same search not answered or
-    refused several times in a row (an agent retrying) is one line. A run saved before
-    refusals were logged (December 2026) has none, and its section claims none: the count of
-    refused searches is given only when there is one."""
+    blocked" and "wanted to and could not" read differently. The same search not answered
+    several times in a row (an agent retrying blocked engines) is one line. The gate logs
+    only the first refusals (searches.REFUSALS_LOGGED) and counts them all, so the list says
+    when it shows fewer than were refused. A run saved before refusals were logged (December
+    2026) has none, and its section claims none: their count is given only when there is one."""
     rows = run.db.all(
         "SELECT kind, detail FROM events"
         " WHERE kind IN ('search', 'search_unanswered', 'search_refused') ORDER BY id"
@@ -225,8 +226,8 @@ def _searches(run: Run) -> str:
             text += f": **not answered**, {_one_line(d['why'])}"
         elif r["kind"] == "search_refused":
             refused += 1
-            text += ": **refused**, the run's searches were used up"
-        if lines and r["kind"] != "search" and lines[-1][0] == text:
+            text += ": **refused**, the limit was reached when it was asked"
+        if lines and r["kind"] == "search_unanswered" and lines[-1][0] == text:
             lines[-1] = (text, lines[-1][1] + 1)
         else:
             lines.append((text, 1))
@@ -240,12 +241,21 @@ def _searches(run: Run) -> str:
     )
     answered = len(rows) - unanswered - refused
     totals = f"{answered} answered, {counted}; {unanswered} not answered and not counted"
-    if refused:
-        totals += f"; {refused} refused because the run's limit was reached, and not counted"
+    if total := max(refused, run.db.get_meta("search_refusals", {}).get("total", 0)):
+        totals += (
+            f"; {total} refused and not counted, because the limit was reached when they were "
+            "asked, counting the searches still waiting for their answer"
+        )
+    if refused < total:
+        totals += (
+            f". {refused} of the {total} refused are listed: the first ones, and a search "
+            "refused again right after itself only once"
+        )
     return (
-        "## Web searches\n\nIn the order their answers came back, from the `search`, "
-        "`search_unanswered` and `search_refused` events in `run.db`. "
-        f"{totals}. A search not answered says nothing about what is published.\n\n" + listed
+        "## Web searches\n\nIn the order they were logged, from the `search`, "
+        "`search_unanswered` and `search_refused` events in `run.db`: a search when its answer "
+        f"came back, a refused one when it was asked. {totals}. A search not answered says "
+        "nothing about what is published.\n\n" + listed
     )
 
 
