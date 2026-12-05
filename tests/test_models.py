@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from conftest import GOAL, call, lead_script, task, texts_of, tool_calls, worker
 
-from taskswarm import config, orchestrator, plan, progress, prompts, status
+from taskswarm import config, confinement, orchestrator, plan, progress, prompts, status
 from taskswarm.__main__ import main
 
 HAIKU, SONNET, OPUS, FABLE = config.RANK
@@ -103,6 +103,7 @@ def test_a_run_that_breaks_the_rule_does_not_start(make_run):
 def test_cli_refuses_before_spending(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
     monkeypatch.setattr(config, "read_api_key", lambda: "not-a-key")
+    monkeypatch.setattr(confinement, "dns_problem", lambda: None)  # whatever this host's DNS
     with pytest.raises(SystemExit) as e:
         main(["run", "--id", "r", "--lead", "haiku", "--worker", "sonnet", "do a thing"])
     assert "can't hand work to claude-sonnet-5-5 workers" in str(e.value)

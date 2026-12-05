@@ -119,10 +119,10 @@ def cmd_resume(args: argparse.Namespace) -> int:
     from . import run as runmod
     from .db import DB
 
-    _check_host()
     cfg = config.RunConfig(run_id=args.run_id)
     if not (cfg.run_dir / "run.db").exists():
         raise SystemExit(f"no run {args.run_id} under {config.RUNS_ROOT}")
+    _check_host()
     # The run's own settings, read and changed before it opens: no model is called yet.
     db = DB(cfg.run_dir / "run.db")
     stored = db.get_meta("config")

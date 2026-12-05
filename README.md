@@ -182,8 +182,9 @@ A sandbox has its own loopback, so it cannot reach a DNS server on the host itse
 Where `/etc/resolv.conf` is systemd-resolved's stub on 127.0.0.53 (the Ubuntu default),
 a sandbox is given the servers the stub forwards to
 (`/run/systemd/resolve/resolv.conf`) instead. A machine whose only DNS server is on
-the machine itself, with nothing of systemd-resolved's to read, can start no run: the
-message says so.
+the machine itself, with nothing of systemd-resolved's to read, can start no run, and
+neither can one that knows no DNS server yet (the network still down): the message says
+which.
 
 ## Quick start
 

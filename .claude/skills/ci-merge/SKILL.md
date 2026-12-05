@@ -84,9 +84,8 @@ is a change here.
   allows, so uv downloads a newer one, which need not be the 3.14 you have locally.
   Before the tests, `.github/actions/sandbox-host/action.yml` makes the runner able to
   start sandboxes (it installs `bwrap`, `pasta` and `nft`, lifts the image's limit on
-  user namespaces, starts a user systemd, installs the slice, rewrites
-  `/etc/resolv.conf`, and starts one sandbox to prove it). CI has no API key and no
-  SearXNG.
+  user namespaces, starts a user systemd, installs the slice, and starts one sandbox to
+  prove it). CI has no API key and no SearXNG.
 - **How long it takes.** A run that runs every job reaches `CI ok` in about two
   minutes; the tests are about a minute of that.
 - **A merge to `main` takes about a minute to reach other pull requests.** GitHub
