@@ -8,9 +8,12 @@ something it should not hold is really gone. The derived records that named a ch
 deleted record among their inputs stay as they are: the result and the log name them
 (`rested_on`), so whoever owns them can check that they still hold (derivations.py).
 
+The result names the updated records that hold what looks like personal data
+(personal.py), as a write's does.
+
 `StoreCorrections` is the part of Store that does it: it uses the Store's `schema`,
-`lock`, `data`, `root`, `ids`, `changes`, `_records`, `_rewrite`, `_load` and
-`_resting_on`.
+`lock`, `data`, `root`, `ids`, `changes`, `personal`, `_records`, `_rewrite`, `_load`
+and `_resting_on`.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from pathlib import Path
 
 from .derivations import DERIVATION
 from .observations import STAMPS, disagreements, norm, now
+from .personal import Flags, told
 from .schema import UNIVERSAL, record_problem
 
 MAX_REASONS = 10
@@ -37,6 +41,7 @@ class ChangeResult:
     # the derived records, by collection, that named a changed record among their inputs
     rested_on: list[tuple[str, dict]] = field(default_factory=list)
     yours: list[tuple[str, dict]] = field(default_factory=list)  # of those, the caller may change
+    flagged: list[tuple[int, Flags]] = field(default_factory=list)  # updated, and look personal
 
     def text(self, collection: str, action: str) -> str:
         if self.problems:
@@ -55,6 +60,9 @@ class ChangeResult:
                 f" Check that those you can change still hold ({derived_list(self.yours)}): correct or delete "
                 "those that don't."
             )
+        if self.flagged:
+            head = f"{len(self.flagged)} of the updated records hold what looks like personal data:"
+            text += "\n" + told(self.flagged, head)
         return text
 
 
@@ -78,6 +86,7 @@ class StoreCorrections:
     schema: dict
     ids: dict[str, set[int]]
     changes: int
+    personal: dict[str, dict[int, tuple[str | None, Flags]]]
 
     def _records(self, name: str) -> Iterator[dict]:
         raise NotImplementedError
@@ -205,4 +214,6 @@ class StoreCorrections:
             self.changes += 1
             self._load(collection)
             res.changed = len(hits)
+            flags = self.personal[collection]
+            res.flagged = [(i, flags[i][1]) for i in sorted(new) if i in flags]
         return res

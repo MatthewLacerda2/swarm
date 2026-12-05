@@ -85,6 +85,7 @@ async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp
             "confirmed": res.confirmed,
             "duplicates": res.duplicates,
             "conflicts": res.conflicts,
+            "flagged": len(res.flagged),  # how many: what was recognised is never logged
         },
     )
     return text, res.accepted == 0 and res.rejected > 0, None
@@ -155,7 +156,12 @@ def _store_change(action: str) -> Handler:
         run.db.event(
             agent,
             f"store_{action}",
-            {"collection": collection, "changed": res.changed, "refused": bool(res.problems)},
+            {
+                "collection": collection,
+                "changed": res.changed,
+                "refused": bool(res.problems),
+                "flagged": len(res.flagged),
+            },
         )
         text = res.text(collection, action)
         if told := _flag_derived(run, agent, collection, action, reason.strip(), res.rested_on):

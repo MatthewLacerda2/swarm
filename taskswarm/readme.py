@@ -13,6 +13,7 @@ import json
 
 from .derivations import DERIVATION
 from .observations import counted
+from .personal import KINDS
 from .run import Run
 from .schema import UNIVERSAL
 
@@ -119,6 +120,7 @@ def render(run: Run) -> str:
             f"above, it carries:\n\n{derivation}\n\nA derived record stored before task-swarm asked for "
             "these (December 2026) has none of them.\n\n" + run.store.describe()
         )
+        out.append(_personal(run))
 
     tasks = db.tasks()
     if tasks:
@@ -170,6 +172,26 @@ def render(run: Run) -> str:
     if findings := db.get_meta("final_findings"):
         out.append(f"## What the final reviewer found\n\n{findings}")
     return "\n\n".join(out) + "\n"
+
+
+def _personal(run: Run) -> str:
+    """What the store recognised as personal data in the records it holds now (personal.py)."""
+    counts = run.store.personal_counts()
+    lines = [
+        f"- `{name}`: {n:,} of its {run.store.counts[name]:,} records ("
+        + ", ".join(f"{KINDS[k]} in {kinds[k]:,}" for k in KINDS if kinds[k])
+        + ")"
+        for name, (n, kinds) in counts.items()
+    ]
+    return (
+        "## Personal data\n\nWhen a record is written or changed, the store looks in every field for what a "
+        "pattern can recognise as personal data: a CPF whose check digits are right, an e-mail address, a "
+        "Brazilian phone number. A person's name is not looked for. The store flags and never refuses: the agent "
+        "that stored the record was asked to keep it only if its task needed it, and the task's reviewer was shown "
+        "the records kept. A match is not proof: a company's own phone number or address matches too. A record "
+        "stored before task-swarm looked (December 2026) is counted the same way, though nobody was asked about "
+        "it. The records that hold some now:\n\n" + ("\n".join(lines) or "- none")
+    )
 
 
 def _one_line(text: str) -> str:

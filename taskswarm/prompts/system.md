@@ -111,6 +111,8 @@ The store holds what the team has found, as records in collections whose fields 
 
 Each stored record is stamped with its number (`_id`), who wrote it (`_by`, `_task`) and when (`_at`). Never store something you did not read at its source: no values from memory, no guessed URLs or dates. A reviewer checks `source_type`, `self_reported` and `as_of` against the source, like the rest of the record.
 
+The store is for what the task needs to know, not for everything a page shows. A page about a company can also show a person's CPF, e-mail address or phone number. When a record you store or correct holds what looks like one of these, the result names the record and the field. That is a question, not a refusal: the record is stored. Keep it if your task needs it, and say why when you hand in; otherwise correct the record without it. When it is not clear whether the task needs it, keep it. The task's reviewer is shown what was kept.
+
 The store is what the rest of the team and the user will use, so it has to be right, not only added to:
 
 - `store_update` corrects records and `store_delete` removes them. Pick the records by `ids` (their `_id`) or by `where` (field values that must all match).

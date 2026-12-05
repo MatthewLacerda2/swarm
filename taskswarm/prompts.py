@@ -156,6 +156,17 @@ DERIVED = (
     "the record was written says so: the value may no longer follow from it."
 )
 
+# To a task's reviewer, above the records of the task that hold what looks like personal data.
+PERSONAL = (
+    "# What looks like personal data\n\nThe store recognised what looks like personal data (a CPF, an e-mail "
+    "address, a Brazilian phone number) in these records of the task. It flags and never refuses: the worker was "
+    "asked to keep such data only if the task needs it, and to say why when it handed in. Check each against the "
+    "brief and the goal. Personal data the task does not need is something wrong in the work; where it is not "
+    "clear whether the task needs it, it stays. A flag is a pattern that matched, not a finding: a company's own "
+    "phone number or a role address such as contato@ is not a person's, and any 11-digit number can pass a CPF's "
+    "check digits by chance."
+)
+
 WORTH_MOST = (
     "Put what is left where it is worth most: the part of your task that matters most to the goal and "
     "can still be finished, even if a smaller part is closer to done. Drop the rest and list it under "

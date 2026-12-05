@@ -10,7 +10,8 @@ the new one is written to signals.jsonl for the lead and the reviewers.
 
 A stored record can be corrected or removed (`change`, in corrections.py), by whoever
 the caller says may. A record of a derived collection names what it was computed from,
-and the records it names must be stored (derivations.py).
+and the records it names must be stored (derivations.py). What looks like personal data
+in a record is flagged, never refused (personal.py).
 
 Records are plain JSON lines under <run>/store/<collection>.jsonl, read-only inside
 the sandboxes at /task/store, so agents read them with any tool. What the orchestrator
@@ -31,6 +32,7 @@ from pathlib import Path
 from .corrections import MAX_REASONS, StoreCorrections
 from .derivations import StoreDerivations
 from .observations import STAMPS, Group, digest, key, now, source
+from .personal import StorePersonal, told
 from .schema import StoreSchema, record_problem
 
 REREAD = "read again at its source, later: the record keeps the later `retrieved`"
@@ -47,6 +49,7 @@ class WriteResult:
     examples: list[str] = field(default_factory=list)
     # of the duplicates, derived ones: the `_id` of the stored record that holds the key
     kept: list[int] = field(default_factory=list)
+    flagged: list = field(default_factory=list)  # (`_id`, flags) of the accepted that look personal
 
     def text(self, collection: str) -> str:
         lines = [
@@ -87,10 +90,13 @@ class WriteResult:
             lines.append("Rejected (nothing was written for these):")
             lines += [f"- {n} x {reason}" for reason, n in self.reasons.most_common(MAX_REASONS)]
             lines += [f"  e.g. {e}" for e in self.examples[:3]]
+        if self.flagged:
+            head = f"{len(self.flagged)} of the accepted hold what looks like personal data, and were stored:"
+            lines.append(told(self.flagged, head))
         return "\n".join(lines)
 
 
-class Store(StoreSchema, StoreDerivations, StoreCorrections):
+class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
     def __init__(self, root: Path, data: Path | None = None) -> None:
         self.root, self.data = root, data  # data: the run's --data folder, for `data:` sources
         root.mkdir(parents=True, exist_ok=True)
@@ -104,6 +110,7 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections):
         self.counts: Counter = Counter()
         self.last_id: Counter = Counter()  # collection -> the highest `_id` given so far
         self.ids: dict[str, set[int]] = {}  # collection -> the `_id`s it holds now
+        self.personal = {}
         self.signals = self.changes = 0
         for name in self.schema:
             self._load(name)
@@ -149,6 +156,7 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections):
         self.keys[name] = {}
         self.counts[name] = 0
         self.ids[name] = set()
+        self.personal[name] = {}
         unnumbered = False
         for rec in self._records(name):
             self.counts[name] += 1
@@ -169,6 +177,7 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections):
             self._rewrite(name, list(numbered()))
             return self._load(name)
         for rec in self._records(name):
+            self._index(name, rec)
             if (k := key(self.schema[name], rec)) is not None:
                 self.keys[name].setdefault(k, Group(digest(self.schema[name], rec))).add(rec)
 
@@ -232,6 +241,8 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections):
                             group.sources[source(rec)] = (sid, rec["retrieved"])
                         continue
                     out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
+                    if flags := self._index(collection, stamped):
+                        res.flagged.append((stamped["_id"], flags))
                     self.last_id[collection] += 1
                     self.ids[collection].add(self.last_id[collection])
                     if k is not None:
