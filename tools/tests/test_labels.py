@@ -29,7 +29,7 @@ def labels(makefile: str) -> dict[str, str]:
 class Labels(unittest.TestCase):
     def test_every_description_fits_githubs_limit(self) -> None:
         found = labels(MAKEFILE.read_text(encoding="utf-8"))
-        self.assertIn("architecture", found)
+        self.assertLessEqual({"architecture", "sonnet"}, found.keys())
         for name, description in found.items():
             with self.subTest(name):
                 self.assertLessEqual(

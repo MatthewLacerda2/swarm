@@ -187,6 +187,7 @@ labels:
 	gh label create foundation     --force --color 0E8A16 --description "Groundwork inside the tool that later features stand on."
 	gh label create feat           --force --color A2EEEF --description "A new capability or resource."
 	gh label create refactor       --force --color C5DEF5 --description "A big change, beside its type: flags the PR for the independent review."
+	gh label create sonnet         --force --color 7057FF --description "Clear enough for a Sonnet coder, beside its type: nothing to decide or find out."
 	gh label create documentation  --force --color 0075CA --description "Edit/add documentation; never waits its turn."
 	gh label create planning       --force --color FBCA04 --description "Changes a decision or the design, or not settled yet. Do not start."
 	gh label create human          --force --color 5319E7 --description "Needs a human in the loop end to end. Do not start."
