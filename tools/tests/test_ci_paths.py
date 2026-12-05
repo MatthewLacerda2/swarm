@@ -23,9 +23,12 @@ def runs(*files: str) -> dict[str, bool]:
 
 class WhatAChangeRuns(unittest.TestCase):
     def test_markdown_only_skips_the_tests(self) -> None:
-        self.assertEqual(
-            runs("README.md", "CLAUDE.md", "connectors/tables/anp-postos.md"), {"test": False}
-        )
+        self.assertEqual(runs("README.md", "CLAUDE.md", "connectors/README.md"), {"test": False})
+
+    def test_the_connectors_cards_and_lessons_run_the_tests(self) -> None:
+        # Markdown, but tests/test_connectors.py holds them to the library's check.
+        for path in ("connectors/tables/anp/fuel-stations.md", "connectors/lessons/ans.md"):
+            self.assertEqual(runs(path), {"test": True}, path)
 
     def test_the_system_prompt_runs_the_tests(self) -> None:
         # Markdown, but it is what every agent is told, and the tests check that.

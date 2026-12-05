@@ -5,10 +5,16 @@
 Two folders, both set in the environment:
     REGULATORS_DIR  holds raw/<source>/ (the downloads, see download_*.sh and README.md)
                     and tmp/ (scratch space). Default: ./regulators
-    LIBRARY_DATA    where the Parquet files go, one folder per source. Default: ./library/data
+    LIBRARY         the library's root, the folder a run is given with --data. Each table
+                    goes in data/<source>/<table>/, as `task-swarm library check --help`
+                    says. Default: ./library
 
-Safe to run again after a power cut: a Parquet file that exists is skipped, and a
-file only gets its final name once it is complete.
+Each table's folder gets its README.md, the card and description in tables/<source>/,
+and the library gets the source's lesson from lessons/, both next to this script. A
+README.md or a lesson the library already has is never overwritten.
+
+Safe to run again after a power cut: a file that exists is skipped, and a file only
+gets its final name once it is complete.
 
 Left out of every table on purpose, as in the library's CNPJ copy: phone numbers, e-mails,
 street lines, names of responsible persons and CPFs. The raw files keep them.
@@ -17,16 +23,20 @@ street lines, names of responsible persons and CPFs. The raw files keep them.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import duckdb
 
+if "LIBRARY_DATA" in os.environ:
+    sys.exit("LIBRARY_DATA is gone: set LIBRARY to the library's root, the folder holding data/")
+HERE = Path(__file__).resolve().parent
 BASE = Path(os.environ.get("REGULATORS_DIR", "regulators")).resolve()
 RAW = BASE / "raw"
 TMP = BASE / "tmp"
-LIB = Path(os.environ.get("LIBRARY_DATA", "library/data")).resolve()
+LIB = Path(os.environ.get("LIBRARY", "library")).resolve()
 
 con = duckdb.connect()
 con.execute("set memory_limit='6GB'")
@@ -46,6 +56,26 @@ def write(sql: str, out: Path) -> None:
     part.rename(out)
     rows = con.execute(f"select count(*) from '{out}'").fetchall()[0][0]
     print(f"  wrote {out.name}: {rows:,} rows")
+
+
+def put(src: Path, dest: Path) -> None:
+    """Copy a description into the library, unless one is there: it may have been edited."""
+    if dest.exists():
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(f".{dest.name}.part")
+    shutil.copyfile(src, part)
+    part.rename(dest)
+
+
+def table(source: str, name: str) -> Path:
+    """The table's folder, data/<source>/<name>/, with its card and its source's lesson."""
+    folder = LIB / "data" / source / name
+    put(HERE / "tables" / source / f"{name}.md", folder / "README.md")
+    lesson = HERE / "lessons" / f"{source}.md"
+    if lesson.exists():
+        put(lesson, LIB / "lessons" / lesson.name)
+    return folder
 
 
 def unzip(archive: Path, member: str | None, dest: Path) -> None:
@@ -73,16 +103,16 @@ def anp() -> None:
                try_strptime(DATAVINCULACAO, '%d/%m/%Y')::date as data_vinculacao
         from {csv(src)}
         """,
-        LIB / "anp-postos/postos_2026-11.parquet",
+        table("anp", "fuel-stations") / "fuel-stations-2026-11.parquet",
     )
 
 
 # --- Anatel: fixed broadband ----------------------------------------------------------------
 
 
-def providers(out_dir: Path) -> None:
+def providers(by_municipality: Path) -> None:
     """One row per provider, at the last month of 2026 it reported (small providers report late)."""
-    m = f"'{out_dir / 'acessos_municipio_2026.parquet'}'"
+    m = f"'{by_municipality}'"
     write(
         f"""
         with last as (select cnpj, max(mes) as mes from {m} group by 1),
@@ -101,14 +131,14 @@ def providers(out_dir: Path) -> None:
         select 2026 as ano, now.*, jan.acessos_2026_01
         from now left join jan using (cnpj)
         """,
-        out_dir / "prestadoras_2026.parquet",
+        table("anatel", "broadband-providers") / "broadband-providers-2026.parquet",
     )
 
 
 def anatel() -> None:
-    out_dir = LIB / "anatel-banda-larga"
-    if (out_dir / "acessos_municipio_2026.parquet").exists():
-        providers(out_dir)
+    out = table("anatel", "broadband-by-municipality") / "broadband-by-municipality-2026.parquet"
+    if out.exists():
+        providers(out)
         return
     member = "Acessos_Banda_Larga_Fixa_2026.csv"
     unzip(RAW / "anatel-banda-larga/acessos_banda_larga_fixa.zip", member, TMP / "anatel")
@@ -126,9 +156,9 @@ def anatel() -> None:
         from {src}
         group by all
         """,
-        out_dir / "acessos_municipio_2026.parquet",
+        out,
     )
-    providers(out_dir)
+    providers(out)
     (TMP / "anatel" / member).unlink(missing_ok=True)
 
 
@@ -136,7 +166,7 @@ def anatel() -> None:
 
 
 def cadastur() -> None:
-    out = LIB / "cadastur-hospedagem/hospedagem_2026-06.parquet"
+    out = table("cadastur", "lodging") / "lodging-2026-06.parquet"
     if out.exists():
         print(f"  skip {out.name} (exists)")
         return
@@ -182,11 +212,17 @@ def cadastur() -> None:
 # --- ANS: health-plan operators ---------------------------------------------------------------
 
 UFS = "AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO XX".split()
-QUARTERS = ["1T2025", "2T2025", "3T2025", "4T2025", "1T2026", "2T2026"]
+QUARTERS = ["1T2025", "2T2025", "3T2025", "4T2025", "1T2026", "2T2026"]  # as ANS names them
+
+
+def statement(q: str) -> Path:
+    """The file of quarter `q` ("1T2025") in the statements table, named 2025-q1."""
+    return table("ans", "financial-statements") / f"financial-statements-{q[2:]}-q{q[0]}.parquet"
 
 
 def ans() -> None:
-    out_dir = LIB / "ans-planos-de-saude"
+    # The register alone is a step on the way: the operators table holds all of it.
+    register = TMP / "ans-operators-2026-11.parquet"
     write(
         f"""
         select lpad(REGISTRO_OPERADORA, 6, '0') as registro_ans, lpad(CNPJ, 14, '0') as cnpj,
@@ -196,7 +232,7 @@ def ans() -> None:
                try_cast(DATA_REGISTRO_ANS as date) as data_registro_ans
         from {csv(RAW / "ans-operadoras/Relatorio_cadop.csv")}
         """,
-        out_dir / "operadoras_2026-11.parquet",
+        register,
     )
 
     # Beneficiaries: one state at a time, so the unzipped CSVs never pile up on disk.
@@ -222,11 +258,12 @@ def ans() -> None:
             part,
         )
         (TMP / "ans-benef" / f"{name}.csv").unlink(missing_ok=True)
-    write(f"select * from '{parts}/*.parquet'", out_dir / "beneficiarios_2026-09.parquet")
+    members = table("ans", "members-by-municipality") / "members-by-municipality-2026-09.parquet"
+    write(f"select * from '{parts}/*.parquet'", members)
 
     # Financial statements: every account, six quarters.
     for q in QUARTERS:
-        out = out_dir / f"contas_{q}.parquet"
+        out = statement(q)
         if out.exists():
             print(f"  skip {out.name} (exists)")
             continue
@@ -246,7 +283,7 @@ def ans() -> None:
     # One row per operator: who it is, how many members, how much it took in.
     def conta(q: str, code: str, name: str) -> str:
         return (
-            f"(select registro_ans, sum(saldo_final) as {name} from '{out_dir}/contas_{q}.parquet' "
+            f"(select registro_ans, sum(saldo_final) as {name} from '{statement(q)}' "
             f"where conta = '{code}' group by 1) as {name}_t"
         )
 
@@ -267,15 +304,15 @@ def ans() -> None:
                    sum(beneficiarios) filter (cobertura = 'Médico-hospitalar') as beneficiarios_medico_2026_09,
                    sum(beneficiarios) filter (cobertura = 'Odontológico') as beneficiarios_odonto_2026_09,
                    count(distinct municipio_ibge6) filter (beneficiarios > 0) as municipios_com_beneficiarios
-            from '{out_dir}/beneficiarios_2026-09.parquet' group by 1
+            from '{members}' group by 1
         )
         select o.*, b.* exclude (registro_ans),
                receita_2025, contraprestacoes_2025, despesa_2025, eventos_assistenciais_2025,
                ativo_2025_12, patrimonio_liquido_2025_12, receita_2026_1sem
-        from '{out_dir}/operadoras_2026-11.parquet' o
+        from '{register}' o
         left join b using (registro_ans) {join_sql}
         """,
-        out_dir / "operadoras_resumo.parquet",
+        table("ans", "operators") / "operators-2026-11.parquet",
     )
 
 
@@ -283,8 +320,11 @@ def ans() -> None:
 
 
 def cnes() -> None:
-    out_dir = LIB / "cnes-saude"
     month = "202610"
+    files = {
+        name: table("cnes", name) / f"{name}-2026-10.parquet"
+        for name in ("establishments", "beds", "equipment")
+    }
     names = [
         "tbEstabelecimento",
         "rlEstabComplementar",
@@ -297,15 +337,7 @@ def cnes() -> None:
         "tbNaturezaJuridica",
         "tbCargaHorariaSus",
     ]
-    done = all(
-        (out_dir / f).exists()
-        for f in (
-            "estabelecimentos_2026-10.parquet",
-            "leitos_2026-10.parquet",
-            "equipamentos_2026-10.parquet",
-        )
-    )
-    if done:
+    if all(f.exists() for f in files.values()):
         print("  skip cnes (exists)")
         return
     d = TMP / "cnes"
@@ -331,7 +363,7 @@ def cnes() -> None:
         left join {t("tbLeito")} l using (CO_LEITO)
         where e.TP_PFPJ = '3'
         """,
-        out_dir / "leitos_2026-10.parquet",
+        files["beds"],
     )
     write(
         f"""
@@ -345,7 +377,7 @@ def cnes() -> None:
         left join {t("tbTipoEquipamento")} tk on trim(tk.CO_TIPO_EQUIPAMENTO) = trim(q.CO_TIPO_EQUIPAMENTO)
         where e.TP_PFPJ = '3'
         """,
-        out_dir / "equipamentos_2026-10.parquet",
+        files["equipment"],
     )
     write(
         f"""
@@ -356,10 +388,10 @@ def cnes() -> None:
             from {t("tbCargaHorariaSus")} group by 1
         ),
         beds as (select co_unidade as CO_UNIDADE, sum(leitos_existentes) as leitos, sum(leitos_sus) as leitos_sus
-                 from '{out_dir}/leitos_2026-10.parquet' group by 1),
+                 from '{files["beds"]}' group by 1),
         eq as (select co_unidade as CO_UNIDADE, sum(existentes) as equipamentos,
                       sum(existentes) filter (tipo_equipamento = 'DIAGNOSTICO POR IMAGEM') as equipamentos_imagem
-               from '{out_dir}/equipamentos_2026-10.parquet' group by 1)
+               from '{files["equipment"]}' group by 1)
         select e.CO_UNIDADE as co_unidade, e.CO_CNES as cnes,
                nullif(e.NU_CNPJ, '') as cnpj, nullif(e.NU_CNPJ_MANTENEDORA, '') as cnpj_mantenedora,
                coalesce(nullif(e.NU_CNPJ, ''), nullif(e.NU_CNPJ_MANTENEDORA, '')) as cnpj_proprio_ou_mantenedora,
@@ -385,7 +417,7 @@ def cnes() -> None:
         left join beds using (CO_UNIDADE) left join eq using (CO_UNIDADE) left join staff using (CO_UNIDADE)
         where e.TP_PFPJ = '3'
         """,
-        out_dir / "estabelecimentos_2026-10.parquet",
+        files["establishments"],
     )
 
 

@@ -15,8 +15,9 @@ whether it counts, and a `!` excludes, which is how GitHub reads a workflow's
 `paths:` filter. `*` stops at a `/`, `**` does not. Markdown counts only where
 the code reads it: `taskswarm/prompts/system.md` is what every agent is told,
 and the tests check what agents are told, so everything under `taskswarm/`
-counts. Before excluding a Markdown file, check that no test reads it; a page
-the tests read and this list skips is a change that merges unchecked and turns
+counts, and `tests/test_connectors.py` reads the connectors' cards and lessons.
+Before excluding a Markdown file, check that no test reads it; a page the
+tests read and this list skips is a change that merges unchecked and turns
 `main` red.
 
 Every tracked file is either claimed by a job or listed in `UNGATED`, and
@@ -36,14 +37,17 @@ import sys
 from pathlib import PurePosixPath
 
 JOBS: dict[str, tuple[str, ...]] = {
-    # The code, its tests and what they run: the agents' commands
-    # (agent_bin/), the sandboxes' slice (deploy/) and the runner's
-    # preparation (.github/actions/). A change to the task runner, the
+    # The code, its tests and what they run or read: the agents' commands
+    # (agent_bin/), the sandboxes' slice (deploy/), the runner's preparation
+    # (.github/actions/), and the connectors' cards and lessons, which a test
+    # holds to the library's check. A change to the task runner, the
     # dependencies or the workflow can break the tests, and only running them
     # shows it.
     "test": (
         "taskswarm/**",
         "tests/**",
+        "connectors/tables/**",
+        "connectors/lessons/**",
         "agent_bin/**",
         "deploy/**",
         ".github/actions/**",
@@ -56,10 +60,12 @@ JOBS: dict[str, tuple[str, ...]] = {
 }
 
 # Tracked files no test reads. A change to only these runs the jobs that run
-# on every change (`changes`, `lint`, `tools`, `CI ok`). `tools/` and
-# `connectors/` are here because the tests import neither: the `tools` job
-# tests tools/, and the `lint` job lints both. `.githooks/` runs only on a
-# developer's commit, and `.git-blame-ignore-revs` only in `git blame`.
+# on every change (`changes`, `lint`, `tools`, `CI ok`). `tools/` and the
+# connectors' scripts are here because the tests import neither: the `tools`
+# job tests tools/, and the `lint` job lints both. The connectors' cards and
+# lessons are Markdown the tests read, claimed by `test` above. `.githooks/`
+# runs only on a developer's commit, and `.git-blame-ignore-revs` only in
+# `git blame`.
 UNGATED = (
     "**/*.md",
     "LICENSE",
