@@ -78,12 +78,15 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "taskswarm/searches.py",
         "taskswarm/db.py",
     ),
-    # The system prompt, the tools and the assignments every agent is given.
+    # The system prompt, the tools and the assignments every agent is given,
+    # and the head of a data library's generated list of tables, which every
+    # agent of a run given that library reads in its system prompt.
     "what agents are told": (
         "taskswarm/prompts/**",
         "taskswarm/prompts.py",
         "taskswarm/assignments.py",
         "taskswarm/tools.py",
+        "taskswarm/library.py",
     ),
     # The workflows and the protection on `main`, the task runner, the
     # repository tools (a gate of their own), the hooks, the project file that
