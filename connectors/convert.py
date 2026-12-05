@@ -44,23 +44,37 @@ con.execute(f"set temp_directory='{TMP}/duckdb'")
 con.execute("set preserve_insertion_order=false")
 
 
-def write(sql: str, out: Path) -> None:
-    """Run a query into a Parquet file, under a temporary name until it is whole."""
-    if out.exists():
-        print(f"  skip {out.name} (exists)")
+def done(out: Path, card: bool) -> bool:
+    """Whether `out` is there already; if so, and it is a whole table, its card goes in."""
+    if not out.exists():
+        return False
+    print(f"  skip {out.name} (exists)")
+    if card:
+        describe(out.parent)
+    return True
+
+
+def write(sql: str, out: Path, card: bool = True) -> None:
+    """Run a query into a Parquet file, under a hidden temporary name until it is whole.
+    With `card`, `out` is the whole of a table, and its card goes in once it exists."""
+    if done(out, card):
         return
     out.parent.mkdir(parents=True, exist_ok=True)
-    part = out.with_suffix(".parquet.part")
+    part = out.with_name(f".{out.name}.part")
     part.unlink(missing_ok=True)
     con.execute(f"copy ({sql}) to '{part}' (format parquet, compression zstd)")
     part.rename(out)
     rows = con.execute(f"select count(*) from '{out}'").fetchall()[0][0]
     print(f"  wrote {out.name}: {rows:,} rows")
+    if card:
+        describe(out.parent)
 
 
 def put(src: Path, dest: Path) -> None:
     """Copy a description into the library, unless one is there: it may have been edited."""
     if dest.exists():
+        if dest.read_bytes() != src.read_bytes():
+            print(f"  kept {dest}: differs from {src}, replace it by hand if the table changed")
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".{dest.name}.part")
@@ -69,13 +83,21 @@ def put(src: Path, dest: Path) -> None:
 
 
 def table(source: str, name: str) -> Path:
-    """The table's folder, data/<source>/<name>/, with its card and its source's lesson."""
-    folder = LIB / "data" / source / name
-    put(HERE / "tables" / source / f"{name}.md", folder / "README.md")
+    """The table's folder, data/<source>/<name>/. Stops at once when the table has no card
+    in tables/, before a long step writes data that would have none."""
+    if not (HERE / "tables" / source / f"{name}.md").is_file():
+        sys.exit(f"tables/{source}/{name}.md: no card for data/{source}/{name}/; write it first")
+    return LIB / "data" / source / name
+
+
+def describe(folder: Path) -> None:
+    """Put a table's card in its folder, and its source's lesson in the library's lessons/.
+    Called only once the table's files exist, so a card never describes missing data."""
+    source = folder.parent.name
+    put(HERE / "tables" / source / f"{folder.name}.md", folder / "README.md")
     lesson = HERE / "lessons" / f"{source}.md"
     if lesson.exists():
         put(lesson, LIB / "lessons" / lesson.name)
-    return folder
 
 
 def unzip(archive: Path, member: str | None, dest: Path) -> None:
@@ -92,7 +114,6 @@ def csv(path: str | Path, extra: str = "") -> str:
 
 
 def anp() -> None:
-    src = RAW / "anp-postos/dados-cadastrais-revendedores-varejistas-combustiveis-automoveis.csv"
     write(
         f"""
         select CODIGOISIMP as codigo_simp, AUTORIZACAO as autorizacao,
@@ -101,7 +122,7 @@ def anp() -> None:
                BAIRRO as bairro, CEP as cep, UF as uf, MUNICIPIO as municipio,
                BANDEIRA as bandeira,
                try_strptime(DATAVINCULACAO, '%d/%m/%Y')::date as data_vinculacao
-        from {csv(src)}
+        from {csv(RAW / "anp-postos/dados-cadastrais-revendedores-varejistas-combustiveis-automoveis.csv")}
         """,
         table("anp", "fuel-stations") / "fuel-stations-2026-11.parquet",
     )
@@ -110,7 +131,7 @@ def anp() -> None:
 # --- Anatel: fixed broadband ----------------------------------------------------------------
 
 
-def providers(by_municipality: Path) -> None:
+def providers(by_municipality: Path, out: Path) -> None:
     """One row per provider, at the last month of 2026 it reported (small providers report late)."""
     m = f"'{by_municipality}'"
     write(
@@ -131,35 +152,33 @@ def providers(by_municipality: Path) -> None:
         select 2026 as ano, now.*, jan.acessos_2026_01
         from now left join jan using (cnpj)
         """,
-        table("anatel", "broadband-providers") / "broadband-providers-2026.parquet",
+        out,
     )
 
 
 def anatel() -> None:
     out = table("anatel", "broadband-by-municipality") / "broadband-by-municipality-2026.parquet"
-    if out.exists():
-        providers(out)
-        return
-    member = "Acessos_Banda_Larga_Fixa_2026.csv"
-    unzip(RAW / "anatel-banda-larga/acessos_banda_larga_fixa.zip", member, TMP / "anatel")
-    src = csv(TMP / "anatel" / member)
-    write(
-        f"""
-        select "Ano"::int as ano, "Mês"::int as mes, lpad("CNPJ", 14, '0') as cnpj,
-               any_value("Empresa") as empresa, any_value("Grupo Econômico") as grupo_economico,
-               any_value("Porte da Prestadora") as porte_prestadora,
-               "UF" as uf, any_value("Município") as municipio,
-               "Código IBGE Município" as municipio_ibge,
-               sum("Acessos"::bigint) as acessos,
-               sum("Acessos"::bigint) filter ("Tipo de Pessoa" = 'Pessoa Jurídica') as acessos_empresas,
-               sum("Acessos"::bigint) filter ("Meio de Acesso" = 'Fibra') as acessos_fibra
-        from {src}
-        group by all
-        """,
-        out,
-    )
-    providers(out)
-    (TMP / "anatel" / member).unlink(missing_ok=True)
+    by_provider = table("anatel", "broadband-providers") / "broadband-providers-2026.parquet"
+    if not done(out, card=True):
+        member = "Acessos_Banda_Larga_Fixa_2026.csv"
+        unzip(RAW / "anatel-banda-larga/acessos_banda_larga_fixa.zip", member, TMP / "anatel")
+        write(
+            f"""
+            select "Ano"::int as ano, "Mês"::int as mes, lpad("CNPJ", 14, '0') as cnpj,
+                   any_value("Empresa") as empresa, any_value("Grupo Econômico") as grupo_economico,
+                   any_value("Porte da Prestadora") as porte_prestadora,
+                   "UF" as uf, any_value("Município") as municipio,
+                   "Código IBGE Município" as municipio_ibge,
+                   sum("Acessos"::bigint) as acessos,
+                   sum("Acessos"::bigint) filter ("Tipo de Pessoa" = 'Pessoa Jurídica') as acessos_empresas,
+                   sum("Acessos"::bigint) filter ("Meio de Acesso" = 'Fibra') as acessos_fibra
+            from {csv(TMP / "anatel" / member)}
+            group by all
+            """,
+            out,
+        )
+        (TMP / "anatel" / member).unlink(missing_ok=True)
+    providers(out, by_provider)
 
 
 # --- Cadastur: lodging ----------------------------------------------------------------------
@@ -167,21 +186,17 @@ def anatel() -> None:
 
 def cadastur() -> None:
     out = table("cadastur", "lodging") / "lodging-2026-06.parquet"
-    if out.exists():
-        print(f"  skip {out.name} (exists)")
+    if done(out, card=True):
         return
     import openpyxl
     import pyarrow as pa
 
-    wb = openpyxl.load_workbook(
-        RAW / "cadastur-hospedagem/meios-de-hospedagem-2-trimestre-2026.xlsx", read_only=True
-    )
+    xlsx = RAW / "cadastur-hospedagem/meios-de-hospedagem-2-trimestre-2026.xlsx"
+    wb = openpyxl.load_workbook(xlsx, read_only=True)
     rows = wb.worksheets[0].iter_rows(values_only=True)
     header = [str(h).strip() for h in next(rows)]
     cols: dict[str, list] = {h: [] for h in header}
-    for row in rows:
-        if row[1] is None:
-            continue
+    for row in (r for r in rows if r[1] is not None):
         for h, v in zip(header, row, strict=False):
             cols[h].append(None if v is None else str(v))
     con.register("raw", pa.table(cols))
@@ -215,57 +230,62 @@ UFS = "AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC S
 QUARTERS = ["1T2025", "2T2025", "3T2025", "4T2025", "1T2026", "2T2026"]  # as ANS names them
 
 
-def statement(q: str) -> Path:
-    """The file of quarter `q` ("1T2025") in the statements table, named 2025-q1."""
-    return table("ans", "financial-statements") / f"financial-statements-{q[2:]}-q{q[0]}.parquet"
-
-
 def ans() -> None:
-    # The register alone is a step on the way: the operators table holds all of it.
+    statements = table("ans", "financial-statements")
+
+    def statement(q: str) -> Path:
+        """The file of quarter `q` ("1T2025") in the statements table, named 2025-q1."""
+        return statements / f"financial-statements-{q[2:]}-q{q[0]}.parquet"
+
+    members = table("ans", "members-by-municipality") / "members-by-municipality-2026-09.parquet"
+    operators = table("ans", "operators") / "operators-2026-11.parquet"
+    # The register alone is a step on the way to the operators table, which holds all of it.
     register = TMP / "ans-operators-2026-11.parquet"
-    write(
-        f"""
-        select lpad(REGISTRO_OPERADORA, 6, '0') as registro_ans, lpad(CNPJ, 14, '0') as cnpj,
-               RAZAO_SOCIAL as razao_social, NOME_FANTASIA as nome_fantasia,
-               MODALIDADE as modalidade, CIDADE as municipio, UF as uf, CEP as cep,
-               REGIAO_DE_COMERCIALIZACAO as regiao_de_comercializacao,
-               try_cast(DATA_REGISTRO_ANS as date) as data_registro_ans
-        from {csv(RAW / "ans-operadoras/Relatorio_cadop.csv")}
-        """,
-        register,
-    )
+    if not operators.exists():
+        write(
+            f"""
+            select lpad(REGISTRO_OPERADORA, 6, '0') as registro_ans, lpad(CNPJ, 14, '0') as cnpj,
+                   RAZAO_SOCIAL as razao_social, NOME_FANTASIA as nome_fantasia,
+                   MODALIDADE as modalidade, CIDADE as municipio, UF as uf, CEP as cep,
+                   REGIAO_DE_COMERCIALIZACAO as regiao_de_comercializacao,
+                   try_cast(DATA_REGISTRO_ANS as date) as data_registro_ans
+            from {csv(RAW / "ans-operadoras/Relatorio_cadop.csv")}
+            """,
+            register,
+            card=False,
+        )
 
     # Beneficiaries: one state at a time, so the unzipped CSVs never pile up on disk.
     parts = TMP / "ans-benef-parts"
-    for uf in UFS:
-        part = parts / f"{uf}.parquet"
-        if part.exists():
-            continue
-        name = f"pda-024-icb-{uf}-2026_09"
-        unzip(RAW / f"ans-beneficiarios/{name}.zip", None, TMP / "ans-benef")
-        write(
-            f"""
-            select ID_CMPT_MOVEL as mes, lpad(CD_OPERADORA, 6, '0') as registro_ans,
-                   lpad(NR_CNPJ, 14, '0') as cnpj, SG_UF as uf, CD_MUNICIPIO as municipio_ibge6,
-                   any_value(NM_MUNICIPIO) as municipio,
-                   COBERTURA_ASSIST_PLAN as cobertura, DE_CONTRATACAO_PLANO as contratacao,
-                   sum(QT_BENEFICIARIO_ATIVO::bigint) as beneficiarios,
-                   sum(QT_BENEFICIARIO_ADERIDO::bigint) as aderidos_no_mes,
-                   sum(QT_BENEFICIARIO_CANCELADO::bigint) as cancelados_no_mes
-            from {csv(TMP / "ans-benef" / (name + ".csv"))}
-            group by all
-            """,
-            part,
-        )
-        (TMP / "ans-benef" / f"{name}.csv").unlink(missing_ok=True)
-    members = table("ans", "members-by-municipality") / "members-by-municipality-2026-09.parquet"
-    write(f"select * from '{parts}/*.parquet'", members)
+    if not done(members, card=True):
+        for uf in UFS:
+            part = parts / f"{uf}.parquet"
+            if part.exists():
+                continue
+            name = f"pda-024-icb-{uf}-2026_09"
+            unzip(RAW / f"ans-beneficiarios/{name}.zip", None, TMP / "ans-benef")
+            write(
+                f"""
+                select ID_CMPT_MOVEL as mes, lpad(CD_OPERADORA, 6, '0') as registro_ans,
+                       lpad(NR_CNPJ, 14, '0') as cnpj, SG_UF as uf, CD_MUNICIPIO as municipio_ibge6,
+                       any_value(NM_MUNICIPIO) as municipio,
+                       COBERTURA_ASSIST_PLAN as cobertura, DE_CONTRATACAO_PLANO as contratacao,
+                       sum(QT_BENEFICIARIO_ATIVO::bigint) as beneficiarios,
+                       sum(QT_BENEFICIARIO_ADERIDO::bigint) as aderidos_no_mes,
+                       sum(QT_BENEFICIARIO_CANCELADO::bigint) as cancelados_no_mes
+                from {csv(TMP / "ans-benef" / (name + ".csv"))}
+                group by all
+                """,
+                part,
+                card=False,
+            )
+            (TMP / "ans-benef" / f"{name}.csv").unlink(missing_ok=True)
+        write(f"select * from '{parts}/*.parquet'", members)
 
     # Financial statements: every account, six quarters.
     for q in QUARTERS:
         out = statement(q)
-        if out.exists():
-            print(f"  skip {out.name} (exists)")
+        if done(out, card=False):  # the card goes in once every quarter is there
             continue
         unzip(RAW / f"ans-demonstracoes/{q}.zip", None, TMP / "ans-contas")
         write(
@@ -277,8 +297,10 @@ def ans() -> None:
             from {csv(TMP / "ans-contas" / (q + ".csv"))}
             """,
             out,
+            card=False,
         )
         (TMP / "ans-contas" / f"{q}.csv").unlink(missing_ok=True)
+    describe(statements)
 
     # One row per operator: who it is, how many members, how much it took in.
     def conta(q: str, code: str, name: str) -> str:
@@ -312,7 +334,7 @@ def ans() -> None:
         from '{register}' o
         left join b using (registro_ans) {join_sql}
         """,
-        table("ans", "operators") / "operators-2026-11.parquet",
+        operators,
     )
 
 
@@ -325,20 +347,11 @@ def cnes() -> None:
         name: table("cnes", name) / f"{name}-2026-10.parquet"
         for name in ("establishments", "beds", "equipment")
     }
-    names = [
-        "tbEstabelecimento",
-        "rlEstabComplementar",
-        "rlEstabEquipamento",
-        "tbLeito",
-        "tbEquipamento",
-        "tbTipoUnidade",
-        "tbTipoEquipamento",
-        "tbMunicipio",
-        "tbNaturezaJuridica",
-        "tbCargaHorariaSus",
-    ]
-    if all(f.exists() for f in files.values()):
-        print("  skip cnes (exists)")
+    names = (
+        "tbEstabelecimento rlEstabComplementar rlEstabEquipamento tbLeito tbEquipamento "
+        "tbTipoUnidade tbTipoEquipamento tbMunicipio tbNaturezaJuridica tbCargaHorariaSus"
+    ).split()
+    if all([done(f, card=True) for f in files.values()]):  # a list: each one's card goes in
         return
     d = TMP / "cnes"
     if not all((d / f"{n}{month}.csv").exists() for n in names):

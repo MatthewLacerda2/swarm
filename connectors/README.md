@@ -22,11 +22,12 @@ fetched with one `curl` each; the address is in each source's description.
 
 Each table goes where the library's convention puts it, `data/<source>/<table>/` (the
 convention in full: `task-swarm library check --help`). Its description is
-`tables/<source>/<table>.md`, which opens with the table's card; the scripts copy it into
-the table's folder as its README.md. What is true of every table of a source is its
-lesson, `lessons/<source>.md`, which `convert.py` copies to the library's `lessons/`. A
-README.md or a lesson the library already has is never overwritten: it may have been
-edited since. `tests/test_connectors.py` holds every card and lesson here to the library's
+`tables/<source>/<table>.md`, which opens with the table's card; once a table's files are
+written, the scripts copy it into the table's folder as its README.md. What is true of
+every table of a source is its lesson, `lessons/<source>.md`, which `convert.py` copies to
+the library's `lessons/` at the same time. A README.md or a lesson the library already
+has is never overwritten, since it may have been edited: when it differs from the one
+here, the script prints a `kept` line naming both. `tests/test_connectors.py` holds every card and lesson here to the library's
 check.
 
 | Table | Source | One row is | Measures |
@@ -51,6 +52,10 @@ checked against the CNPJ register and what to know before trusting a number from
 
 ## Running
 
+**A library made before these paths: move its files first** (table below), or the
+scripts rebuild every table from the raw files under the new names (hours, the CNPJ keys
+included), beside the old copies, and `library check` refuses the old folders.
+
     export REGULATORS_DIR=/path/to/regulators   # gets raw/ and tmp/
     export LIBRARY=/path/to/library             # the library's root: gets data/ and lessons/
     ./download_big.sh
@@ -61,13 +66,39 @@ checked against the CNPJ register and what to know before trusting a number from
 
 `LIBRARY` replaces `LIBRARY_DATA`, which named the library's `data/` folder; both scripts
 stop if `LIBRARY_DATA` is still set. `build_chaves.py` reads the CNPJ register's
-establishments at `$LIBRARY/data/receita-cnpj/establishments/*.parquet`, which these
-scripts do not make. The last line writes the library's list of tables, once every card
-passes.
+establishment files, `estabelecimentos_*.parquet`, in
+`$LIBRARY/data/receita-cnpj/establishments/`, which these scripts do not make; the
+register's other files (companies, partners, municipalities, …) are tables of their own
+and go in folders of their own. The last line writes the library's list of tables, once
+every card passes.
 
 File names carry the month of the data. To add a month, download it, change the names in
 `convert.py` and the card's `period`, `files` and figures here, and replace the card in
 the library by hand: the scripts never overwrite one.
+
+### Moving a library made before
+
+Each file moves into its table's folder under its new name; then copy the table's
+description here to that folder's README.md, and each lesson here to the library's
+`lessons/`. Nothing else is renamed.
+
+| Old file, under the old `data/` | New file, under the library's `data/` |
+|---|---|
+| `anp-postos/postos_2026-11.parquet` | `anp/fuel-stations/fuel-stations-2026-11.parquet` |
+| `anatel-banda-larga/acessos_municipio_2026.parquet` | `anatel/broadband-by-municipality/broadband-by-municipality-2026.parquet` |
+| `anatel-banda-larga/prestadoras_2026.parquet` | `anatel/broadband-providers/broadband-providers-2026.parquet` |
+| `cadastur-hospedagem/hospedagem_2026-06.parquet` | `cadastur/lodging/lodging-2026-06.parquet` |
+| `ans-planos-de-saude/operadoras_resumo.parquet` | `ans/operators/operators-2026-11.parquet` |
+| `ans-planos-de-saude/operadoras_2026-11.parquet` | none: the operators table holds all of it |
+| `ans-planos-de-saude/beneficiarios_2026-09.parquet` | `ans/members-by-municipality/members-by-municipality-2026-09.parquet` |
+| `ans-planos-de-saude/contas_1T2025.parquet` (and each quarter to `2T2026`) | `ans/financial-statements/financial-statements-2025-q1.parquet` (`2026-q2`) |
+| `cnes-saude/estabelecimentos_2026-10.parquet` | `cnes/establishments/establishments-2026-10.parquet` |
+| `cnes-saude/leitos_2026-10.parquet` | `cnes/beds/beds-2026-10.parquet` |
+| `cnes-saude/equipamentos_2026-10.parquet` | `cnes/equipment/equipment-2026-10.parquet` |
+| `cnpj-chaves-2026-11/estabelecimentos_chaves.parquet` | `receita-cnpj/establishment-keys/establishment-keys-2026-11.parquet` |
+| `cnpj-chaves-2026-11/empresas_chaves.parquet` | `receita-cnpj/company-keys/company-keys-2026-11.parquet` |
+| `cnpj-chaves-2026-11/ativos_por_cnae_uf.parquet` | `receita-cnpj/active-by-activity-and-state/active-by-activity-and-state-2026-11.parquet` |
+| `cnpj-brasil-2026-11/estabelecimentos_*.parquet` | `receita-cnpj/establishments/`, names kept |
 
 ## Personal data
 
