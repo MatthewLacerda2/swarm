@@ -446,8 +446,8 @@ def warning(root: Path, shown: int = 3) -> str | None:
         return None
     try:
         problems = check(root)
-    except OSError as e:
-        problems = [f"the check could not read everything in it: {e}"]
+    except Exception as e:  # a warning never stops a run, whatever the folder holds
+        problems = [f"the check could not finish: {type(e).__name__}: {e}"]
     if not problems:
         return None
     first = f"The first {shown}:" if len(problems) > shown else "In full:"

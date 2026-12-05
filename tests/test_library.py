@@ -455,3 +455,36 @@ def test_a_library_that_passes_and_a_plain_folder_get_no_warning(
         main(["run", "--id", name, "--data", str(folder), "do a thing"])
     assert "Warning" not in capsys.readouterr().out and started == ["lib", "plain"]
     assert library.warning(lib / "data") is None  # a source folder is not a library either
+
+
+def test_a_check_that_fails_or_is_interrupted_is_a_run_s_own_affair(
+    lib: Path, started: list[str], monkeypatch: pytest.MonkeyPatch, capsys
+):
+    def broken(root: Path) -> list[str]:
+        raise RuntimeError("something in the folder")
+
+    monkeypatch.setattr(library, "check", broken)
+    main(["run", "--id", "broken", "--data", str(lib), "do a thing"])
+    out = capsys.readouterr().out
+    assert "the check could not finish: RuntimeError: something in the folder" in out
+    assert started == ["broken"]
+
+    def interrupted(root: Path) -> list[str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(library, "check", interrupted)
+    assert main(["run", "--id", "stopped", "--data", str(lib), "do a thing"]) == 130
+    assert "continue with: task-swarm resume stopped" in capsys.readouterr().out
+    assert DB(config.RUNS_ROOT / "stopped/run.db").get_meta("status") == "interrupted"
+
+
+def test_the_command_line_imports_no_orchestrator_to_read_its_arguments():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\nfrom taskswarm.__main__ import main\ntry: main(['list', '--help'])\n"
+        "except SystemExit: pass\nprint(sorted(m for m in sys.modules if m.startswith('taskswarm')))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
+    assert "taskswarm.library_draft" in out and "taskswarm.orchestrator" not in out

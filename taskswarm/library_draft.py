@@ -32,10 +32,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import library
-from .library_write import Waiting, _write, waiting_runs
 
 if TYPE_CHECKING:
     import pyarrow as pa
+
+    from .library_write import Waiting
 
 INSTALL = (
     "`library draft` reads Parquet files with pyarrow, which is not installed. It is the "
@@ -229,6 +230,8 @@ def _held(folder: Path, waiting: list[Waiting]) -> str | None:
 def _one(folder: Path, label: str, write: list[Waiting] | None) -> tuple[bool, str]:
     """A table folder drafted: (True, the card or what was written), or (False, why not).
     `write` is None to print the card, else the runs that can still resume."""
+    from . import library_write  # here, not at the top: it imports the orchestrator
+
     readme = folder / "README.md"
     there = (
         f"{label}/README.md: already there, and a draft never writes over one; "
@@ -247,7 +250,7 @@ def _one(folder: Path, label: str, write: list[Waiting] | None) -> tuple[bool, s
     if write is None:
         return True, card
     try:
-        _write(readme, card, new=True)
+        library_write._write(readme, card, new=True)
     except FileExistsError:
         return False, there
     except OSError as e:  # a folder it may not write in, a full disk: this table only
@@ -266,6 +269,8 @@ def main(folder: str, write: bool, every: bool) -> int:
         import pyarrow.parquet  # noqa: F401  (only to know it is there)
     except ImportError:
         raise SystemExit(INSTALL) from None
+    from . import library_write
+
     root = Path(os.path.abspath(folder))  # a table folder that is a link keeps its place
     if not root.is_dir():
         raise SystemExit(f"{folder} is not a folder")
@@ -276,7 +281,7 @@ def main(folder: str, write: bool, every: bool) -> int:
             "and data/<source>/README.md hold its lists of tables, which agents read. Without "
             "--write the draft is printed."
         )
-    waiting = waiting_runs() if write else None
+    waiting = library_write.waiting_runs() if write else None
     if not every:
         ok, text = _one(root, folder.rstrip("/") or "/", waiting)
         print(text, end="" if ok and not write else "\n")

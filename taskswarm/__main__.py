@@ -43,9 +43,9 @@ def _check_host() -> None:
 def _execute(run: Run) -> int:
     from . import library, orchestrator, readme, status
 
-    if run.cfg.data_dir and (warning := library.warning(Path(run.cfg.data_dir))):
-        print(warning, flush=True)
     try:
+        if run.cfg.data_dir and (warning := library.warning(Path(run.cfg.data_dir))):
+            print(warning, flush=True)
         asyncio.run(orchestrator.execute(run))
     except KeyboardInterrupt:
         run.db.set_meta("status", "interrupted")
