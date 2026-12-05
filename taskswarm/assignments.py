@@ -300,6 +300,10 @@ def final_first(
         "Check too that each conclusion it draws (anything no single record or source says by itself) says what "
         "was searched for against it and what came back, or why it could not be, and still stands given what came "
         "back.",
+        "Check too that it keeps apart what a source says, what the team concluded and what is missing, and that "
+        "each conclusion says how sure the team is with a word of the scale the system prompt gives (*If you are "
+        "the lead*), and with no other word. Check against the records behind each conclusion that its word follows "
+        "from them: a conclusion surer than its records allow is unsupported.",
         "Check too that it answers what the user asked. Where a checkpoint's answer (above) was `no` or `unclear`, "
         "see what the lead did about it: a deliverable that still presents as a result what the checkpoint showed "
         "does not work gets `fail`, however clearly it lists the weakness further down.",
@@ -329,7 +333,7 @@ def final_again(run: Run, n: int, deliverable: str, summary: str) -> str:
             "re-run what it rests on. What you already checked and found right stands unless the lead changed it, so "
             "don't start the review over. A new problem counts only if it makes something the deliverable says wrong, "
             "or is a conclusion added since your last review that doesn't say what was searched for against it (or "
-            "why nothing could be). "
+            "why nothing could be) or how sure the team is of it on the scale. "
             "Then give your `verdict` again; in `findings`, say for each earlier problem whether it is fixed.",
         ]
     )
