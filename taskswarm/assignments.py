@@ -10,7 +10,8 @@ import json
 import sqlite3
 
 from . import config
-from .prompts import WORTH_MOST, _budget, identity
+from .observations import listed
+from .prompts import AGREEING, WORTH_MOST, _budget, identity
 from .run import Run
 
 
@@ -180,6 +181,12 @@ def _handed_in(task: sqlite3.Row) -> list[str]:
     ]
 
 
+def _agreeing(run: Run, task: sqlite3.Row) -> list[str]:
+    """The keys where a record of the task and a record read at another source agree."""
+    found = run.store.agreeing(task["id"])
+    return [f"{AGREEING}\n\n{listed(found)}"] if found else []
+
+
 def _review_count(run: Run, task: sqlite3.Row) -> str:
     return (
         f"This is review {task['attempts']} of this task. Its work was sent back {task['fails']} times so far; "
@@ -193,6 +200,7 @@ def review_again(run: Run, task: sqlite3.Row) -> str:
         [
             f"The worker of `{task['id']}` handed in again. {_review_count(run, task)}",
             *_handed_in(task),
+            *_agreeing(run, task),
             "Check that each problem in your findings is fixed, and that the fixes are right: re-read what changed and "
             "re-run what it rests on. Where the worker says a finding is wrong or could not be met, check its reason. "
             "What you already checked and found right stands unless the worker changed it, so don't start the review "
@@ -239,6 +247,7 @@ def reviewer_first(run: Run, reviewer: str, task: sqlite3.Row, previous: str | N
             if previous
             else []
         ),
+        *_agreeing(run, task),
         f"The worker's files are in /task/work/{task['id']}/. The records it stored have "
         f'"_task": "{task["id"]}". {_review_count(run, task)}',
         _store(run),

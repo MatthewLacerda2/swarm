@@ -76,6 +76,7 @@ async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp
             "collection": collection,
             "accepted": res.accepted,
             "rejected": res.rejected,
+            "confirmed": res.confirmed,
             "duplicates": res.duplicates,
             "conflicts": res.conflicts,
         },

@@ -1,0 +1,157 @@
+"""A second source for a stored value is kept as a record of its own; the same source read
+again is one record; corrections keep the records of one key in agreement; a store from
+before reads and its run resumes; a reviewer is shown every source behind a value."""
+
+from __future__ import annotations
+
+import json
+
+from conftest import COLLECTIONS, GOAL, FakeLLM, lead_script, record, task, worker
+
+from taskswarm import config, handlers, orchestrator, readme
+from taskswarm import run as runmod
+from taskswarm.store import Store
+
+A, B, C = "https://register.example/acme", "https://news.example/acme", "https://blog.example/acme"
+
+
+def make(tmp_path) -> Store:
+    store = Store(tmp_path / "store")
+    store.merge(COLLECTIONS)
+    return store
+
+
+def lines(store: Store) -> list[dict]:
+    return [json.loads(line) for line in (store.root / "companies.jsonl").read_text().splitlines()]
+
+
+def acme(src: str, **over) -> dict:
+    return record("Acme", employees=12, source=src) | over
+
+
+def test_a_second_source_for_the_same_value_is_kept_as_its_own_record(tmp_path):
+    store = make(tmp_path)
+    store.write("companies", [acme(A, source_type="register", self_reported=False)], "t1", "t1")
+    res = store.write("companies", [acme(B, source_type="news", self_reported=False)], "t2", "t2")
+    assert (res.accepted, res.confirmed, res.duplicates, res.conflicts) == (1, 1, 0, 0)
+    text = res.text("companies")
+    assert "1 of the accepted confirm a stored record" in text and "another source" in text
+    assert [(r["_id"], r["source"], r["_task"]) for r in lines(store)] == [
+        (1, A, "t1"),
+        (2, B, "t2"),
+    ]
+    assert store.counts["companies"] == 2
+    # a third source in the same call, and the same value twice from it: one new record
+    res = store.write("companies", [acme(C), acme(C)], "t3", "t3")
+    assert (res.accepted, res.confirmed, res.duplicates) == (1, 1, 1)
+    # other values from a source not yet seen are still a conflict, kept out of the store
+    res = store.write("companies", [acme("https://x.example", employees=99)], "t3", "t3")
+    assert (res.accepted, res.conflicts) == (0, 1) and len(lines(store)) == 3
+
+
+def test_the_same_source_read_again_is_one_record_with_the_later_retrieved(tmp_path):
+    store = make(tmp_path)
+    store.write("companies", [acme(A, retrieved="2026-11-01")], "t1", "t1")
+    res = store.write("companies", [acme(A, retrieved="2026-11-20")], "t2", "t2")
+    assert (res.accepted, res.duplicates) == (0, 1)
+    assert "One source read twice is one record, which keeps the later `retrieved`" in res.text(
+        "companies"
+    )
+    [one] = lines(store)
+    assert (one["retrieved"], one["_by"], one["_id"]) == ("2026-11-20", "t1", 1)
+    # an earlier reading changes nothing, and the later date survives a restart
+    store.write("companies", [acme(A, retrieved="2026-10-01")], "t2", "t2")
+    again = Store(tmp_path / "store")
+    assert lines(again)[0]["retrieved"] == "2026-11-20"
+    assert again.write("companies", [acme(A, retrieved="2026-11-02")], "t2", "t2").duplicates == 1
+    assert again.write("companies", [acme(B)], "t2", "t2").confirmed == 1
+
+
+def test_a_correction_keeps_the_records_of_a_key_in_agreement(tmp_path):
+    store = make(tmp_path)
+    store.write("companies", [acme(A), acme(B), record("Bolt", source=C)], "t1", "t1")
+
+    def update(why: str, **kw):
+        return store.change("companies", "lead", lambda r: True, why, **kw)
+
+    res = update("the news got it wrong", ids=[2], new_values={"employees": 13})
+    assert res.changed == 0 and res.problems == [
+        "record 2: record 1 has the key acme with other values. The records of one key are one "
+        "value read at different sources, so they must agree: change them together, or delete the wrong one"
+    ]
+    res = update("both pages were read again", ids=[2], new_values={"source": A})
+    assert res.problems == ["record 2: record 1 has the key acme from the same source"]
+    assert (
+        update("both say 13 now", where={"name": "acme"}, new_values={"employees": 13}).changed == 2
+    )
+    # a record renamed into a key it agrees with, from a source of its own, joins its records
+    assert (
+        update(
+            "Bolt is Acme's old name", ids=[3], new_values={"name": "Acme", "employees": 13}
+        ).changed
+        == 1
+    )
+    assert [r["name"] for r in lines(store)] == ["Acme"] * 3
+    assert store.write("companies", [acme(C, employees=13)], "t1", "t1").duplicates == 1
+    # deleting one source leaves the others
+    assert update("the blog copied the register", ids=[3]).changed == 1
+    assert [r["_id"] for r in lines(store)] == [1, 2]
+
+
+def test_a_store_from_before_second_sources_reads_and_its_run_resumes(make_run):
+    """A store saved before second sources were kept has one record per key, possibly some
+    without a number. The run resumes on it: a confirmation joins the old record, the old
+    record's own source is already there, and a correction of it still passes."""
+    run, _ = make_run({})
+    run.store.merge(COLLECTIONS)
+    old = [
+        acme(A) | {"_id": 1, "_by": "w", "_task": "w", "_at": "2026-11-30T00:00:00Z"},
+        record("Bolt") | {"_by": "w", "_task": "w"},
+    ]
+    (run.store.root / "companies.jsonl").write_text("".join(json.dumps(r) + "\n" for r in old))
+    run.db.conn.close()
+    again = runmod.open_run(config.RunConfig(**run.cfg.to_dict()), FakeLLM({}))
+    again.db.add_agent("lead", "lead")
+    assert again.store.counts["companies"] == 2
+    assert "each was read at a different source" in readme.render(again)
+    res = again.store.write("companies", [acme(B), acme(A), record("Bolt")], "lead", None)
+    assert (res.accepted, res.confirmed, res.duplicates) == (1, 1, 2)
+    assert [r["_id"] for r in lines(again.store)] == [1, 2, 3]
+    assert (
+        again.store.change(
+            "companies",
+            "lead",
+            lambda r: True,
+            "both say 14",
+            where={"name": "Acme"},
+            new_values={"employees": 14},
+        ).changed
+        == 2
+    )
+    again.db.conn.close()
+
+
+async def test_a_reviewer_is_shown_every_source_behind_a_value(make_run):
+    plan = GOAL | {"collections": COLLECTIONS, "tasks": [task("a"), task("b", ["a"])]}
+    scripts = {
+        "lead": lead_script(plan),
+        "a": worker(acme(A, source_type="register", self_reported=False)),
+        "b": worker(
+            acme(B, source_type="news", self_reported=False, as_of="unknown"), record("Bolt")
+        ),
+    }
+    run, fake = make_run(scripts)
+    assert await orchestrator.execute(run) == "done"
+    assert "1 of the accepted confirm a stored record" in "\n".join(fake.seen["b"])
+    shown = fake.seen["b.review1"][0]
+    assert "# Values read at more than one source" in shown
+    assert f"record 1, task `a`: {A} (register, not self-reported, as of 2026-10)" in shown
+    assert f"record 2, task `b`: {B} (news, not self-reported, as of unknown)" in shown
+    section = shown.split("# Values read at more than one source")[1].split("The worker's files")[0]
+    assert "Bolt" not in section
+    # `a` was reviewed before `b` confirmed its record: there was nothing to show
+    assert "more than one source" not in fake.seen["a.review1"][0]
+    text, _, _ = await handlers.handle(
+        run, "lead", False, "store_write", {"collection": "companies", "records": [acme(C)]}
+    )
+    assert "confirm a stored record" in text

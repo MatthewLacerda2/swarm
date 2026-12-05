@@ -29,6 +29,8 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .observations import Group
+
 TYPES = ("string", "integer", "number", "boolean", "date", "url")
 # Used with fullmatch: `$` also matches before a final newline, so "2021-06-30\n" would pass.
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
@@ -275,7 +277,7 @@ class StoreSchema:
     root: Path
     lock: threading.Lock
     schema: dict
-    keys: dict[str, dict[tuple, str]]
+    keys: dict[str, dict[tuple, Group]]
     counts: Counter
 
     def _path(self, collection: str) -> Path:

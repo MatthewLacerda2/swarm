@@ -74,13 +74,18 @@ def test_agents_cannot_forge_stamps(tmp_path):
 def test_duplicates_and_conflicts(tmp_path):
     store = make(tmp_path)
     store.write("companies", [record("Acme", employees=10)], "t1", "t1")
-    # same key, same values, another source: already there
+    # same key, same values, same source: already there
     res = store.write(
-        "companies", [record("  acme ", employees=10, source="https://other.example/a")], "t2", "t2"
+        "companies",
+        [record("  acme ", employees=10, source="https://example.com/Acme")],
+        "t2",
+        "t2",
     )
     assert (res.accepted, res.duplicates, res.conflicts) == (0, 1, 0)
-    # same key, different values: a conflict, logged, the first one kept
-    res = store.write("companies", [record("Acme", employees=99)], "t2", "t2")
+    # same key, different values, from any source: a conflict, logged, the first one kept
+    res = store.write(
+        "companies", [record("Acme", employees=99, source="https://b.example")], "t2", "t2"
+    )
     assert (res.accepted, res.conflicts) == (0, 1)
     assert [r["employees"] for r in lines(store, "companies")] == [10]
     [sig] = lines(store, "signals")
@@ -240,10 +245,12 @@ def test_an_update_is_checked_like_a_new_record_and_is_all_or_nothing(tmp_path):
     refused("record 1: `name` is required", ids=[1], new_values={"name": None})
     refused("record 1: `source` is required", ids=[1], new_values={"source": None})
     refused(
-        "record 1: another record already has the key bolt", ids=[1], new_values={"name": "Bolt"}
+        "record 1: record 2 has the key bolt with other values",
+        ids=[1],
+        new_values={"name": "Bolt"},
     )
     refused(
-        "another record already has the key same",
+        "record 2: record 1 has the key same with other values",
         where={"_task": "t1"},
         new_values={"name": "Same"},
     )

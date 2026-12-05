@@ -2,9 +2,11 @@
 
 The lead declares collections and their fields in the plan. Every write goes through
 the same gates (schema.py), so nothing lands in the store "make it up as we go". A
-gate refuses the record and says why. A signal lets it through and is kept for
-the lead and the reviewers: two records with the same key and different values are
-a conflict, the first is kept, and both are written to signals.jsonl.
+gate refuses the record and says why. A record with the key of a stored one is kept
+when it gives the same values from another source: a confirmation, stored as a record
+of its own (observations.py). Given again by the same source, it is already there.
+With other values it is a conflict, which is a signal: the stored one is kept, and
+the new one is written to signals.jsonl for the lead and the reviewers.
 
 A stored record can be corrected or removed (`change`, in corrections.py), by whoever
 the caller says may.
@@ -26,13 +28,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .corrections import MAX_REASONS, StoreCorrections
-from .observations import STAMPS, digest, key, now
+from .observations import STAMPS, Group, digest, key, now, source
 from .schema import StoreSchema, record_problem
 
 
 @dataclass
 class WriteResult:
     accepted: int = 0
+    confirmed: int = 0  # of the accepted, those that gave a stored value from another source
     duplicates: int = 0
     conflicts: int = 0
     rejected: int = 0
@@ -44,6 +47,16 @@ class WriteResult:
             f"{collection}: {self.accepted} accepted, {self.rejected} rejected, "
             f"{self.duplicates} already there, {self.conflicts} in conflict with an existing record."
         ]
+        if self.confirmed:
+            lines.append(
+                f"{self.confirmed} of the accepted confirm a stored record: the same key and values, read at "
+                "another source. Each is kept as a record of its own, so the value shows every source behind it."
+            )
+        if self.duplicates:
+            lines.append(
+                "Already there: the same key and values from the same source. One source read twice is one "
+                "record, which keeps the later `retrieved`."
+            )
         if self.conflicts:
             lines.append(
                 "A conflict is a record with the same key as a stored one and different values. The stored "
@@ -66,8 +79,8 @@ class Store(StoreSchema, StoreCorrections):
         path = root / "schema.json"
         if path.exists():
             self.schema = json.loads(path.read_text())
-        # collection -> key tuple -> digest of the declared fields
-        self.keys: dict[str, dict[tuple, str]] = {}
+        # collection -> key tuple -> the records of that key
+        self.keys: dict[str, dict[tuple, Group]] = {}
         self.counts: Counter = Counter()
         self.last_id: Counter = Counter()  # collection -> the highest `_id` given so far
         self.signals = self.changes = 0
@@ -121,9 +134,7 @@ class Store(StoreSchema, StoreCorrections):
                 self.last_id[name] = max(self.last_id[name], rec["_id"])
             else:
                 unnumbered = True
-            if (k := key(self.schema[name], rec)) is not None:
-                self.keys[name][k] = digest(self.schema[name], rec)
-        if unnumbered:  # a store written before records were numbered
+        if unnumbered:  # a store written before records were numbered, indexed once numbered
 
             def numbered() -> Iterator[dict]:
                 for rec in self._records(name):
@@ -133,6 +144,10 @@ class Store(StoreSchema, StoreCorrections):
                     yield rec
 
             self._rewrite(name, list(numbered()))
+            return self._load(name)
+        for rec in self._records(name):
+            if (k := key(self.schema[name], rec)) is not None:
+                self.keys[name].setdefault(k, Group(digest(self.schema[name], rec))).add(rec)
 
     # --- writes ----------------------------------------------------------------------
 
@@ -144,33 +159,31 @@ class Store(StoreSchema, StoreCorrections):
         res = WriteResult()
         today = dt.datetime.now(dt.UTC).date()
         stamp = now()
-        with (
-            self.lock,
-            self._path(collection).open("a") as out,
-            (self.root / "signals.jsonl").open("a") as sig,
-        ):
-            for rec in records:
-                if isinstance(rec, dict):
-                    rec = {k: v for k, v in rec.items() if k not in STAMPS}
-                if problem := record_problem(rec, spec, today, self.data):
-                    res.rejected += 1
-                    res.reasons[problem] += 1
-                    if len(res.examples) < 3:
-                        res.examples.append(json.dumps(rec, ensure_ascii=False)[:300])
-                    continue
-                assert isinstance(rec, dict)  # record_problem refuses anything else
-                k = key(spec, rec)
-                d = digest(spec, rec)
-                stamped = rec | {
-                    "_id": self.last_id[collection] + 1,
-                    "_by": agent,
-                    "_task": task,
-                    "_at": stamp,
-                }
-                if k is not None and k in self.keys[collection]:
-                    if self.keys[collection][k] == d:
-                        res.duplicates += 1
-                    else:
+        later: dict[int, str] = {}  # a record read again at its source -> the later `retrieved`
+        with self.lock:
+            with (
+                self._path(collection).open("a") as out,
+                (self.root / "signals.jsonl").open("a") as sig,
+            ):
+                for rec in records:
+                    if isinstance(rec, dict):
+                        rec = {k: v for k, v in rec.items() if k not in STAMPS}
+                    if problem := record_problem(rec, spec, today, self.data):
+                        res.rejected += 1
+                        res.reasons[problem] += 1
+                        if len(res.examples) < 3:
+                            res.examples.append(json.dumps(rec, ensure_ascii=False)[:300])
+                        continue
+                    assert isinstance(rec, dict)  # record_problem refuses anything else
+                    k = key(spec, rec)
+                    group = self.keys[collection].get(k) if k is not None else None
+                    stamped = rec | {
+                        "_id": self.last_id[collection] + 1,
+                        "_by": agent,
+                        "_task": task,
+                        "_at": stamp,
+                    }
+                    if group is not None and group.digest != digest(spec, rec):
                         res.conflicts += 1
                         self.signals += 1
                         sig.write(
@@ -178,18 +191,58 @@ class Store(StoreSchema, StoreCorrections):
                                 {
                                     "kind": "conflict",
                                     "collection": collection,
-                                    "key": list(k),
+                                    "key": list(k or ()),
                                     "not_stored": stamped,
                                 },
                                 ensure_ascii=False,
                             )
                             + "\n"
                         )
-                    continue
-                out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
-                self.last_id[collection] += 1
-                if k is not None:
-                    self.keys[collection][k] = d
-                self.counts[collection] += 1
-                res.accepted += 1
+                        continue
+                    if group is not None and (seen := group.sources.get(source(rec))):
+                        res.duplicates += 1
+                        sid, was = seen
+                        if rec.get("retrieved") and (was is None or rec["retrieved"] > was):
+                            later[sid] = rec["retrieved"]
+                            group.sources[source(rec)] = (sid, rec["retrieved"])
+                        continue
+                    out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
+                    self.last_id[collection] += 1
+                    if k is not None:
+                        if group is None:
+                            group = self.keys[collection][k] = Group(digest(spec, rec))
+                        else:
+                            res.confirmed += 1
+                        group.add(stamped)
+                    self.counts[collection] += 1
+                    res.accepted += 1
+            if later:
+                self._rewrite(
+                    collection,
+                    (
+                        r | {"retrieved": later[r["_id"]]} if r.get("_id") in later else r
+                        for r in self._records(collection)
+                    ),
+                )
         return res
+
+    # --- reads -----------------------------------------------------------------------
+
+    def agreeing(self, task: str) -> list[tuple[str, tuple, list[dict]]]:
+        """The keys read at more than one source that hold a record of `task` or of its
+        sub-tasks: for each, the collection, the key and its records in the order stored."""
+
+        def ours(rec: dict) -> bool:
+            by = str(rec.get("_task") or "")
+            return by == task or by.startswith(task + ".")
+
+        out = []
+        with self.lock:
+            for name, groups in self.keys.items():
+                shared = {k for k, g in groups.items() if len(g.sources) > 1}
+                found: dict[tuple, list[dict]] = {}
+                for rec in self._records(name) if shared else ():
+                    if (k := key(self.schema[name], rec)) in shared:
+                        found.setdefault(k, []).append(rec)
+                out += [(name, k, recs) for k, recs in found.items() if any(map(ours, recs))]
+        return out

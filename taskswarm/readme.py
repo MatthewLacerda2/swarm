@@ -107,7 +107,10 @@ def render(run: Run) -> str:
             f"these fields beside its collection's own:\n\n{universal}\n\nA record stored before task-swarm "
             "asked for `source_type`, `self_reported` and `as_of` (December 2026) has none of the three. The tool "
             "adds `_id` (the record's number), `_by` (the agent), `_task` and `_at` (when it was stored), "
-            "and `_edited_by` and `_edited_at` on a record that was corrected.\n\n"
+            "and `_edited_by` and `_edited_at` on a record that was corrected.\n\nA record is a value as one "
+            "source gave it. Records with the same key agree on every field the collection declares, and each "
+            "was read at a different source: all of them are the sources behind that value. A store written "
+            "before task-swarm kept a second source (December 2026) has one record per key.\n\n"
             + run.store.describe()
         )
 

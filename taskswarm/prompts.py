@@ -136,6 +136,15 @@ def _budget(run: Run) -> str:
     return f"US$ {run.budget.spent:.2f} of the run's budget of US$ {cfg.run_budget:.2f}"
 
 
+# To a task's reviewer, above the keys where the task's records agree with another source's.
+AGREEING = (
+    "# Values read at more than one source\n\nThe store keeps one record per source, and these records of the "
+    "task share key and values with a record read at another source. Whether those sources are independent is "
+    "yours to judge, not the store's: five articles repeating one press release are one source, and so is a page "
+    "repeating what the subject says of itself. `source_type`, `self_reported` and the pages tell. Where the work "
+    "counts sources as agreeing that are not independent, say so."
+)
+
 WORTH_MOST = (
     "Put what is left where it is worth most: the part of your task that matters most to the goal and "
     "can still be finished, even if a smaller part is closer to done. Drop the rest and list it under "

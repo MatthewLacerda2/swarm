@@ -1,12 +1,13 @@
 """Correcting the store: a stored record updated or deleted, by whoever the caller says may.
 
 The result has to pass the same gates as a new record (schema.py), the whole change is
-applied or none of it, and what was done to which records, by whom and why goes in
+applied or none of it, and the records of one key still agree and come from different
+sources after it (observations.py). What was done to which records, by whom and why goes in
 changes.jsonl. The old content is not kept there, so a record removed for holding
 something it should not hold is really gone.
 
 `StoreCorrections` is the part of Store that does it: it uses the Store's `schema`,
-`lock`, `keys`, `data`, `root`, `changes`, `_records`, `_rewrite` and `_load`.
+`lock`, `data`, `root`, `changes`, `_records`, `_rewrite` and `_load`.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .observations import STAMPS, key, norm, now
+from .observations import STAMPS, disagreements, norm, now
 from .schema import UNIVERSAL, record_problem
 
 MAX_REASONS = 10
@@ -44,7 +45,6 @@ class StoreCorrections:
     data: Path | None
     lock: threading.Lock
     schema: dict
-    keys: dict[str, dict[tuple, str]]
     changes: int
 
     def _records(self, name: str) -> Iterator[dict]:
@@ -70,7 +70,8 @@ class StoreCorrections:
 
         `where` maps a field to the value it must have; all must match. `may_change` says
         whether the caller may touch a record. Everything is checked first: if any picked
-        record may not be changed, or any updated record would fail a gate, nothing changes.
+        record may not be changed, any updated record would fail a gate, or the records of
+        one key would no longer agree or come from different sources, nothing changes.
         """
         spec = self.schema[collection]
         res = ChangeResult()
@@ -116,28 +117,17 @@ class StoreCorrections:
                 )
             new: dict[int, dict] = {}
             if new_values is not None and not res.problems:
-                # keys held by the records that stay as they are
-                taken = dict(self.keys[collection])
-                for r in hits:
-                    taken.pop(key(spec, r), None)
-                seen: dict[tuple, int] = {}
                 for r in hits:
                     body = {k: v for k, v in r.items() if k not in STAMPS} | new_values
                     body = {k: v for k, v in body.items() if v is not None}
                     if problem := record_problem(body, spec, today, self.data):
                         res.problems.append(f"record {r['_id']}: {problem}")
                         continue
-                    k = key(spec, body)
-                    if k is not None and (k in taken or k in seen):
-                        res.problems.append(
-                            f"record {r['_id']}: another record already has the key "
-                            f"{', '.join(map(str, k))}"
-                        )
-                        continue
-                    if k is not None:
-                        seen[k] = r["_id"]
                     stamps = {s: r[s] for s in STAMPS if s in r}
                     new[r["_id"]] = body | stamps | {"_edited_by": agent, "_edited_at": stamp}
+                if not res.problems:
+                    after = (new.get(r["_id"], r) for r in self._records(collection))
+                    res.problems += disagreements(spec, after, set(new))
             if res.problems:
                 return res
             gone = {r["_id"] for r in hits}
