@@ -10,32 +10,61 @@ driver registered there runs in the rebase too. The push carries
 looked, so a push from anywhere else in the meantime is refused rather than
 overwritten. A conflict is never resolved here: a machine that cannot say why
 the code is shaped as it is does not get to pick a side.
+
+Every fetch of `main` also asks whether `main` has changed **the queue's own
+code** since the commit this process loaded it from ([`Code`]): when it has, the
+run stops rather than judge with the old rules, the queue's own merges
+included. It never pulls for itself: moving a checkout somebody may be standing
+in is not the queue's to do, and a pull would not reload what is already
+imported.
 """
 
 from __future__ import annotations
 
+import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from tools.merge_queue import github, order, talk
+from tools.review_triggers import PLAIN_DIFF
 
 BASE = "main"
 UPSTREAM = f"origin/{BASE}"
 RULESET = ".github/rulesets/main.json"
-# A diff the queue parses is git's own, whatever this machine's config says:
-# no external or text-converting diff, no colour, no renames, and the `a/` and
-# `b/` prefixes git prints by default (`diff.noprefix` and
-# `diff.mnemonicPrefix` would change them).
-PLAIN_DIFF = (
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-color",
-    "--no-renames",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-)
 # How far back `main`'s first parents are read for its red streak.
 MAIN_DEPTH = 20
+# The checkout this process's `tools` package was imported from.
+CODE_ROOT = Path(__file__).resolve().parents[2]
+
+
+class OldCode(talk.MachineDown):
+    """`main` changed the queue's own code since this process loaded it: running
+    again only helps once the checkout holds `main`'s."""
+
+
+@dataclass(frozen=True)
+class Code:
+    """The queue's code as this process holds it: the commit its checkout stood
+    at, and every file of `tools/` imported, relative to the checkout."""
+
+    commit: str
+    files: tuple[str, ...]
+
+    @classmethod
+    def loaded(cls) -> Code:
+        """Read at start, once the imports are done: a later pull does not
+        change what is already running."""
+        done = talk.git("rev-parse", "HEAD", cwd=str(CODE_ROOT))
+        if done.returncode != 0:
+            raise talk.Refused(f"{CODE_ROOT} is not a git checkout: {done.stderr.strip()}")
+        tools = CODE_ROOT / "tools"
+        named = (getattr(module, "__file__", None) for module in list(sys.modules.values()))
+        found = {Path(name).resolve() for name in named if name}
+        files = sorted(
+            f.relative_to(CODE_ROOT).as_posix() for f in found if f.is_relative_to(tools)
+        )
+        return cls(done.stdout.strip(), tuple(files))
 
 
 class Clone:
@@ -43,6 +72,7 @@ class Clone:
 
     def __init__(self, root: str) -> None:
         self.root = root
+        self.code: Code | None = None  # the queue's own, once set: each fetch holds it
         self.main = ""
         self._pairs: dict[frozenset[str], list[str] | None] = {}
         self._paths: dict[str, list[str]] = {}
@@ -73,6 +103,30 @@ class Clone:
         if done.returncode != 0:
             raise talk.Refused(f"git fetch: {done.stderr.strip()}")
         self.main = self.ask("rev-parse", UPSTREAM).strip()
+        self.hold_code()
+
+    def hold_code(self) -> None:
+        """Stop when `main` changed the queue's own code since the commit it was
+        loaded from. A checkout ahead of `main`, or with local changes, is not
+        older: only what `main` changed past their merge base counts."""
+        if self.code is None or not self.code.files:
+            return  # no files would diff the whole tree
+        loaded = self.code.commit
+        if not self.has(loaded):
+            raise talk.MachineDown(
+                f"{self.root} does not hold {loaded[:7]}, the commit the queue's code was "
+                f"loaded from ({CODE_ROOT}): run the queue from a checkout of this clone."
+            )
+        since = f"{loaded}...{UPSTREAM}"
+        out = self.ask("diff", *PLAIN_DIFF, "--name-only", since, "--", *self.code.files)
+        if changed := out.splitlines():
+            names = ", ".join(f"`{path}`" for path in changed)
+            raise OldCode(
+                f"`{BASE}` changed the queue's own code since {loaded[:7]}, which this run "
+                f"was loaded from ({names}): it would judge with the old. Bring {CODE_ROOT} "
+                f"up to `{UPSTREAM}`: `git pull` on `{BASE}`; on another branch, rebase it "
+                f"onto `{UPSTREAM}` (or run the queue from an up-to-date `{BASE}` checkout)."
+            )
 
     def changed(self, head: str) -> list[str]:
         """The paths the pull request changes: its head against its merge base
