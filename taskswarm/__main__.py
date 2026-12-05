@@ -32,6 +32,14 @@ def _apply(cfg: config.RunConfig, overrides: list[str] | None) -> None:
         )
 
 
+def _check_host() -> None:
+    """Stop before a run starts on a host where its sandboxes could resolve no name."""
+    from .confinement import dns_problem
+
+    if problem := dns_problem():
+        raise SystemExit(f"No run can start on this machine: {problem}")
+
+
 def _execute(run: Run) -> int:
     from . import orchestrator, readme, status
 
@@ -59,6 +67,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         raise SystemExit("give the task as text or with --file")
     if not task:
         raise SystemExit("the task is empty")
+    _check_host()
     run_id = args.id or time.strftime("%Y%m%d-%H%M%S")
     cfg = config.RunConfig(run_id=run_id)
     if (cfg.run_dir / "run.db").exists():
@@ -113,6 +122,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     cfg = config.RunConfig(run_id=args.run_id)
     if not (cfg.run_dir / "run.db").exists():
         raise SystemExit(f"no run {args.run_id} under {config.RUNS_ROOT}")
+    _check_host()
     # The run's own settings, read and changed before it opens: no model is called yet.
     db = DB(cfg.run_dir / "run.db")
     stored = db.get_meta("config")

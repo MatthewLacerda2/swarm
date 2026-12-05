@@ -178,11 +178,13 @@ off before the first sandbox starts:
 `kernel.apparmor_restrict_unprivileged_userns = 0` in a file under `/etc/sysctl.d/` to
 keep it after a reboot).
 
-A sandbox reads the host's `/etc/resolv.conf` but has its own `/run` and its own
-loopback. Where that file is systemd-resolved's link to its stub on 127.0.0.53 (the
-Ubuntu default), no name resolves inside a sandbox and `test_internet_works` fails.
-Make it a plain file that names the real servers:
-`sudo cp --remove-destination /run/systemd/resolve/resolv.conf /etc/resolv.conf`.
+A sandbox has its own loopback, so it cannot reach a DNS server on the host itself.
+Where `/etc/resolv.conf` is systemd-resolved's stub on 127.0.0.53 (the Ubuntu default),
+a sandbox is given the servers the stub forwards to
+(`/run/systemd/resolve/resolv.conf`) instead. A machine whose only DNS server is on
+the machine itself, with nothing of systemd-resolved's to read, can start no run, and
+neither can one that knows no DNS server yet (the network still down): the message says
+which.
 
 ## Quick start
 

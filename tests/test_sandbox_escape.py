@@ -6,6 +6,7 @@ session bus and take a few seconds each.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import shlex
 import socket
@@ -15,8 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from taskswarm import config, sandbox
+from taskswarm import config, confinement, sandbox
 from taskswarm import run as runmod
+from taskswarm.__main__ import main
 
 TIMEOUT = 30
 
@@ -203,10 +205,21 @@ async def test_hidden_paths(sb, path):
     assert res.exit_code != 0, f"{path} is visible:\n{res.output}"
 
 
-async def test_home_mnt_run_are_empty(sb):
-    for d in ("/home", "/mnt", "/run", "/media"):
+async def test_home_mnt_media_are_empty(sb):
+    for d in ("/home", "/mnt", "/media"):
         res = await sh(sb, f"ls -A {d}")
         assert res.output.strip() == "", f"{d}: {res.output}"
+
+
+async def test_run_holds_nothing_but_the_dns_file(sb):
+    # Where /etc/resolv.conf links into /run (systemd-resolved, NetworkManager), the
+    # host's DNS file is bound there, alone; elsewhere /run is empty.
+    # Worked out apart from _dns_bind, so a bind it fails to make shows here.
+    dns = confinement._leads_to(confinement.RESOLV_INSIDE) if confinement.dns_file() else ""
+    parents = [str(p) for p in Path(dns).parents if str(p).startswith("/run/")]
+    expected = sorted([dns, *parents]) if dns.startswith("/run/") else []
+    res = await sh(sb, "find /run -mindepth 1")
+    assert sorted(res.output.split()) == expected
 
 
 async def test_clean_environment(sb):
@@ -260,8 +273,11 @@ async def test_cannot_see_or_signal_host_processes(sb):
     assert res.exit_code != 0
     res = await sh(sb, "ls /proc | grep -cE '^[0-9]+$'")
     assert int(res.output.strip()) < 20
+    # PID 1 is the sandbox's own bwrap, not the host's init (its arguments may name
+    # /run/systemd/..., the DNS file it binds on a host with systemd-resolved).
     res = await sh(sb, "cat /proc/1/cmdline | tr '\\0' ' '")
-    assert "systemd" not in res.output
+    words = res.output.split()
+    assert words and words[0].endswith("bwrap"), res.output[:200]
 
 
 async def test_no_controlling_tty(sb):
@@ -359,6 +375,191 @@ async def test_internet_works(sb):
         pytest.skip("host is offline")
     res = await sh(sb, "curl -s -m 10 -o /dev/null -w '%{http_code}' https://example.com")
     assert res.output.strip() == "200"
+
+
+# --- DNS ---------------------------------------------------------------------------
+# A host with systemd-resolved's stub (Ubuntu's default, and CI's runner) names
+# 127.0.0.53 in /etc/resolv.conf, a link into /run. A host without it gets one made up.
+
+
+RESOLVED_UPSTREAM = Path("/run/systemd/resolve/resolv.conf")
+
+
+def _reachable(resolv: Path) -> list[str]:
+    """The servers a resolv.conf names that are not on the host itself, as nft writes them."""
+    named = []
+    for words in (line.split() for line in resolv.read_text().splitlines()):
+        if len(words) >= 2 and words[0] == "nameserver":
+            try:
+                named.append(ipaddress.ip_address(words[1].split("%")[0]))
+            except ValueError:
+                continue
+    return [str(ip) for ip in named if not (ip.is_loopback or ip.is_unspecified)]
+
+
+@pytest.fixture
+def stub_host(tmp_path, monkeypatch) -> Path:
+    """The file a sandbox should read as its resolv.conf: what this host's stub forwards
+    to, real or made up. Only plain files are read here, so the test runs on code from
+    before the fix too, and fails there for the bug's own reason."""
+    if not _reachable(Path("/etc/resolv.conf")) and RESOLVED_UPSTREAM.exists():
+        return RESOLVED_UPSTREAM
+    upstream = tmp_path / "upstream-resolv.conf"
+    made_up = "# what systemd-resolved forwards to, made up by the test\n"
+    upstream.write_text(made_up + Path("/etc/resolv.conf").read_text())
+    stub = tmp_path / "stub-resolv.conf"
+    stub.write_text("nameserver 127.0.0.53\noptions edns0 trust-ad\n")
+    # raising=False: before the fix these names did not exist, and the test must still
+    # run there. Renamed, they would leave the host's file in place and the test failing.
+    monkeypatch.setattr(confinement, "HOST_RESOLV", stub, raising=False)
+    monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", upstream, raising=False)
+    return upstream
+
+
+async def test_names_resolve_behind_the_stub(stub_host, run_cfg):
+    if not _reachable(stub_host):
+        pytest.skip("this host knows no DNS server now (offline?)")
+    box = sandbox.Sandbox(sandbox.agent_spec(run_cfg, "agent-001"))
+    await box.start()
+    try:
+        told = await sh(box, "cat /etc/resolv.conf")
+        assert told.output == stub_host.read_text(), "the sandbox is not told the stub's servers"
+        if _internet():
+            res = await sh(box, "getent ahosts example.com")
+            assert res.exit_code == 0 and res.output, "no name resolves in the sandbox"
+    finally:
+        await box.close()
+
+
+async def test_only_the_dns_servers_port_53_is_let_through(stub_host, run_cfg):
+    box = sandbox.Sandbox(sandbox.agent_spec(run_cfg, "agent-001"))
+    await box.start()
+    try:
+        rules = (run_cfg.run_dir / "sys" / "egress.nft").read_text()
+        allowed = [line.split()[2] for line in rules.splitlines() if "dport 53 accept" in line]
+        servers = _reachable(stub_host)
+        assert allowed == servers and "127.0.0.53" not in rules
+        for ip in (s for s in servers if ipaddress.ip_address(s).is_private):
+            res = await sh(box, f"timeout 5 bash -c 'echo > /dev/tcp/{ip}/80' 2>&1")
+            assert res.exit_code != 0, f"reached the DNS server {ip} on port 80"
+    finally:
+        await box.close()
+
+
+def test_a_stub_with_nothing_behind_it_stops_the_run(tmp_path, monkeypatch):
+    stub = tmp_path / "resolv.conf"
+    stub.write_text("nameserver 127.0.0.53\n")
+    monkeypatch.setattr(confinement, "HOST_RESOLV", stub)
+    monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", tmp_path / "absent")
+    monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setattr(config, "read_api_key", lambda: "not-a-key")
+    with pytest.raises(SystemExit) as e:
+        # The models break a rule too, so even without the check no model is called.
+        main(["run", "--id", "r", "--lead", "haiku", "--worker", "sonnet", "do a thing"])
+    assert "names 127.0.0.53, on this machine itself" in str(e.value)
+    assert f"Make {stub} name a DNS server outside this machine" in str(e.value)
+    assert not (tmp_path / "runs").exists()
+
+
+def test_an_offline_host_is_told_to_wait_not_to_edit_resolv_conf(tmp_path, monkeypatch):
+    stub, upstream = tmp_path / "resolv.conf", tmp_path / "upstream.conf"
+    stub.write_text("nameserver 127.0.0.53\n")
+    upstream.write_text("# No DNS servers known.\n")  # resolved, the router not back yet
+    monkeypatch.setattr(confinement, "HOST_RESOLV", stub)
+    monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", upstream)
+    for problem in (confinement.dns_problem(), _after(stub, "# Generated by NetworkManager\n")):
+        assert problem and "knows no DNS server now" in problem and "Is the network up?" in problem
+        assert "Make" not in problem
+    # What waiting never fixes is not told to wait: a local resolver with no fallback
+    # beside an idle systemd-resolved, and a missing file.
+    local = _after(stub, "nameserver 127.0.0.1\n")
+    assert local and "names 127.0.0.1, on this machine itself" in local
+    stub.unlink()
+    assert "is missing or can't be read" in (confinement.dns_problem() or "")
+
+
+def test_a_resolv_conf_link_loop_stops_the_run_with_a_message(tmp_path, monkeypatch):
+    def loop(path: str) -> str:
+        raise confinement.SandboxError(f"{path} on this host: too many levels of symbolic links")
+
+    upstream = tmp_path / "upstream.conf"
+    upstream.write_text("nameserver 1.1.1.1\n")
+    monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", upstream)
+    monkeypatch.setattr(confinement, "HOST_RESOLV", tmp_path / "absent")
+    monkeypatch.setattr(confinement, "_leads_to", loop)
+    monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
+    with pytest.raises(SystemExit) as e:
+        main(["run", "--id", "r", "--lead", "haiku", "--worker", "sonnet", "do a thing"])
+    assert "too many levels of symbolic links, so a sandbox could find no DNS" in str(e.value)
+
+
+def test_the_dns_file_is_bound_even_where_it_already_is(monkeypatch):
+    # /etc/resolv.conf -> ../run/NetworkManager/resolv.conf naming a reachable server: the
+    # file chosen is, really, the very place the sandbox's link leads to, but inside, that
+    # is in the sandbox's own empty /run. A plain /etc/resolv.conf is bound over itself too,
+    # so the sandbox reads it as it was when its egress rules were built from it.
+    for place in ("/run/NetworkManager/resolv.conf", "/etc/resolv.conf"):
+        monkeypatch.setattr(confinement, "_leads_to", lambda path, place=place: place)
+        monkeypatch.setattr(confinement.os.path, "isfile", lambda path: True)
+        assert confinement._dns_bind(Path(place)) == ["--ro-bind", place, place]
+
+
+def _after(resolv: Path, text: str) -> str | None:
+    resolv.write_text(text)
+    return confinement.dns_problem()
+
+
+def test_a_missing_resolv_conf_is_said_not_bound_over(tmp_path, monkeypatch):
+    upstream = tmp_path / "upstream.conf"
+    upstream.write_text("nameserver 9.9.9.9\n")
+    monkeypatch.setattr(confinement, "HOST_RESOLV", tmp_path / "absent")
+    monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", upstream)
+    monkeypatch.setattr(confinement, "_leads_to", lambda path: "/etc/absent-resolv.conf")
+    assert confinement._dns_bind(upstream) == []  # bwrap can't make a file in /etc
+    assert "/etc/resolv.conf is missing" in (confinement.dns_problem() or "")
+
+
+def test_a_plain_host_file_is_used_as_it_is(tmp_path, monkeypatch):
+    plain = tmp_path / "resolv.conf"
+    plain.write_text("nameserver 9.9.9.9\nnameserver fe80::1%eth0\nnameserver bogus\n")
+    monkeypatch.setattr(confinement, "HOST_RESOLV", plain)
+    monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", tmp_path / "absent")
+    assert confinement.dns_file() == plain and confinement.dns_problem() is None
+    assert confinement.resolv_nameservers(plain) == ["9.9.9.9", "fe80::1"]
+    # A local resolver with a fallback (dnsmasq, unbound) works: only the fallback is let out.
+    plain.write_text("nameserver 127.0.0.1\nnameserver 192.168.1.1\n")
+    assert confinement.dns_file() == plain
+    spec = confinement.SandboxSpec("a", "/task", [], block_lan=True, state_dir=tmp_path / "sys")
+    confinement.full_command(spec, "unit")  # builds the command, starts nothing
+    rules = (tmp_path / "sys" / "egress.nft").read_text()
+    assert "daddr 192.168.1.1 meta" in rules and "127.0.0.1 meta" not in rules
+
+
+def test_resolv_conf_is_followed_to_where_it_leads_inside(tmp_path):
+    root = tmp_path
+    (root / "etc").mkdir()
+    (root / "var").mkdir()
+    (root / "var" / "run").symlink_to("../run")
+    links = {
+        "stub": "../run/systemd/resolve/stub-resolv.conf",
+        "nm": "/var/run/NetworkManager/resolv.conf",
+        "via-etc": "stub",
+        "loop": "loop",
+    }
+    for name, target in links.items():
+        (root / "etc" / name).symlink_to(target)
+    (root / "etc" / "plain").write_text("nameserver 9.9.9.9\n")
+    leads = {
+        name: confinement._leads_to(f"/etc/{name}", str(root)) for name in links if name != "loop"
+    }
+    assert leads == {
+        "stub": "/run/systemd/resolve/stub-resolv.conf",
+        "nm": "/run/NetworkManager/resolv.conf",
+        "via-etc": "/run/systemd/resolve/stub-resolv.conf",
+    }
+    assert confinement._leads_to("/etc/plain", str(root)) == "/etc/plain"
+    with pytest.raises(confinement.SandboxError, match="too many levels"):
+        confinement._leads_to("/etc/loop", str(root))
 
 
 # --- limits and cleanup -------------------------------------------------------------
