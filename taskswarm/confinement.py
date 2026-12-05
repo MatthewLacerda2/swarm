@@ -12,7 +12,9 @@ every capability and replaces the environment with the spec's.
 
 Network: pasta gives the sandbox its own network namespace. Loopback inside it reaches
 one host port only, forwarded with -T: the sandbox's SEARXNG_PORT leads to the spec's
-`search_port`, the run's search gate (searches.py), not SearXNG itself. With block_lan
+`search_port`. In a run that is the port of the run's search gate (searches.py), set by
+the orchestrator before any agent starts; a spec built without it (the default, as in
+the tests) leads straight to SearXNG, and its searches are not counted. With block_lan
 (on by default in `RunConfig`), an nftables table loaded inside that namespace before
 bwrap starts rejects private and link-local destinations (LAN, VPN peers, Docker
 bridges, the host's own addresses), except the DNS servers in /etc/resolv.conf. A spec
