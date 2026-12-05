@@ -62,22 +62,21 @@ writes keeps the rest of the file as it was: its bytes, its line endings, its mo
 the file a symlink points to.
 
 A run that has not finished resumes only with the README.md it started with (README.md,
-*Known limits*), so `--write` refuses to change the README.md of a library a run that
-can still resume was given, and names the runs. `--never-resume RUN` says that run will
-not be resumed, for this one invocation; it changes nothing in the run.
+*Known limits*), so `--write` writes nothing while a run that can still resume was given
+the folder of a README.md it would change (the library, or one source folder), and names
+the runs. `--never-resume RUN` says that run will never be resumed, for this one
+invocation; it changes nothing in the run. Writing is in taskswarm/library_write.py.
 """
 
 from __future__ import annotations
 
-import os
+import calendar
 import re
-import secrets
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import config, library_runs
+from . import config
 
 FIELDS = ("source", "row", "place", "period", "files", "columns", "made_by", "checked", "lesson")
 LISTS = ("files", "columns")  # brackets or not; `source` is a list only in brackets
@@ -178,22 +177,26 @@ def _form(source: str, card: Card) -> list[str]:
     return problems
 
 
-def _day(text: str) -> date | None:
-    """The first day `text` covers, if it is a date of the card's three forms."""
+def _days(text: str) -> tuple[date, date] | None:
+    """The first and the last day `text` covers, if it is a date of the card's three forms."""
     found = DATE.fullmatch(text)
     if not found:
         return None
-    year, month, day = (int(part or 1) for part in found.groups())
+    year, month, day = (int(part) if part else None for part in found.groups())
     try:
-        return date(year, month, day)
+        first = date(year or 0, month or 1, day or 1)
+        last_month = month or 12
+        last = date(first.year, last_month, day or calendar.monthrange(first.year, last_month)[1])
     except ValueError:
         return None
+    return first, last
 
 
 def _period(text: str) -> bool:
-    days = [_day(part) for part in text.split(" to ")]
-    first, last = days[0], days[-1]
-    return len(days) <= 2 and first is not None and last is not None and first <= last
+    """A date, or `<date> to <date>` with the second not ending before the first begins."""
+    ends = [_days(part) for part in text.split(" to ")]
+    start, end = ends[0], ends[-1]
+    return len(ends) <= 2 and start is not None and end is not None and start[0] <= end[1]
 
 
 def _lesson(root: Path, source: str, lesson: str) -> list[str]:
@@ -307,7 +310,7 @@ def survey(root: Path) -> tuple[list[Table], list[str]]:
     return tables, problems
 
 
-def _count(n: int, thing: str) -> str:
+def count(n: int, thing: str) -> str:
     return f"{n} {thing}" + "s" * (n != 1)
 
 
@@ -330,13 +333,15 @@ def _place(text: str | None, block: str) -> str | None:
     nl = "\r\n" if "\r\n" in text else "\n"
     block = block.replace("\n", nl)
     lines = text.splitlines(keepends=True)
+    bom = "\ufeff" if lines[0].startswith("\ufeff") else ""  # kept, and not part of a marker
+    lines[0] = lines[0].removeprefix(bom)
     begins = [i for i, line in enumerate(lines) if line.strip() == BEGIN]
     ends = [i for i, line in enumerate(lines) if line.strip() == END]
     if not begins and not ends:
         return text + ("" if text.endswith(nl) else nl) + nl + block + nl
     if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
         return None
-    return "".join(lines[: begins[0]]) + block + nl + "".join(lines[ends[0] + 1 :])
+    return bom + "".join(lines[: begins[0]]) + block + nl + "".join(lines[ends[0] + 1 :])
 
 
 def _read(path: Path) -> str | None:
@@ -349,11 +354,20 @@ def _read(path: Path) -> str | None:
         return f.read()
 
 
+def _seen(text: str) -> int:
+    """How long `text` is as agents are given it: read with newlines translated, stripped
+    (prompts._data_section)."""
+    return len(text.replace("\r\n", "\n").replace("\r", "\n").strip())
+
+
 Change = tuple[str | None, str]  # a README.md's text now (None: no file), and what it should be
 
 
 def _change(root: Path, path: Path, block: str, problems: list[str]) -> Change | None:
     rel = path.relative_to(root).as_posix()
+    if path.exists() and not path.is_file():
+        problems.append(f"{rel}: not a file, so it is left as it is; the list goes in a file")
+        return None
     try:
         now = _read(path)
     except UnicodeDecodeError:
@@ -386,12 +400,12 @@ def lists(root: Path, tables: list[Table]) -> tuple[dict[Path, Change], list[str
     every = [_line(t) for t in sorted(tables, key=lambda t: t.path)]
     change = _change(root, top, _block(HEAD, every), problems)
     limit = config.DATA_README_CHARS
-    if change and len(change[1].strip()) > limit:
-        by_source = [f"- `data/{s}/`: {_count(len(own), 'table')}" for s, own in sources.items()]
+    if change and _seen(change[1]) > limit:
+        by_source = [f"- `data/{s}/`: {count(len(own), 'table')}" for s, own in sources.items()]
         change = _change(root, top, _block(HEAD_SOURCES, by_source), problems)
-        if change and len(change[1].strip()) > limit:
+        if change and _seen(change[1]) > limit:
             problems.append(
-                f"README.md: {len(change[1].strip()):,} characters with only the sources listed, "
+                f"README.md: {_seen(change[1]):,} characters with only the sources listed, "
                 f"and agents are given the first {limit:,}, so it is left as it is: shorten the "
                 "text around the list"
             )
@@ -413,55 +427,3 @@ def check(root: Path) -> list[str]:
         for path, (now, text) in wanted.items()
         if now != text
     ]
-
-
-def _write(path: Path, text: str) -> None:
-    """Whole or not at all, into the file a symlink names, keeping the file's mode."""
-    target = path.resolve()
-    tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.writing")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-        if target.exists():
-            os.chmod(tmp, target.stat().st_mode & 0o7777)
-        os.replace(tmp, target)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def write(
-    root: Path, never_resume: tuple[str, ...] = (), out: Callable[[str], None] = print
-) -> list[str]:
-    """Write every list that is out of date, once every card passes; what is still wrong."""
-    tables, problems = survey(root)
-    if problems:
-        return problems + ["Nothing was written: the lists are written once every card passes."]
-    wanted, problems = lists(root, tables)
-    top = wanted.get(root / "README.md")
-    if top and top[0] != top[1] and (held := library_runs.held(root, never_resume)):
-        return [*problems, held]
-    for path, (now, text) in wanted.items():
-        if now != text:
-            _write(path, text)
-            out(f"wrote {path.relative_to(root).as_posix()}")
-    return problems
-
-
-def main(folder: str, write_lists: bool, never_resume: tuple[str, ...] = ()) -> int:
-    root = Path(folder).resolve()
-    if not root.is_dir():
-        raise SystemExit(f"{folder} is not a folder")
-    problems = write(root, never_resume) if write_lists else check(root)
-    for problem in problems:
-        print(problem)
-    if problems:
-        return 1
-    tables, _ = survey(root)
-    sources = len({t.source for t in tables})
-    print(
-        f"library: {_count(len(tables), 'table')} from {_count(sources, 'source')}; "
-        "every card passes and every list is up to date"
-    )
-    return 0

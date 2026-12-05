@@ -170,9 +170,9 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_library(args: argparse.Namespace) -> int:
-    from . import library
+    from . import library_write
 
-    return library.main(args.folder, args.write, tuple(args.never_resume))
+    return library_write.main(args.folder, args.write, tuple(args.never_resume))
 
 
 def main(argv: list[str] | None = None) -> int:

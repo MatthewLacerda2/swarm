@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
 from pathlib import Path
 
 import pytest
 
-from taskswarm import config, library
+from taskswarm import config, library, library_write
 from taskswarm.__main__ import main
+from taskswarm.db import DB
 
 CARD = """---
 source: Novo CAGED (Ministry of Labour)
@@ -67,7 +66,7 @@ def problems_of(root: Path) -> str:
 
 def test_a_good_library_passes_once_its_lists_are_written(lib: Path):
     assert "its list of tables is not what the cards say" in problems_of(lib)
-    assert library.write(lib, out=lambda _: None) == []
+    assert library_write.write(lib, out=lambda _: None) == []
     assert library.check(lib) == []
     top = (lib / "README.md").read_text()
     assert top.startswith("# My library\n\nWhat it is for.\n")
@@ -77,12 +76,12 @@ def test_a_good_library_passes_once_its_lists_are_written(lib: Path):
 
 
 def test_the_list_is_replaced_in_place_and_the_prose_around_it_kept(lib: Path):
-    library.write(lib, out=lambda _: None)
+    library_write.write(lib, out=lambda _: None)
     readme = lib / "README.md"
     readme.write_text(readme.read_text() + "\n## Runs\n\nMy notes after the list.\n")
     table(lib, "data/ibge/names-census-2010", edit(CARD, "lesson", "none"))
     assert "README.md: its list of tables is not what the cards say" in problems_of(lib)
-    library.write(lib, out=lambda _: None)
+    library_write.write(lib, out=lambda _: None)
     text = readme.read_text()
     assert text.count(library.BEGIN) == 1
     assert text.index("names-census-2010") < text.index("My notes after the list.")
@@ -185,7 +184,7 @@ def test_a_folder_out_of_place_is_named(tmp_path: Path, make, said: str):
 def test_a_derived_table_lists_its_sources(lib: Path):
     card = edit(edit(CARD, "source", "[Novo CAGED, IBGE PNAD]"), "lesson", "none")
     table(lib, "data/derived/exposure-by-occupation", card)
-    assert library.write(lib, out=lambda _: None) == []
+    assert library_write.write(lib, out=lambda _: None) == []
     assert "built from Novo CAGED, IBGE PNAD" in (lib / "README.md").read_text()
     table(lib, "data/derived/one-source", CARD)
     assert "two or more" in problems_of(lib)
@@ -194,7 +193,7 @@ def test_a_derived_table_lists_its_sources(lib: Path):
 def test_nothing_is_written_while_a_card_fails(lib: Path):
     table(lib, "data/ibge/names", edit(CARD, "place", None))
     before = (lib / "README.md").read_text()
-    problems = library.write(lib, out=lambda _: None)
+    problems = library_write.write(lib, out=lambda _: None)
     assert "Nothing was written" in problems[-1]
     assert (lib / "README.md").read_text() == before
     assert not (lib / "data/novo-caged/README.md").exists()
@@ -202,7 +201,7 @@ def test_nothing_is_written_while_a_card_fails(lib: Path):
 
 def test_broken_markers_are_named_and_that_file_left_alone(lib: Path):
     (lib / "README.md").write_text(f"# Mine\n\n{library.END}\n{library.BEGIN}\n")
-    problems = library.write(lib, out=lambda _: None)
+    problems = library_write.write(lib, out=lambda _: None)
     assert any(p.startswith("README.md: its marker lines are not one of each") for p in problems)
     assert (lib / "README.md").read_text() == f"# Mine\n\n{library.END}\n{library.BEGIN}\n"
     assert (lib / "data/novo-caged/README.md").exists()
@@ -211,10 +210,10 @@ def test_broken_markers_are_named_and_that_file_left_alone(lib: Path):
 def test_a_list_too_long_for_agents_lists_sources(lib: Path, monkeypatch: pytest.MonkeyPatch):
     for n in range(3):
         table(lib, f"data/ibge/table-{n}", edit(CARD, "lesson", "none"))
-    library.write(lib, out=lambda _: None)
+    library_write.write(lib, out=lambda _: None)
     assert "table-2" in (lib / "README.md").read_text()
     monkeypatch.setattr(config, "DATA_README_CHARS", len((lib / "README.md").read_text()) - 50)
-    assert library.write(lib, out=lambda _: None) == []
+    assert library_write.write(lib, out=lambda _: None) == []
     top = (lib / "README.md").read_text()
     assert "table-2" not in top
     assert "- `data/ibge/`: 3 tables" in top
@@ -228,7 +227,7 @@ def test_a_readme_too_long_even_with_sources_only_is_a_problem(
 ):
     before = (lib / "README.md").read_text()
     monkeypatch.setattr(config, "DATA_README_CHARS", 100)
-    problems = library.write(lib, out=lambda _: None)
+    problems = library_write.write(lib, out=lambda _: None)
     assert problems and "so it is left as it is: shorten the text around the list" in problems[0]
     assert (lib / "README.md").read_text() == before
 
@@ -262,7 +261,7 @@ def test_hidden_files_are_not_part_of_a_table(tmp_path: Path):
 def test_a_readme_not_in_utf8_is_left_as_it_is(lib: Path):
     latin = "# Biblioteca\n\nDados de admissão e demissão.\n".encode("latin-1")
     (lib / "README.md").write_bytes(latin)
-    problems = library.write(lib, out=lambda _: None)
+    problems = library_write.write(lib, out=lambda _: None)
     assert problems == ["README.md: not UTF-8 text, so it is left as it is; save it as UTF-8"]
     assert (lib / "README.md").read_bytes() == latin
 
@@ -274,7 +273,7 @@ def test_writing_keeps_line_endings_mode_and_the_file_a_symlink_names(lib: Path)
     real.chmod(0o600)
     (lib / "README.md").unlink()
     (lib / "README.md").symlink_to(real)
-    assert library.write(lib, out=lambda _: None) == []
+    assert library_write.write(lib, out=lambda _: None) == []
     assert (lib / "README.md").is_symlink()
     text = real.read_bytes()
     assert text.startswith(b"# Mine\r\n\r\nProse.\r\n\r\n" + library.BEGIN.encode() + b"\r\n")
@@ -283,36 +282,129 @@ def test_writing_keeps_line_endings_mode_and_the_file_a_symlink_names(lib: Path)
     assert library.check(lib) == []
 
 
-def run_db(runs: Path, run: str, data_dir: Path, status: str) -> None:
+def run_db(runs: Path, run: str, data_dir: Path, status: str) -> Path:
+    """A run's database as the tool writes it, closed: no write-ahead log beside it."""
     (runs / run).mkdir(parents=True)
-    conn = sqlite3.connect(runs / run / "run.db")
-    conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    config_value = json.dumps({"run_id": run, "data_dir": str(data_dir)})
-    conn.executemany(
-        "INSERT INTO meta VALUES (?, ?)", [("config", config_value), ("status", json.dumps(status))]
-    )
-    conn.commit()
-    conn.close()
+    db = DB(runs / run / "run.db")
+    db.set_meta("config", {"run_id": run, "data_dir": str(data_dir)})
+    db.set_meta("status", status)
+    db.conn.close()
+    return runs / run
+
+
+def write(lib: Path, *never_resume: str) -> list[str]:
+    return library_write.write(lib, never_resume, out=lambda _: None)
 
 
 def test_the_readme_of_a_library_a_run_can_still_resume_with_is_not_changed(lib: Path, runs: Path):
     run_db(runs, "done-1", lib, "done")
     run_db(runs, "other-1", lib.parent, "paused")
     run_db(runs, "paused-1", lib, "paused")
+    run_db(runs, "failed-1", lib, "failed")
     before = (lib / "README.md").read_text()
-    problems = library.write(lib, out=lambda _: None)
-    assert len(problems) == 1
-    assert "paused-1 (paused)" in problems[0] and "--never-resume paused-1" in problems[0]
+    problems = write(lib)
+    assert "paused-1 (paused)" in problems[0] and "failed-1 (failed)" in problems[0]
+    assert "--never-resume failed-1 --never-resume paused-1" in problems[0]
     assert "done-1" not in problems[0] and "other-1" not in problems[0]
+    assert problems[-1] == "Nothing was written."
     assert (lib / "README.md").read_text() == before
     assert not (lib / "data/novo-caged/README.md").exists()
-    assert library.write(lib, ("paused-1",), out=lambda _: None) == []
+    assert write(lib, "paused-1", "failed-1") == []
     assert library.BEGIN in (lib / "README.md").read_text()
+
+
+def test_a_run_given_one_source_folder_holds_that_folder_s_readme(lib: Path, runs: Path):
+    assert write(lib) == []
+    run_db(runs, "caged-1", lib / "data/novo-caged", "paused")
+    table(lib, "data/ibge/names", edit(CARD, "lesson", "none"))
+    assert write(lib) == []  # data/novo-caged/README.md is unchanged: nothing to hold
+    table(lib, "data/novo-caged/yearly")
+    before = (lib / "data/novo-caged/README.md").read_text()
+    problems = write(lib)
+    assert "caged-1 (paused)" in problems[0]
+    assert (lib / "data/novo-caged/README.md").read_text() == before
 
 
 def test_a_run_whose_database_cannot_be_read_holds_the_readme(lib: Path, runs: Path):
     (runs / "cut-1").mkdir(parents=True)
     (runs / "cut-1" / "run.db").write_bytes(b"not a database, cut off by a power cut")
-    problems = library.write(lib, out=lambda _: None)
-    assert "cut-1 (its run.db can't be read)" in problems[-1]
+    problems = write(lib)
+    assert "cut-1 (its run.db can't be read)" in problems[0]
     assert main(["library", "check", "--write", "--never-resume", "cut-1", str(lib)]) == 0
+
+
+def test_never_resume_names_a_run_that_can_resume_and_goes_with_write(lib: Path, runs: Path):
+    run_db(runs, "paused-1", lib, "paused")
+    problems = write(lib, "paused1")
+    assert problems[0].startswith("--never-resume paused1: no run of that name")
+    assert "--never-resume paused-1" in problems[1]
+    with pytest.raises(SystemExit, match="goes with --write"):
+        main(["library", "check", "--never-resume", "paused-1", str(lib)])
+
+
+def snapshot(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(folder.iterdir())}
+
+
+@pytest.mark.parametrize("run", ["smoke#1", "a?b", "50%"])
+def test_reading_the_runs_writes_nothing_in_their_folders(lib: Path, runs: Path, run: str):
+    paused = run_db(runs, run, lib, "paused")
+    done = run_db(runs, "done-1", lib, "done")
+    done.chmod(0o555)
+    before = {p.name for p in runs.iterdir()}, snapshot(paused), snapshot(done)
+    try:
+        problems = write(lib)
+        assert f"{run} (paused)" in problems[0] and "done-1" not in problems[0]
+        assert ({p.name for p in runs.iterdir()}, snapshot(paused), snapshot(done)) == before
+    finally:
+        done.chmod(0o755)
+
+
+def test_a_run_still_open_is_read(lib: Path, runs: Path):
+    folder = run_db(runs, "live-1", lib, "running")
+    db = DB(folder / "run.db")  # open, as a running run holds it: a write-ahead log beside it
+    db.set_meta("status", "running")
+    try:
+        assert "live-1 (running)" in write(lib)[0]
+    finally:
+        db.conn.close()
+
+
+def test_a_period_may_end_with_a_coarser_date(tmp_path: Path):
+    for period in ("2021-06 to 2021", "2021-03-15 to 2021-03", "2021 to 2021-01"):
+        assert library._period(period), period
+    assert not library._period("2021-04 to 2021-03-31")
+
+
+def test_a_byte_order_mark_before_the_list_is_kept(lib: Path):
+    readme = lib / "README.md"
+    readme.unlink()
+    write(lib)  # a README.md that is the list alone, its first line a marker
+    readme.write_text("\ufeff" + readme.read_text())
+    assert library.check(lib) == []
+    table(lib, "data/ibge/names", edit(CARD, "lesson", "none"))
+    assert write(lib) == []
+    assert readme.read_text().startswith("\ufeff" + library.BEGIN)
+    assert "data/ibge/names" in readme.read_text()
+
+
+def test_a_crlf_readme_is_measured_as_agents_read_it(lib: Path, monkeypatch: pytest.MonkeyPatch):
+    write(lib)
+    readme = lib / "README.md"
+    readme.write_bytes(readme.read_bytes().replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(config, "DATA_README_CHARS", len(readme.read_text().strip()))
+    assert library.check(lib) == []  # the CR bytes alone would push it past the limit
+
+
+def test_a_temporary_file_left_by_a_power_cut_is_removed_by_the_next_write(lib: Path):
+    stale = lib / ".README.md.0badf00d.writing"
+    stale.write_text("half a list")
+    assert write(lib) == []
+    assert not stale.exists()
+    assert [p.name for p in lib.iterdir() if p.name.startswith(".")] == []
+
+
+def test_a_readme_that_is_a_folder_is_named(lib: Path):
+    (lib / "README.md").unlink()
+    (lib / "README.md").mkdir()
+    assert write(lib) == ["README.md: not a file, so it is left as it is; the list goes in a file"]
