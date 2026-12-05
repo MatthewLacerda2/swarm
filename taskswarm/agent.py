@@ -19,6 +19,7 @@ from .db import OPEN
 from .outcome import Outcome
 from .run import Run
 from .terminal import _Box, _execute
+from .tools import TOOLS
 
 RESUMED = "[The run was interrupted and has resumed. Carry on from where you were.]"
 
@@ -98,9 +99,9 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             messages.append(closing)
             db.add_message(agent, "user", closing["content"])
             content = [b for b in content if b.get("type") != "tool_result"]
-        messages, est = await _compact(run, agent, messages, est)
+        messages, est, why = await _compact(run, agent, messages, est)
         if messages is None:
-            return Outcome("failed", reason="context")
+            return Outcome("failed", reason=why)
         content.insert(0, _text_block(prompts.compacted_note(agent, role)))
     user = {"role": "user", "content": content}
     messages.append(user)
@@ -113,9 +114,9 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
     seq = db.value("SELECT COUNT(*) FROM commands WHERE agent = ?", (agent,))
     while True:
         if est >= cfg.compaction_trigger:
-            messages, est = await _compact(run, agent, messages, est)
+            messages, est, why = await _compact(run, agent, messages, est)
             if messages is None:
-                return Outcome("failed", reason="context")
+                return Outcome("failed", reason=why)
             compacted: dict = {
                 "role": "user",
                 "content": [_text_block(prompts.compacted_note(agent, role))],
@@ -227,9 +228,10 @@ async def _call(
 ) -> tuple[llm.LLMResponse | None, str]:
     """One sampling call under the budget and the concurrency limit: (response, "") or (None, why not)."""
     model, effort, long_cache = run.call_settings(agent)
-    res = run.budget.reserve(
-        agent, llm.worst_case_cost(config.prices(model), est + 2000, run.cfg.max_tokens)
+    worst = llm.worst_case_cost(
+        config.prices(model), est + 2000, run.cfg.max_tokens, _ceiling(run, messages, est)
     )
+    res = run.budget.reserve(agent, worst)
     if isinstance(res, str):
         run.db.event(agent, "stopped", {"reason": res})
         run.wake.set()
@@ -239,19 +241,68 @@ async def _call(
             resp = await run.llm.sample(
                 run.system, messages, run.cfg.max_tokens, model, effort, long_cache
             )
-    except asyncio.CancelledError:
-        run.budget.release(res)
+    except asyncio.CancelledError as e:
+        _unanswered(run, agent, res, e)
         raise
     except Exception as e:  # noqa: BLE001 - an API failure stops this agent, never the run
-        run.budget.release(res)
-        run.db.event(agent, "api_error", {"type": type(e).__name__, "message": str(e)[:2000]})
+        counted = _unanswered(run, agent, res, e)
+        cause = _cause(e)
+        detail = {"type": type(cause).__name__, "message": str(cause)[:2000]}
+        run.db.event(agent, "api_error", detail | counted)
         return None, "api_error"
+    _settle(run, agent, res, resp)
+    return resp, ""
+
+
+def _ceiling(run: Run, messages: list[dict], est: int) -> int:
+    """The most the next prompt can be, in tokens: `est`, plus a token for every byte of
+    what it only guessed at (no token is shorter than a byte).
+
+    The estimate is exact up to the last response (its prompt and output, as reported);
+    what came after it was guessed at about 3 characters a token. With no response in
+    the history (an agent's first call, or the first after a compaction) the system
+    prompt, the tools and the summary were guessed at too.
+    """
+    guessed = 0
+    for m in reversed(messages):
+        if m["role"] == "assistant" and not _is_compaction(m):
+            return est + guessed
+        guessed += sum(len(json.dumps(b, ensure_ascii=False).encode()) for b in m["content"])
+    fixed = json.dumps([run.system, TOOLS], ensure_ascii=False).encode()
+    return est + guessed + len(fixed)
+
+
+def _is_compaction(message: dict) -> bool:
+    return any(b.get("type") == "compaction" for b in message["content"])
+
+
+def _settle(run: Run, agent: str, res: llm.Reservation, resp: llm.LLMResponse) -> None:
+    """Count what a call cost, in the budget and in the `usage` table."""
     before = run.budget.percent
     run.budget.settle(res, resp.usage.cost)
     if config.notice_mark(before, run.budget.percent):
         run.wake.set()  # a budget mark was passed: those who are told hear it now
     _record_usage(run, agent, resp)
-    return resp, ""
+
+
+def _unanswered(run: Run, agent: str, res: llm.Reservation, e: BaseException) -> dict:
+    """Settle a call that ended without a response; returns what was counted for it.
+
+    A call the API accepted was billed (`llm.Unfinished`): what is known of its cost is
+    counted, and written to `usage` so that a resumed run counts it too. One the API
+    never accepted cost nothing, and its reservation is released.
+    """
+    if not isinstance(e, llm.Unfinished):
+        run.budget.release(res)
+        return {}
+    why = "cancelled" if isinstance(e, asyncio.CancelledError) else "error"
+    _settle(run, agent, res, llm.LLMResponse([], why, e.usage, e.raw_usage))
+    return {"counted": e.usage.cost, "usage": "reported" if e.reported else "estimated"}
+
+
+def _cause(e: Exception) -> BaseException:
+    """The error to record: for an unfinished call, the one that ended it."""
+    return (e.__cause__ or e) if isinstance(e, llm.Unfinished) else e
 
 
 def _record_usage(run: Run, agent: str, resp: llm.LLMResponse) -> None:
@@ -279,33 +330,35 @@ def _record_usage(run: Run, agent: str, resp: llm.LLMResponse) -> None:
 
 async def _compact(
     run: Run, agent: str, messages: list[dict], est: int
-) -> tuple[list[dict] | None, int]:
-    """On-demand compaction. Returns (new history, estimate), or (None, est) if the agent must stop."""
+) -> tuple[list[dict] | None, int, str]:
+    """On-demand compaction: (new history, estimate, ""), or (None, est, why) if the agent must stop."""
     if est > run.cfg.refuse_above:
         run.db.event(agent, "stopped", {"reason": "context", "estimate": est})
-        return None, est
+        return None, est, "context"
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
-        res = run.budget.reserve(
-            agent, llm.worst_case_cost(config.prices(model), est, run.cfg.max_tokens)
+        worst = llm.worst_case_cost(
+            config.prices(model), est, run.cfg.max_tokens, _ceiling(run, messages, est)
         )
-        if isinstance(res, str):
+        res = run.budget.reserve(agent, worst)
+        if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
             run.db.event(agent, "stopped", {"reason": res})
-            return None, est
+            run.wake.set()
+            return None, est, res
         try:
             async with run.semaphore:
                 resp = await run.llm.compact(
                     run.system, messages, run.cfg.max_tokens, model, effort, long_cache
                 )
-        except asyncio.CancelledError:
-            run.budget.release(res)
+        except asyncio.CancelledError as e:
+            _unanswered(run, agent, res, e)
             raise
         except Exception as e:  # noqa: BLE001
-            run.budget.release(res)
-            run.db.event(agent, "compaction_error", {"attempt": attempt, "error": str(e)[:2000]})
+            counted = _unanswered(run, agent, res, e)
+            detail = {"attempt": attempt, "error": str(_cause(e))[:2000]}
+            run.db.event(agent, "compaction_error", detail | counted)
             continue
-        run.budget.settle(res, resp.usage.cost)
-        _record_usage(run, agent, resp)
+        _settle(run, agent, res, resp)
         blocks = resp.content
         if (
             resp.stop_reason == "compaction"
@@ -316,9 +369,9 @@ async def _compact(
             run.db.event(agent, "compacted", {"before": est})
             new_est = llm.estimate_tokens(blocks[0].get("content") or "") + 4000
             _save_est(run, agent, new_est)
-            return [{"role": "assistant", "content": blocks}], new_est
+            return [{"role": "assistant", "content": blocks}], new_est, ""
         run.db.event(
             agent, "compaction_error", {"attempt": attempt, "stop_reason": resp.stop_reason}
         )
     run.db.event(agent, "stopped", {"reason": "compaction_failed", "estimate": est})
-    return None, est
+    return None, est, "context"

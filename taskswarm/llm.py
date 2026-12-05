@@ -2,9 +2,14 @@
 
 Cost: `usage_from_dict` prices a response from its usage, compaction iterations
 included, at the prices in `config.MODELS`. Before a call, `Budget.reserve` holds its
-worst case for the estimated prompt (`worst_case_cost`), so parallel agents can't push
-spending past the hard stop unless a prompt is larger than its estimate;
-`Budget.settle` then books what it really cost.
+worst case (`worst_case_cost`): the estimated prompt all written to the 1-hour cache,
+the full output, +20%, at the long-prompt price whenever the prompt could be over that
+line (its ceiling, agent.py: the estimate with a token for every byte it guessed at).
+`Budget.settle` then books what the call really cost; a call that ended without its
+response books what is known of it (`Unfinished`), and one the API never accepted books
+nothing. So a call costs more than was reserved for it only when its prompt is well over
+its estimate and mostly written to the cache, never because the estimate fell under a
+price line.
 
 Context: the agent's loop (agent.py) estimates the next prompt after every call (last
 prompt + output + new tool results). At `compaction_trigger` it sends an on-demand
@@ -13,7 +18,8 @@ compaction request (`compact`, beta compact-2026-09-04) before sampling again. A
 stopped. The estimate is what is compared, never the real prompt (about 3 characters a
 token, `estimate_tokens`). The defaults set `refuse_above` 1k under
 `Prices.long_prompt`, above which a model with a long-prompt multiplier bills the whole
-request at that multiple, so a prompt larger than its estimate can still cross it.
+request at that multiple, so a prompt larger than its estimate can still cross it: its
+reservation is priced at that multiple whenever its ceiling is over the line.
 
 Caching: tools + system are identical for every agent of a run, whatever its role,
 with an explicit breakpoint at the end of the system; top-level automatic caching
@@ -23,6 +29,8 @@ the planner (`Run.call_settings`).
 
 from __future__ import annotations
 
+import asyncio
+import json
 import math
 import time
 from dataclasses import dataclass, field
@@ -32,6 +40,8 @@ from . import config
 from .tools import TOOLS
 
 if TYPE_CHECKING:
+    from anthropic.types.beta import BetaMessage
+
     from .db import DB
 
 BETAS = ["compact-2026-09-04"]
@@ -109,9 +119,20 @@ def usage_from_dict(u: dict, prices: config.Prices) -> CallUsage:
     return out
 
 
-def worst_case_cost(prices: config.Prices, prompt_tokens: int, max_tokens: int) -> float:
-    """Upper bound for one call: the whole prompt written to cache, full output."""
-    return _iteration_cost(prices, 0, 0, prompt_tokens, 0, max_tokens) * 1.2
+def worst_case_cost(
+    prices: config.Prices, prompt_tokens: int, max_tokens: int, ceiling: int
+) -> float:
+    """Upper bound for one call: the estimated prompt all written to the 1-hour cache,
+    the full output, +20%.
+
+    The long-prompt price applies when the prompt could be over `prices.long_prompt`:
+    as estimated, or at its `ceiling`, the most it can really be. Above the line the
+    whole call costs `long_multiplier` times more, so an estimate that falls just under
+    it must not decide the price.
+    """
+    long = max(prompt_tokens, ceiling) > prices.long_prompt
+    mult = prices.long_multiplier if long else 1
+    return mult * (prompt_tokens * prices.cache_write_1h + max_tokens * prices.output) / 1e6 * 1.2
 
 
 # --- the budget ------------------------------------------------------------------------
@@ -126,8 +147,10 @@ class Reservation:
 class Budget:
     """Run budget (the wind-down starts there), hard stop, per-agent budgets.
 
-    Every call reserves its worst-case cost first, so parallel agents can never push
-    spending past the hard stop. Nothing here awaits, so no lock is needed.
+    Every call reserves its worst case first (`worst_case_cost`), so parallel agents
+    can't push spending past the hard stop unless a prompt is well over its estimate and
+    mostly written to the cache; a long-prompt price is always reserved for a prompt that
+    could cross its line. Nothing here awaits, so no lock is needed.
     """
 
     def __init__(self, db: DB, cfg: config.RunConfig) -> None:
@@ -214,6 +237,50 @@ class LLMResponse:
     latency: float = 0.0
 
 
+class Unfinished(BaseException):
+    """A call the API accepted that ended without its response, and what it cost.
+
+    The API bills a call it accepted: the prompt, and what it sampled before the end.
+    `usage` is what is known of that. `reported` says where it comes from: the usage the
+    stream reported when the message started (the prompt exactly), with the output so
+    far estimated from the content received (thinking arrives as a summary, so the
+    output can be more); or, when the stream broke before reporting anything, the
+    request as sent, estimated and priced as uncached input.
+
+    A request that never reached the API, or that the API answered with an error status,
+    was never processed and costs nothing: it raises the SDK's own error, not this.
+    Only its two kinds are raised, so a failure is still an `Exception` and a
+    cancellation still a cancellation.
+    """
+
+    def __init__(self, usage: CallUsage, raw_usage: dict, reported: bool) -> None:
+        super().__init__(f"the call ended without its response (US$ {usage.cost:.4f} counted)")
+        self.usage = usage
+        self.raw_usage = raw_usage
+        self.reported = reported
+
+
+class CallBroke(Unfinished, Exception):
+    """The call failed after the API accepted it: the stream broke, or carried an error."""
+
+
+class CallCancelled(Unfinished, asyncio.CancelledError):
+    """The call was cancelled after the API accepted it. Still a cancellation."""
+
+
+def _unfinished_usage(
+    snapshot: BetaMessage | None, request: dict[str, Any], prices: config.Prices
+) -> tuple[CallUsage, dict, bool]:
+    """(usage, the raw usage reported, whether any was reported) for an unfinished call."""
+    if snapshot is None:
+        sent = estimate_tokens(json.dumps(request, ensure_ascii=False, default=str))
+        return usage_from_dict({"input_tokens": sent}, prices), {}, False
+    raw = snapshot.usage.to_dict()
+    received = estimate_tokens(json.dumps([b.to_dict() for b in snapshot.content]))
+    seen = raw | {"output_tokens": max(snapshot.usage.output_tokens or 0, received)}
+    return usage_from_dict(seen, prices), raw, True
+
+
 class LLM(Protocol):
     async def sample(
         self,
@@ -279,13 +346,27 @@ class AnthropicLLM:
             "cache_control": cache,
             **kwargs,
         }
-        async with self.client.beta.messages.stream(**request) as stream:
-            msg = await stream.get_final_message()
+        prices = config.prices(model)
+        stream = None
+        try:
+            async with self.client.beta.messages.stream(**request) as stream:
+                msg = await stream.get_final_message()
+        except (Exception, asyncio.CancelledError) as e:
+            if stream is None:  # no stream was opened: the API never accepted the request
+                raise
+            try:
+                snapshot = stream.current_message_snapshot
+            except AssertionError:  # it broke before the message started
+                snapshot = None
+            spent = _unfinished_usage(snapshot, request, prices)
+            if isinstance(e, asyncio.CancelledError):
+                raise CallCancelled(*spent) from e
+            raise CallBroke(*spent) from e
         raw_usage = msg.usage.to_dict()
         return LLMResponse(
             content=[b.to_dict() for b in msg.content],
             stop_reason=msg.stop_reason,
-            usage=usage_from_dict(raw_usage, config.prices(model)),
+            usage=usage_from_dict(raw_usage, prices),
             raw_usage=raw_usage,
             latency=time.monotonic() - t0,
         )

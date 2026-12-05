@@ -37,8 +37,10 @@ class FakeLLM:
     """scripts: agent -> a list of steps, or a function(messages) -> step.
 
     A step is a list of content blocks (tool calls) or a string (the agent ends its
-    turn saying it). An agent past the end of its list ends its turn. A reviewer
-    without a script passes the work.
+    turn saying it), or an exception, raised as the call's failure (`broken`). An agent
+    past the end of its list ends its turn. A reviewer without a script passes the work.
+    `prompt` sets the size of the prompt a call reports, per agent; `compact_prompt`
+    that of a compaction.
     """
 
     def __init__(self, scripts: dict, output_tokens: int = 200):
@@ -51,6 +53,8 @@ class FakeLLM:
         self.models: dict[str, str | None] = {}
         self.settings: dict[str, tuple] = {}
         self.bad: list[str] = []  # malformed script steps, failed on by make_run
+        self.prompt: dict[str, int] = {}
+        self.compact_prompt = 91_000
 
     @staticmethod
     def who(messages: list[dict]) -> str:
@@ -82,7 +86,9 @@ class FakeLLM:
             step = script(messages)
         else:
             step = script[n] if script and n < len(script) else "Nothing more to do."
-        prompt = 90_000 if agent in self.big else 3000
+        if isinstance(step, BaseException):
+            raise step
+        prompt = self.prompt.get(agent, 90_000 if agent in self.big else 3000)
         usage = {
             "input_tokens": 500,
             "cache_creation_input_tokens": 0,
@@ -115,7 +121,7 @@ class FakeLLM:
             "iterations": [
                 {
                     "type": "compaction",
-                    "input_tokens": 91_000,
+                    "input_tokens": self.compact_prompt,
                     "output_tokens": 800,
                     "cache_creation_input_tokens": 0,
                     "cache_read_input_tokens": 0,
@@ -128,6 +134,16 @@ class FakeLLM:
             "signature": "s",
         }
         return llm.LLMResponse([block], "compaction", llm.usage_from_dict(usage, PRICES), usage)
+
+
+def broken(prompt: int | None = 3000, output: int = 100) -> llm.CallBroke:
+    """A call that broke after the API accepted it. With `prompt`, the stream had reported
+    the prompt (all read from the cache) before it broke; with None, it reported nothing."""
+    if prompt is None:
+        usage = {"input_tokens": 1500}
+        return llm.CallBroke(llm.usage_from_dict(usage, PRICES), {}, False)
+    usage = {"input_tokens": 0, "cache_read_input_tokens": prompt, "output_tokens": output}
+    return llm.CallBroke(llm.usage_from_dict(usage, PRICES), usage, True)
 
 
 @pytest.fixture
