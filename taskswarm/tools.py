@@ -135,7 +135,9 @@ TOOLS = [
             "Add records to a store collection. Give `records` (a list of objects) for a few, or `path` to a JSON "
             "Lines file in your folder (one record per line) for many. Each record is checked against the "
             "collection's fields and must carry `source`, `retrieved`, `source_type`, `self_reported` and `as_of`; "
-            "in a derived collection, `inputs`, `method` and `assumptions` instead. You are told how many were accepted, how many of those "
+            "in a derived collection, `inputs`, `method` and `assumptions` instead. A record read at a web page "
+            "also names the copy of what you read, a file in your folder (`copy`), and where in it the value is "
+            "(`copy_at`). You are told how many were accepted, how many of those "
             "confirm a stored record with a second source, which hold what looks like personal data, and why the "
             "others were refused."
         ),
@@ -153,6 +155,7 @@ TOOLS = [
         "name": "store_update",
         "description": (
             "Correct stored records: set new values for some fields of the records picked by `ids` or by `where`. "
+            "`copy` in `set` gives them a new copy of what was read. "
             "The corrected records must pass the same checks as new ones. If any of them doesn't, or isn't yours "
             "to change, nothing changes and you are told why."
         ),
@@ -183,7 +186,8 @@ TOOLS = [
         "name": "store_delete",
         "description": (
             "Remove stored records, picked by `ids` or by `where`: records that are wrong, or that should never "
-            "have been stored. If any of them isn't yours to change, nothing is removed."
+            "have been stored. Their copies go with them, unless another record points at the same copy. If any "
+            "of them isn't yours to change, nothing is removed."
         ),
         "input_schema": {
             "type": "object",

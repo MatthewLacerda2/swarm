@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .copies import COPY_AT
 from .derivations import DATA, DERIVATION, inputs_problem, strings_problem
 from .observations import Group, counted
 
@@ -74,6 +75,11 @@ UNIVERSAL: dict[str, dict] = {
         "type": "string",
         "max_length": 500,
         "about": "the words on the page that support the record",
+    },
+    "copy_at": {  # its gate, and the copy it is checked against, are in copies.py
+        "type": "string",
+        "max_length": 500,
+        "about": "where in the record's copy (`_copy`) the value is: " + COPY_AT,
     },
 }
 

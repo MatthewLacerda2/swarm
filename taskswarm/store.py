@@ -29,13 +29,14 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .copies import Copies, StoreCopies
 from .corrections import MAX_REASONS, StoreCorrections
 from .derivations import StoreDerivations
 from .observations import STAMPS, Group, digest, key, now, source
-from .personal import StorePersonal, told
+from .personal import Flags, StorePersonal, recognised, told
 from .schema import StoreSchema, record_problem
 
-REREAD = "read again at its source, later: the record keeps the later `retrieved`"
+REREAD = "read again at its source, later: the record keeps the later `retrieved`, and the copy read then"
 
 
 @dataclass
@@ -50,6 +51,15 @@ class WriteResult:
     # of the duplicates, derived ones: the `_id` of the stored record that holds the key
     kept: list[int] = field(default_factory=list)
     flagged: list = field(default_factory=list)  # (`_id`, flags) of the accepted that look personal
+    # of the records read again later and not stored by this write: (`_id`, what looks personal in the
+    # `copy_at` the later reading brought, the record), told by the handler to whoever can act on it
+    flagged_again: list[tuple[int, Flags, dict]] = field(default_factory=list)
+
+    def refuse(self, problem: str, rec: object) -> None:
+        self.rejected += 1
+        self.reasons[problem] += 1
+        if len(self.examples) < 3:
+            self.examples.append(json.dumps(rec, ensure_ascii=False)[:300])
 
     def text(self, collection: str) -> str:
         lines = [
@@ -78,7 +88,8 @@ class WriteResult:
         if self.duplicates > len(self.kept):
             lines.append(
                 "Already there: the same key and values from the same source. One source read twice is one "
-                "record, which keeps the later `retrieved` (a change, logged in /task/store/changes.jsonl)."
+                "record, which keeps the later `retrieved` and the copy read then (a change, logged in "
+                "/task/store/changes.jsonl)."
             )
         if self.conflicts:
             lines.append(
@@ -96,7 +107,7 @@ class WriteResult:
         return "\n".join(lines)
 
 
-class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
+class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StorePersonal):
     def __init__(self, root: Path, data: Path | None = None) -> None:
         self.root, self.data = root, data  # data: the run's --data folder, for `data:` sources
         root.mkdir(parents=True, exist_ok=True)
@@ -129,6 +140,7 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                     )
                 except ValueError, KeyError, TypeError:
                     continue
+        self._sweep()  # a copy kept by a write that a crash cut short
 
     def _path(self, collection: str) -> Path:
         return self.root / f"{collection}.jsonl"
@@ -184,27 +196,35 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
     # --- writes ----------------------------------------------------------------------
 
     def write(
-        self, collection: str, records: Iterable[object], agent: str, task: str | None
+        self,
+        collection: str,
+        records: Iterable[object],
+        agent: str,
+        task: str | None,
+        copies: Copies | None = None,
     ) -> WriteResult:
-        """Append the records that pass the gates. Raises KeyError for an unknown collection."""
+        """Append the records that pass the gates. Raises KeyError for an unknown collection.
+        `copies`: where the agent's copies of what it read are taken from (copies.py)."""
         spec = self.schema[collection]
         res = WriteResult()
         today = dt.datetime.now(dt.UTC).date()
         stamp = now()
-        later: dict[int, str] = {}  # a record read again at its source -> the later `retrieved`
+        later: dict[int, dict] = {}  # a record read again at its source -> the later reading
         with self.lock:
             with (
                 self._path(collection).open("a") as out,
                 (self.root / "signals.jsonl").open("a") as sig,
             ):
                 for rec in records:
+                    given = copy = None
                     if isinstance(rec, dict):
                         rec = {k: v for k, v in rec.items() if k not in STAMPS}
-                    if problem := record_problem(rec, spec, today, self.data, self.ids):
-                        res.rejected += 1
-                        res.reasons[problem] += 1
-                        if len(res.examples) < 3:
-                            res.examples.append(json.dumps(rec, ensure_ascii=False)[:300])
+                        given = rec.pop("copy", None)
+                    problem = record_problem(rec, spec, today, self.data, self.ids)
+                    if not problem and copies and isinstance(rec, dict):
+                        problem, copy = self._copy_problem(rec, spec, given, None, copies)
+                    if problem:
+                        res.refuse(problem, rec)
                         continue
                     assert isinstance(rec, dict)  # record_problem refuses anything else
                     k = key(spec, rec)
@@ -232,14 +252,29 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                         )
                         continue
                     if group is not None and (seen := group.sources.get(source(rec))):
-                        res.duplicates += 1
                         sid, was = seen
+                        reading = {}  # what the stored record takes from a later reading
+                        if rec.get("retrieved") and (was is None or rec["retrieved"] > was):
+                            reading = {"retrieved": rec["retrieved"]}
+                            if (
+                                copy and copies
+                            ):  # the date goes with the copy read then, or not at all
+                                if problem := self._keep(copy, copies):
+                                    res.refuse(problem, rec)
+                                    continue
+                                reading |= {"_copy": copy.name, "copy_at": rec["copy_at"]}
+                        res.duplicates += 1
                         if spec.get("derived"):
                             res.kept.append(sid)
-                        if rec.get("retrieved") and (was is None or rec["retrieved"] > was):
-                            later[sid] = rec["retrieved"]
+                        if reading:
+                            later[sid] = reading
                             group.sources[source(rec)] = (sid, rec["retrieved"])
                         continue
+                    if copy and copies:
+                        if problem := self._keep(copy, copies):
+                            res.refuse(problem, rec)
+                            continue
+                        stamped["_copy"] = copy.name
                     out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
                     if flags := self._index(collection, stamped):
                         res.flagged.append((stamped["_id"], flags))
@@ -257,13 +292,15 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                 later
             ):  # a change like any other: stamped, and logged with the task that read it again
                 edited = {"_edited_by": agent, "_edited_at": stamp}
-                self._rewrite(
-                    collection,
-                    (
-                        r | {"retrieved": later[r["_id"]]} | edited if r.get("_id") in later else r
-                        for r in self._records(collection)
-                    ),
-                )
+                whose: dict[int, dict] = {}  # each record read again, as rewritten
+
+                def rewritten(r: dict) -> dict:
+                    if r.get("_id") not in later:
+                        return r
+                    whose[r["_id"]] = r = r | later[r["_id"]] | edited
+                    return r
+
+                self._rewrite(collection, map(rewritten, self._records(collection)))
                 with (self.root / "changes.jsonl").open("a") as log:
                     entry = {
                         "at": stamp,
@@ -273,10 +310,24 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                         "action": "update",
                         "ids": sorted(later),
                         "reason": REREAD,
-                        "fields": ["retrieved"],
+                        "fields": sorted({f for v in later.values() for f in v}),
                     }
                     log.write(json.dumps(entry, ensure_ascii=False) + "\n")
                 self.changes += 1
+                self._sweep()  # the copies of the earlier readings
+                # The later reading's `copy_at` is new content: indexed as a reload would. A record
+                # stored by this same write is told once, with what it holds now; another, only
+                # for what the later reading brought.
+                self._load(collection)
+                now_flags = self.personal.get(collection, {})
+                res.flagged = [
+                    (i, now_flags[i][1] if i in now_flags else f) for i, f in res.flagged
+                ]
+                first = {i for i, _ in res.flagged}
+                for i in sorted(later):
+                    brought = recognised({"copy_at": later[i].get("copy_at")})
+                    if i not in first and brought and i in whose:
+                        res.flagged_again.append((i, brought, whose[i]))
         return res
 
     # --- reads -----------------------------------------------------------------------

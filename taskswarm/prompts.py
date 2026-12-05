@@ -9,6 +9,7 @@ from pathlib import Path
 from . import config
 from .derivations import SENTENCE_CHARS
 from .run import Run
+from .schema import UNIVERSAL
 
 # What each conclusion of the deliverable carries, said wherever the lead is told to write it
 # (the system prompt, *If you are the lead*, says what both mean).
@@ -77,6 +78,8 @@ def system_prompt(cfg: config.RunConfig) -> str:
         if cfg.data_dir
         else "",
         "searches_line": _searches_line(cfg),
+        "quote_chars": UNIVERSAL["quote"]["max_length"],
+        "copy_at_chars": UNIVERSAL["copy_at"]["max_length"],
         "sentence_chars": SENTENCE_CHARS,
         "worker_name": config.short(cfg.worker_model),
         "lead_name": config.short(cfg.lead_model),
@@ -146,6 +149,17 @@ AGREEING = (
     "repeating what the subject says of itself. `source_type`, `self_reported` and the pages tell. Where the work "
     "counts sources as agreeing that are not independent, say so."
 )
+
+# To a task's reviewer, when records of the task point at a copy of what was read (copies.py).
+COPIES = (
+    "# Copies of what was read\n\n{have} records of the task point at a copy of what its worker read at their "
+    "source, kept in /task/store/copies/ and named by its SHA-256 (`_copy`), and say where in it the value is "
+    "(`copy_at`). Check records against their copies: that `copy_at` holds the value, whether the value was read "
+    "from the page as a reader sees it or from data hidden in it (a script, structured data, an attribute), and "
+    "whether that is what the brief asks for. A copy shows what the worker saved, not that the page served it: "
+    "while the page exists, fetch it too."
+)
+COPIES_MISSING = " {without} records of the task read at a web page have no copy: they were stored before copies were kept."
 
 # To a task's reviewer, above the derived records the task stored, each beside its inputs.
 DERIVED = (

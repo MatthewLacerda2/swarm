@@ -1,8 +1,8 @@
 """What a stored record is beside its fields, and which records hold the same value.
 
 The orchestrator stamps every stored record (`STAMPS`): its number (`_id`), who wrote
-it (`_by`, `_task`) and when (`_at`), and who last changed it (`_edited_by`,
-`_edited_at`). A record's key is the values of its collection's `key` fields, compared
+it (`_by`, `_task`) and when (`_at`), who last changed it (`_edited_by`,
+`_edited_at`), and the copy of what was read that it points at (`_copy`, copies.py). A record's key is the values of its collection's `key` fields, compared
 forgiving about case and spacing (`norm`); its digest is the values of every field the
 collection declares, so two records with the same digest say the same thing.
 
@@ -24,7 +24,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-STAMPS = ("_id", "_by", "_task", "_at", "_edited_by", "_edited_at")
+STAMPS = ("_id", "_by", "_task", "_at", "_edited_by", "_edited_at", "_copy")
 
 
 def now() -> str:

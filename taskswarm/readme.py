@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+from .copies import MB
 from .derivations import DERIVATION
 from .observations import counted
 from .personal import KINDS
@@ -85,6 +86,10 @@ def render(run: Run) -> str:
             f"| `store/changes.jsonl` | {run.store.changes} corrections: which records were updated or "
             "deleted, by whom and why, and which derived records were computed from them (`rested_on`) |"
         )
+        where.append(
+            f"| `store/copies/` | {run.store.copies_bytes / MB:,.1f} MB of copies of what was read, each kept "
+            "with the records that point at it (`_copy`) and named by its SHA-256 |"
+        )
     chans = db.all(
         "SELECT c.name, c.created, c.created_by, COUNT(p.id) AS n FROM channels c"
         " LEFT JOIN posts p ON p.channel = c.name GROUP BY c.name ORDER BY c.created"
@@ -112,7 +117,11 @@ def render(run: Run) -> str:
             f"these fields beside its collection's own:\n\n{universal}\n\nA record stored before task-swarm "
             "asked for `source_type`, `self_reported` and `as_of` (December 2026) has none of the three. The tool "
             "adds `_id` (the record's number), `_by` (the agent), `_task` and `_at` (when it was stored), "
-            "and `_edited_by` and `_edited_at` on a record that was corrected.\n\nA record is a value as one "
+            "and `_edited_by` and `_edited_at` on a record that was corrected.\n\nA record read at a web page "
+            "points at a copy of what the agent read there (`_copy`, a file in `store/copies/` named by the SHA-256 "
+            "of its bytes, so `sha256sum` shows it did not change after it was stored), and says where in it the "
+            "value is (`copy_at`). The copy shows what the agent saved, not that the page served it. A record "
+            "stored before task-swarm kept copies (December 2026) has neither.\n\nA record is a value as one "
             "source gave it. Records with the same key agree on every field the collection declares, and each "
             "was read at a different source: all of them are the sources behind that value. A store written "
             "before task-swarm kept a second source (December 2026) has one record per key.\n\nA record of "
