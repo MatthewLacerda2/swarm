@@ -41,8 +41,10 @@ def _check_host() -> None:
 
 
 def _execute(run: Run) -> int:
-    from . import orchestrator, readme, status
+    from . import library, orchestrator, readme, status
 
+    if run.cfg.data_dir and (warning := library.warning(Path(run.cfg.data_dir))):
+        print(warning, flush=True)
     try:
         asyncio.run(orchestrator.execute(run))
     except KeyboardInterrupt:

@@ -408,3 +408,50 @@ def test_a_readme_that_is_a_folder_is_named(lib: Path):
     (lib / "README.md").unlink()
     (lib / "README.md").mkdir()
     assert write(lib) == ["README.md: not a file, so it is left as it is; the list goes in a file"]
+
+
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The runs `task-swarm run` and `resume` start: none is executed, no model is called."""
+    from taskswarm import confinement, orchestrator
+
+    started: list[str] = []
+
+    async def execute(run) -> None:
+        started.append(run.cfg.run_id)
+
+    monkeypatch.setattr(orchestrator, "execute", execute)
+    monkeypatch.setattr(config, "read_api_key", lambda: "not-a-key")
+    monkeypatch.setattr(confinement, "dns_problem", lambda: None)  # whatever this host's DNS
+    return started
+
+
+def test_a_run_given_a_library_that_fails_its_check_warns_and_starts_all_the_same(
+    lib: Path, started: list[str], capsys: pytest.CaptureFixture[str]
+):
+    (lib / "data/novo-caged/monthly-by-occupation/README.md").write_text(edit(CARD, "row", None))
+    table(lib, "data/novo-caged/Bad-Name")
+    table(lib, "data/novo-caged/no-lesson", edit(CARD, "lesson", "lessons/nowhere.md"))
+    table(lib, "data/novo-caged/no-file", files=())
+    main(["run", "--id", "r", "--data", str(lib), "do a thing"])
+    out = capsys.readouterr().out
+    assert f"Warning: the data library {lib} fails its check, 4 problems. The first 3:" in out
+    assert "the card has no `row`" in out and "no file in the folder matches it" in out
+    assert "lessons/nowhere.md" not in out  # the fourth, in folder order
+    assert f"`task-swarm library check {lib}` lists every one. This does not stop the run." in out
+    main(["resume", "r"])
+    assert "fails its check, 4 problems" in capsys.readouterr().out
+    assert started == ["r", "r"]
+
+
+def test_a_library_that_passes_and_a_plain_folder_get_no_warning(
+    lib: Path, tmp_path: Path, started: list[str], capsys: pytest.CaptureFixture[str]
+):
+    library_write.write(lib, out=lambda _: None)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "notes.csv").write_text("a,b\n")
+    for name, folder in (("lib", lib), ("plain", plain)):
+        main(["run", "--id", name, "--data", str(folder), "do a thing"])
+    assert "Warning" not in capsys.readouterr().out and started == ["lib", "plain"]
+    assert library.warning(lib / "data") is None  # a source folder is not a library either

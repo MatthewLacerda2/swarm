@@ -3,7 +3,9 @@ that an agent can say "if we have it, it is right here", check one place, and be
 
 `task-swarm library check DIR` lists every way DIR breaks the convention below, and
 fails if there is one. With `--write` it also writes the lists of tables, once every card
-passes. It writes nothing else: it never moves, renames or deletes a file.
+passes. It writes nothing else: it never moves, renames or deletes a file. A run started
+or resumed with `--data` on a library that fails the check prints the first problems and
+starts all the same; a folder with no data/ in it is not a library and is not checked.
 
 Layout (paths are relative to the library, which a run sees at /task/data):
 
@@ -427,3 +429,27 @@ def check(root: Path) -> list[str]:
         for path, (now, text) in wanted.items()
         if now != text
     ]
+
+
+def warning(root: Path, shown: int = 3) -> str | None:
+    """What the user is told before a run given `root` with `--data` starts or resumes, when
+    `root` is a library (it has a data/ folder) that fails the check. None when it passes,
+    and for a folder that is not a library at all. It never stops the run: a stale list
+    costs an agent time, it does not make a run wrong."""
+    if not (root / "data").is_dir():
+        return None
+    try:
+        problems = check(root)
+    except OSError as e:
+        problems = [f"the check could not read everything in it: {e}"]
+    if not problems:
+        return None
+    first = f"The first {shown}:" if len(problems) > shown else "In full:"
+    return "\n".join(
+        [
+            f"Warning: the data library {root} fails its check, "
+            f"{count(len(problems), 'problem')}. {first}",
+            *(f"  - {p}" for p in problems[:shown]),
+            f"`task-swarm library check {root}` lists every one. This does not stop the run.",
+        ]
+    )
