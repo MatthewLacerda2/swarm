@@ -284,6 +284,18 @@ def main(argv: list[str] | None = None) -> int:
         "so its README.md may change. Once per run; it changes nothing in the run",
     )
     p.set_defaults(func=cmd_library)
+    from . import library_draft  # imports no pyarrow until a draft is made
+
+    p = actions.add_parser(
+        "draft",
+        help="draft a table's card from its Parquet files; you fill in the rest",
+        description=library_draft.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("folder", help="the table's folder, or with --all the library")
+    p.add_argument("--write", action="store_true", help="write it as README.md, where none is")
+    p.add_argument("--all", action="store_true", help="every table of the library without a card")
+    p.set_defaults(func=lambda a: library_draft.main(a.folder, a.write, a.all))
 
     args = ap.parse_args(argv)
     return args.func(args)

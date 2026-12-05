@@ -53,6 +53,9 @@ The card is the first lines of a table's README.md, between two `---` lines, one
 - `columns`: the table's columns.
 - `lesson`: `lessons/<source>.md` with the table's own source folder name (any lesson
   for a derived table), or `none`. A lesson it names exists.
+- No value holds `<fill in: ...>`, what `task-swarm library draft` leaves for a person.
+  It drafts a card from a table's Parquet files (`files`, `columns`, and `period` when a
+  column holds dates); see `task-swarm library draft --help`.
 
 The list in README.md gives each table one line: its folder, what one row is, its place
 and period. When that would make README.md longer than what agents are given of it
@@ -90,6 +93,7 @@ NO_LESSON = "none"
 BEGIN = "<!-- library: generated from the cards by `task-swarm library check --write` -->"
 END = "<!-- library: end of the generated list -->"
 COMMAND = "task-swarm library check --write"
+TO_FILL = "<fill in:"  # what a drafted card (library_draft.py) leaves for a person to write
 
 # What agents read at the head of each list. A proposal: the user decides the wording.
 HEAD = (
@@ -154,6 +158,8 @@ def parse_card(text: str) -> tuple[Card, list[str]]:
             problems.append(f"the card has no `{field}`")
         elif not value or (isinstance(value, list) and "" in value):
             problems.append(f"`{field}` is empty: say what it is")
+        elif any(TO_FILL in item for item in _as_list(value)):
+            problems.append(f"`{field}` is still the draft's `{TO_FILL} ...>`: say what it is")
     return card, problems
 
 

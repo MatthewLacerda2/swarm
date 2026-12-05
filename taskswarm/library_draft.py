@@ -1,0 +1,278 @@
+"""Drafting a table's card from the table's own files: `task-swarm library draft`.
+
+A card (`task-swarm library check --help`) has nine fields. Three can be read from a
+table's Parquet files: `files`, `columns`, and `period` when a column holds dates (a date
+or timestamp column, or text written YYYY-MM or YYYY-MM-DD). The others only a person
+knows, so the draft leaves each of them as `<fill in: ...>`, which `library check`
+refuses: a drafted card can't pass as a finished one. Below the card, a line says what
+the draft read: the rows, the files, and the column `period` came from.
+
+  task-swarm library draft TABLE_FOLDER          print the card
+  task-swarm library draft --write TABLE_FOLDER  write it as the folder's README.md
+  task-swarm library draft --all LIBRARY         every data/<source>/<table>/ without a card
+
+`--write` writes a README.md only where there is none, not even a symlink: one that
+exists is never written over, card or not. Each is written whole or not at all, and none
+in a folder a run that can still resume was given with `--data`: its agents were told
+the folder has no README.md (`task-swarm library check --help`, on runs that resume).
+
+It reads Parquet with pyarrow, the tool's `parquet` extra; nothing else in the tool
+imports it.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import library
+from .library_write import Waiting, _write, waiting_runs
+
+if TYPE_CHECKING:
+    import pyarrow as pa
+
+INSTALL = (
+    "`library draft` reads Parquet files with pyarrow, which is not installed. It is the "
+    "tool's `parquet` extra: `uv sync --extra parquet` in the tool's folder, or "
+    "`pip install 'task-swarm[parquet]'`."
+)
+LISTED = 3  # up to this many files at the top of the folder are named; more, a pattern
+TEXT_DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")  # YYYY alone is too often a code
+
+
+def fill(what: str) -> str:
+    return f"{library.TO_FILL} {what}>"
+
+
+@dataclass
+class Draft:
+    """What the draft read from a table's files, and the card it makes of it."""
+
+    files: list[str]
+    columns: list[str]
+    count: int = 1  # how many files
+    rows: int = 0
+    period: str = ""
+    period_from: str = ""
+    partial: list[str] = field(default_factory=list)  # columns only some files have
+
+    def card(self, source: str, derived: bool) -> str:
+        own = (
+            f"[{fill('a source it is built from')}, {fill('another')}]"
+            if derived
+            else fill(f"who publishes {source}")
+        )
+        lesson = "lessons/<name>.md" if derived else f"lessons/{source}.md"
+        files = self.files[0] if len(self.files) == 1 else f"[{', '.join(self.files)}]"
+        values = {
+            "source": own,
+            "row": fill("what one row is"),
+            "place": fill("the place it covers"),
+            "period": self.period or fill("the period it covers, `<date> to <date>`"),
+            "files": files,
+            "columns": f"[{', '.join(self.columns)}]",
+            "made_by": fill("who made the table, and when"),
+            "checked": fill("how it was checked"),
+            "lesson": fill(f"{lesson}, or none"),
+        }
+        assert tuple(values) == library.FIELDS
+        lines = ["---", *(f"{k}: {v}" for k, v in values.items()), "---", ""]
+        read = f"Drafted by `task-swarm library draft` from its files: {self.rows:,} rows"
+        read += f" in {library.count(self.count, 'file')}" if self.count > 1 else ""
+        read += f"; `period` is the span of the column `{self.period_from}`" * bool(self.period)
+        lines.append(read + ".")
+        if self.partial:
+            lines.append(f"Only some of the files have {', '.join(self.partial)}.")
+        return "\n".join(lines) + "\n"
+
+
+def _parquet(folder: Path) -> list[Path]:
+    """The table's Parquet files, hidden ones and those in hidden folders left out."""
+    return sorted(
+        p
+        for p in folder.rglob("*.parquet")
+        if p.is_file() and not any(part.startswith(".") for part in p.relative_to(folder).parts)
+    )
+
+
+def _files(folder: Path, found: list[Path]) -> list[str]:
+    """`files` as the card writes it: the names, or a pattern that matches them all."""
+    names = [p.relative_to(folder).as_posix() for p in found]
+    if any("/" in name for name in names):
+        return ["**/*.parquet"]
+    return names if len(names) <= LISTED else ["*.parquet"]
+
+
+def _day(value: object) -> str | None:
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, str) and TEXT_DATE.fullmatch(value) and library._days(value):
+        return value
+    return None
+
+
+def _bounds(paths: list[Path], name: str) -> tuple[Any, Any] | None:
+    """The least and the greatest value of a column across the files, from each row
+    group's statistics where it has them, else read one row group's column at a time."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    low = high = None
+    for path in paths:
+        handle = pq.ParquetFile(path)
+        meta = handle.metadata
+        index = {meta.schema.column(j).path: j for j in range(meta.num_columns)}
+        if name not in index:
+            continue
+        for g in range(meta.num_row_groups):
+            stats = meta.row_group(g).column(index[name]).statistics
+            if stats is not None and stats.has_min_max:
+                pair = (stats.min, stats.max)
+            else:
+                column = handle.read_row_group(g, columns=[name]).column(name)
+                found = pc.call_function("min_max", [column])
+                pair = (found["min"].as_py(), found["max"].as_py())
+            if pair[0] is None or pair[1] is None:
+                continue
+            low = pair[0] if low is None or pair[0] < low else low
+            high = pair[1] if high is None or pair[1] > high else high
+    return None if low is None else (low, high)
+
+
+def _period(paths: list[Path], fields: list[pa.Field]) -> tuple[str, str]:
+    """The span of the first column that holds dates, and its name; empty when none does."""
+    import pyarrow as pa
+
+    dated = [f for f in fields if pa.types.is_date(f.type) or pa.types.is_timestamp(f.type)]
+    text = [f for f in fields if pa.types.is_string(f.type) or pa.types.is_large_string(f.type)]
+    for column in [*dated, *text]:
+        try:
+            bounds = _bounds(paths, column.name)
+        except TypeError:  # the files disagree on what the column holds
+            continue
+        first, last = (_day(v) for v in bounds) if bounds else (None, None)
+        if first is None or last is None or len(first) != len(last):
+            continue
+        return (first if first == last else f"{first} to {last}"), column.name
+    return "", ""
+
+
+def read(folder: Path) -> Draft:
+    """What a draft takes from the folder's Parquet files. Raises ValueError for a folder
+    with none, and pyarrow's errors (OSError among them) for a file it can't read."""
+    import pyarrow.parquet as pq
+
+    paths = _parquet(folder)
+    if not paths:
+        raise ValueError("no Parquet file in it; a card is drafted from a table's Parquet files")
+    schemas = [pq.read_schema(p) for p in paths]
+    fields: dict[str, pa.Field] = {}
+    for schema in schemas:
+        fields |= {f.name: f for f in schema if f.name not in fields}
+    partial = [f"`{name}`" for name in fields if not all(name in s.names for s in schemas)]
+    rows = sum(pq.ParquetFile(p).metadata.num_rows for p in paths)
+    period, period_from = _period(paths, list(fields.values()))
+    # A table split into folders named key=value (Hive's way) has a column `key` more
+    # for whoever reads it as one table, as DuckDB and pyarrow do.
+    folders = [part for p in paths for part in p.relative_to(folder).parts[:-1]]
+    keys = [part.partition("=")[0] for part in folders if "=" in part]
+    columns = [*fields, *dict.fromkeys(k for k in keys if k and k not in fields)]
+    return Draft(_files(folder, paths), columns, len(paths), rows, period, period_from, partial)
+
+
+def _has_card(folder: Path) -> bool:
+    """Its README.md opens as a card does; whether the card passes is `check`'s to say."""
+    try:
+        with open(folder / "README.md", encoding="utf-8", errors="replace") as f:
+            return f.readline().removeprefix("\ufeff").strip() == "---"
+    except OSError:  # none, or not a file it can read: drafting says which
+        return False
+
+
+def _held(folder: Path, waiting: list[Waiting]) -> str | None:
+    """Why no README.md may appear in `folder` now: a run that can still resume was given
+    that very folder with `--data`, and its agents were told it has no README.md."""
+    holding = [w for w in waiting if w.data_dir is None or w.data_dir == folder.resolve()]
+    if not holding:
+        return None
+    names = ", ".join(f"{w.run} ({w.status})" for w in holding)
+    return (
+        f"not written: {names} can still resume, and was given this folder (or can't be read "
+        "to say which), and a run resumes only with what its agents were told; resume it to "
+        "the end first, or print the draft and write the file yourself"
+    )
+
+
+def _one(folder: Path, label: str, write: list[Waiting] | None) -> tuple[bool, str]:
+    """A table folder drafted: (True, the card or what was written), or (False, why not).
+    `write` is None to print the card, else the runs that can still resume."""
+    from pyarrow import ArrowException
+
+    readme = folder / "README.md"
+    there = (
+        f"{label}/README.md: already there, and a draft never writes over one; "
+        f"`task-swarm library draft {label}` prints the card to put at its head"
+    )
+    if write is not None and os.path.lexists(readme):
+        return False, there
+    if write is not None and (held := _held(folder, write)):
+        return False, f"{label}/README.md: {held}"
+    try:
+        card = read(folder).card(folder.parent.name, folder.parent.name == library.DERIVED)
+    except (ArrowException, OSError) as e:  # before ValueError, which ArrowInvalid is too
+        return False, f"{label}/: a Parquet file in it can't be read: {e}"
+    except ValueError as e:
+        return False, f"{label}/: {e}"
+    if write is None:
+        return True, card
+    try:
+        _write(readme, card, new=True)
+    except FileExistsError:
+        return False, there
+    return True, f"wrote {label}/README.md"
+
+
+def _tables(root: Path) -> list[Path]:
+    """Every data/<source>/<table>/ folder of a library, in name order."""
+    sources = [s for s in library._entries(root / "data") if s.is_dir()]
+    return [t for s in sources for t in library._entries(s) if t.is_dir()]
+
+
+def main(folder: str, write: bool, every: bool) -> int:
+    try:
+        import pyarrow.parquet  # noqa: F401  (only to know it is there)
+    except ImportError:
+        raise SystemExit(INSTALL) from None
+    root = Path(folder).resolve()
+    if not root.is_dir():
+        raise SystemExit(f"{folder} is not a folder")
+    waiting = waiting_runs() if write else None
+    if not every:
+        ok, text = _one(root, folder.rstrip("/") or "/", waiting)
+        print(text, end="" if ok and not write else "\n")
+        return 0 if ok else 1
+    if not (root / "data").is_dir():
+        raise SystemExit(
+            f"{folder}: no data/ folder; --all drafts each data/<source>/<table>/ of a library"
+        )
+    done, carded, problems = 0, 0, 0
+    for table in _tables(root):
+        label = table.relative_to(root).as_posix()
+        if _has_card(table):
+            carded += 1
+            continue
+        ok, text = _one(table, label, waiting)
+        done, problems = done + ok, problems + (not ok)
+        print(text if write or not ok else f"==> {label}/README.md <==\n{text}")
+    print(
+        f"{'wrote' if write else 'drafted'} {library.count(done, 'card')}; "
+        f"{library.count(carded, 'table')} already {'has' if carded == 1 else 'have'} one; "
+        f"{library.count(problems, 'table')} not drafted"
+    )
+    return 1 if problems else 0
