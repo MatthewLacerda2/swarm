@@ -232,10 +232,9 @@ def _copies(run: Run, agent: str) -> Copies:
     """Where `agent`'s copies are read from: its own folder, through safeio, so a link that
     leads out of it, or anything but a regular file, is refused, not followed."""
 
-    def open_copy(path: str) -> tuple[int, str]:
+    def open_copy(path: str) -> int:
         try:
-            root, rel = _own_file(run, agent, path)
-            return safeio.open_beneath(root, rel), rel
+            return safeio.open_beneath(*_own_file(run, agent, path))
         except safeio.UnsafePath as e:
             raise Refused(
                 f"`copy` {path} can't be read ({e}): give the path of a file you saved in your folder, "

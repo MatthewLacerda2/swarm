@@ -246,14 +246,23 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                         )
                         continue
                     if group is not None and (seen := group.sources.get(source(rec))):
-                        res.duplicates += 1
                         sid, was = seen
+                        reading = {}  # what the stored record takes from a later reading
+                        if rec.get("retrieved") and (was is None or rec["retrieved"] > was):
+                            reading = {"retrieved": rec["retrieved"]}
+                            if (
+                                copy and copies
+                            ):  # the date goes with the copy read then, or not at all
+                                if problem := self._keep(copy, copies):
+                                    res.rejected += 1
+                                    res.reasons[problem] += 1
+                                    continue
+                                reading |= {"_copy": copy.name, "copy_at": rec["copy_at"]}
+                        res.duplicates += 1
                         if spec.get("derived"):
                             res.kept.append(sid)
-                        if rec.get("retrieved") and (was is None or rec["retrieved"] > was):
-                            later[sid] = {"retrieved": rec["retrieved"]}
-                            if copy and copies and not self._keep(copy, copies):
-                                later[sid] |= {"_copy": copy.name, "copy_at": rec["copy_at"]}
+                        if reading:
+                            later[sid] = reading
                             group.sources[source(rec)] = (sid, rec["retrieved"])
                         continue
                     if copy and copies:

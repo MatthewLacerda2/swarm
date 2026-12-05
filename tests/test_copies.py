@@ -6,6 +6,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tracemalloc
+from pathlib import Path
 
 from conftest import (
     COLLECTIONS,
@@ -22,7 +24,9 @@ from conftest import (
 
 from taskswarm import config, handlers, orchestrator, prompts, readme
 from taskswarm import run as runmod
+from taskswarm.copies import MB
 from taskswarm.run import work_dir
+from taskswarm.schema import UNIVERSAL
 
 HTML = "<html><body><ul><li>Acme</li><li>Bolt</li><li>Coil</li></ul></body></html>"
 
@@ -65,7 +69,7 @@ async def test_the_copy_is_kept_by_the_store_and_named_by_its_hash(make_run):
     assert not error and "2 accepted" in text
     sha = hashlib.sha256(HTML.encode()).hexdigest()
     [acme, bolt] = stored(run)
-    assert acme["_copy"] == bolt["_copy"] == f"copies/{sha}.html"
+    assert acme["_copy"] == bolt["_copy"] == f"copies/{sha}"
     assert acme["copy_at"] == "<li>Acme</li>" and "copy" not in acme
     save(run, "<p>swapped after the write</p>")
     os.unlink(work_dir(run, "lead") / PAGE)
@@ -75,7 +79,7 @@ async def test_the_copy_is_kept_by_the_store_and_named_by_its_hash(make_run):
     save(run, HTML)
     forged = read("Coil") | {"_copy": "copies/" + "0" * 64}
     await tool(run, "store_write", records=[forged])
-    assert stored(run)[-1]["_copy"] == f"copies/{sha}.html"
+    assert stored(run)[-1]["_copy"] == f"copies/{sha}"
 
 
 async def test_a_record_read_at_a_page_needs_its_copy_and_the_place_in_it(make_run):
@@ -140,12 +144,12 @@ async def test_the_runs_copies_have_a_limit_and_the_same_bytes_are_kept_once(mak
     run = lead_run(make_run, copies_max_mb=1)
     big = "<li>Acme</li>" + "x" * 700_000
     save(run, big, "a.html")
-    save(run, big, "same.html")
+    save(run, big, "same.txt")  # the same bytes under another name and suffix
     save(run, "<li>Bolt</li>" + "y" * 700_000, "b.html")
     assert "1 accepted" in (await tool(run, "store_write", records=[read("Acme", "a.html")]))[0]
     text, error = await tool(run, "store_write", records=[read("Bolt", "b.html")])
     assert error and "the run's copies have reached their limit of 1 MB" in text
-    again = read("Acme", "same.html", source="https://example.org/acme")
+    again = read("Acme", "same.txt", source="https://example.org/acme")
     assert "1 accepted" in (await tool(run, "store_write", records=[again]))[0]
     assert len(kept(run)) == 1 and run.store.copies_bytes == len(big)
 
@@ -249,3 +253,88 @@ async def test_the_reviewer_the_agents_and_the_run_folder_are_told(make_run):
         "| `store/copies/` |" in text
         and "- `copy_at` (optional): where in the record's copy" in text
     )
+
+
+async def test_one_write_holds_one_copy_however_many_files_and_spellings_it_names(make_run):
+    """Seen in review: copies were held by the path as spelled, so forty spellings of one
+    9 MB page held forty copies in memory. A write holds one copy at a time."""
+    run = lead_run(make_run, copy_max_mb=3)
+    size = 2 * MB
+    save(run, "<li>Acme</li>" + "x" * size)
+    for i in range(4):
+        save(run, f"<li>N{i}</li>" + "y" * size, f"p{i}.html")
+    acmes = [read("Acme", "./" * i + PAGE, source=f"https://example.com/{i}") for i in range(30)]
+    others = [read(f"N{i}", f"p{i}.html") for i in range(4)]
+    tracemalloc.start()
+    text, _ = await tool(run, "store_write", records=acmes + others)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert "34 accepted" in text and len(kept(run)) == 5
+    assert peak < 6 * size, peak  # one copy's bytes and text, and the next one's while read
+
+
+async def test_a_correction_reads_a_shared_copy_once(make_run, monkeypatch):
+    run = lead_run(make_run)
+    save(run, HTML)
+    acmes = [read("Acme", source=f"https://example.com/{i}") for i in range(50)]
+    await tool(run, "store_write", records=acmes)
+    reads: list[Path] = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: reads.append(self) or real(self))
+    why = "every page says 3 employees"
+    text, error = await tool(
+        run, "store_update", where={"name": "Acme"}, set={"employees": 3}, reason=why
+    )
+    assert not error and "50 records updated" in text
+    assert len([p for p in reads if p.parent.name == "copies"]) == 1
+
+
+async def test_a_later_reading_with_no_room_for_its_copy_is_refused(make_run):
+    """Seen in review: the date moved on while the record kept the earlier copy, and the
+    agent was not told that the run's copies were full."""
+    run = lead_run(make_run, copies_max_mb=1)
+    save(run, "<li>Acme</li>" + "a" * 600_000, "a.html")
+    save(run, "<li>Acme</li>" + "b" * 600_000, "b.html")
+    await tool(run, "store_write", records=[read("Acme", "a.html", retrieved="2026-12-01")])
+    first = stored(run)[0]
+    later = read("Acme", "b.html", retrieved="2026-12-03")
+    text, error = await tool(run, "store_write", records=[later])
+    assert error and "1 rejected, 0 already there" in text
+    assert "the run's copies have reached their limit of 1 MB" in text
+    assert stored(run) == [first]
+
+
+async def test_a_page_in_another_encoding_reads_as_it_declares(make_run):
+    run = lead_run(make_run)
+    cyrillic = "<td>Газпром</td>"
+    save(run, cyrillic.encode("cp1251"), "plain.html")
+    save(run, ('<meta charset="windows-1251">' + cyrillic).encode("cp1251"), "declared.html")
+    text, error = await tool(
+        run, "store_write", records=[read("Acme", "plain.html", copy_at=cyrillic)]
+    )
+    assert error and "if it is in another encoding, save it as UTF-8 and give that" in text
+    rec = read("Acme", "declared.html", copy_at=cyrillic)
+    assert "1 accepted" in (await tool(run, "store_write", records=[rec]))[0]
+
+
+async def test_a_new_copy_is_logged_as_stored_and_copy_is_no_field_to_pick_by(make_run):
+    run = lead_run(make_run)
+    save(run, HTML)
+    await tool(run, "store_write", records=[read("Acme")])
+    why = "the page was saved again"
+    text, error = await tool(
+        run, "store_update", where={"copy": PAGE}, set={"kind": "maker"}, reason=why
+    )
+    assert error and "`where` names fields the collection doesn't have: copy" in text
+    await tool(run, "store_update", ids=[1], set={"copy": PAGE, "kind": "maker"}, reason=why)
+    log = json.loads((run.store.root / "changes.jsonl").read_text().splitlines()[-1])
+    assert log["fields"] == ["_copy", "kind"]
+
+
+def test_the_lengths_agents_are_told_are_the_ones_enforced():
+    told = prompts.system_prompt(config.RunConfig(run_id="x"))
+    for field, said in (
+        ("quote", "the words on the page that support it"),
+        ("copy_at", "tags and entities included)"),
+    ):
+        assert f"{said}, up to {UNIVERSAL[field]['max_length']} characters" in told, field

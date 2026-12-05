@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from conftest import GOAL, FakeLLM, call, lead_script, record, task
+from conftest import GOAL, FakeLLM, call, lead_script, record, stores, task
 
 from taskswarm import config, handlers, orchestrator, prompts, readme
 from taskswarm import run as runmod
@@ -123,11 +123,11 @@ def test_a_record_is_stored_all_the_same_and_its_writer_is_asked(tmp_path):
 
 async def test_the_reviewer_is_shown_what_was_kept_and_nothing_is_copied(make_run):
     plan = GOAL | {"collections": PEOPLE, "tasks": [task("find")]}
-    write = call("store_write", collection="people", records=[person("Acme", contact=EMAIL)])
+    write = stores(person("Acme", contact=EMAIL), collection="people")
     scripts = {
         "lead": lead_script(plan),
         "find": [
-            [write],
+            write,
             [call("report", summary="Stored Acme's contact: the brief asks for who answers.")],
             [call("report", summary="Added the source page.")],
         ],

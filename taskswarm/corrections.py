@@ -146,7 +146,6 @@ class StoreCorrections:
             set(spec["fields"])
             | set(UNIVERSAL)
             | (set(DERIVATION) if spec.get("derived") else set())
-            | {"copy"}
         )
         if where is not None:
             if unknown := sorted(set(where) - known - set(STAMPS)):
@@ -154,7 +153,9 @@ class StoreCorrections:
                     f"`where` names fields the collection doesn't have: {', '.join(unknown)}"
                 )
         if new_values is not None:
-            if unknown := sorted(set(new_values) - known):
+            if unknown := sorted(
+                set(new_values) - known - {"copy"}
+            ):  # `copy` is given, never stored
                 res.problems.append(
                     f"`set` names fields the collection doesn't declare: {', '.join(unknown)}"
                 )
@@ -187,7 +188,7 @@ class StoreCorrections:
                     "you own; `lead` can change any. Ask with `send_message`."
                 )
             new: dict[int, dict] = {}
-            taken: list[Copy] = []  # new copies, kept once everything else passed
+            taken: dict[str, Copy] = {}  # new copies, kept once everything else passed
             if new_values is not None and not res.problems:
                 for r in hits:
                     body = {k: v for k, v in r.items() if k not in STAMPS} | new_values
@@ -203,13 +204,13 @@ class StoreCorrections:
                         continue
                     stamps = {s: r[s] for s in STAMPS if s in r}
                     if copy and given is not None:
-                        taken.append(copy)
+                        taken[copy.name] = copy
                         stamps["_copy"] = copy.name
                     new[r["_id"]] = body | stamps | {"_edited_by": agent, "_edited_at": stamp}
                 if not res.problems:
                     after = (new.get(r["_id"], r) for r in self._records(collection))
                     res.problems += disagreements(spec, after, set(new))
-            for copy in taken if not res.problems else ():
+            for copy in taken.values() if not res.problems else ():
                 assert copies is not None  # a copy is only taken with them
                 if problem := self._keep(copy, copies):
                     res.problems.append(problem)
@@ -236,7 +237,8 @@ class StoreCorrections:
                     "reason": reason,
                 }
                 if new_values is not None:
-                    entry["fields"] = sorted(new_values)
+                    # the fields stored: a new `copy` is stored as its `_copy`
+                    entry["fields"] = sorted({"_copy" if f == "copy" else f for f in new_values})
                 # A derived record changed in this same change is its own, not resting on it.
                 res.rested_on = [
                     (name, r)

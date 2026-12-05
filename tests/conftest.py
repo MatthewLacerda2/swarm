@@ -269,7 +269,7 @@ PAGE = "page.html"
 
 def at(rec: dict) -> str:
     """Where a record's value is in the page `stores` saves for it."""
-    return f"<li>{rec.get('name') or json.dumps(rec, sort_keys=True)}</li>"
+    return f"<li>{rec.get('name') or rec.get('company') or json.dumps(rec, sort_keys=True)}</li>"
 
 
 def stores(*records_, collection: str = "companies") -> list[dict]:
