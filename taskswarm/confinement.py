@@ -95,6 +95,7 @@ class SandboxSpec:
 # loopback and lists the servers it forwards to in RESOLVED_UPSTREAM.
 HOST_RESOLV = Path("/etc/resolv.conf")
 RESOLVED_UPSTREAM = Path("/run/systemd/resolve/resolv.conf")
+RESOLVED_STUB = "127.0.0.53"
 # What a program inside a sandbox reads, whatever the host file was.
 RESOLV_INSIDE = "/etc/resolv.conf"
 
@@ -143,18 +144,28 @@ def dns_problem() -> str | None:
     """Why no name would resolve in a sandbox on this host, and what to do; None if one would."""
     resolv = dns_file()
     if resolv is not None:
-        if _dns_target() is not None:
-            return None
+        try:
+            if _dns_target() is not None:
+                return None
+        except SandboxError as e:
+            return f"{e}, so a sandbox could find no DNS server. Make {RESOLV_INSIDE} a file."
         return (
             f"{RESOLV_INSIDE} is missing on this machine, and it is where a sandbox's programs "
             f"look for DNS servers. Create it: with systemd-resolved, `sudo ln -s "
             f"{RESOLVED_UPSTREAM.parent}/stub-resolv.conf {RESOLV_INSIDE}`."
         )
-    named = resolv_nameservers(HOST_RESOLV)
-    upstream = resolv_nameservers(RESOLVED_UPSTREAM)
-    if not named or (RESOLVED_UPSTREAM.exists() and not upstream):
+    if not os.access(HOST_RESOLV, os.R_OK):
         return (
-            f"this machine knows no DNS server yet ({HOST_RESOLV} names "
+            f"{HOST_RESOLV} is missing or can't be read, so no name would resolve in a "
+            f"sandbox. Make it a file that names a DNS server outside this machine."
+        )
+    named = resolv_nameservers(HOST_RESOLV)
+    # What waiting can fix: a file that names no server yet (NetworkManager while the link
+    # is down), or systemd-resolved's stub with no upstream server yet.
+    stub_waiting = set(named) == {RESOLVED_STUB} and RESOLVED_UPSTREAM.exists()
+    if not named or (stub_waiting and not resolv_nameservers(RESOLVED_UPSTREAM)):
+        return (
+            f"this machine knows no DNS server now ({HOST_RESOLV} names "
             f"{', '.join(named) or 'none'}, {RESOLVED_UPSTREAM} "
             f"{'names none' if RESOLVED_UPSTREAM.exists() else 'is not there'}), so no name "
             "would resolve in a sandbox. Is the network up? Try again once it is."
@@ -210,12 +221,11 @@ def _dns_target() -> str | None:
 
 
 def _dns_bind(resolv: Path | None) -> list[str]:
-    """The host's DNS file, read-only, where the sandbox's resolv.conf leads. Not when it
-    is that very file (a plain /etc/resolv.conf): the sandbox then reads it live, as the
-    host does."""
+    """The host's DNS file, read-only, where the sandbox's resolv.conf leads: always, even
+    over itself (a plain /etc/resolv.conf), so the sandbox reads it as it was at start,
+    when its egress rules were built from it. Where the host's file links into /run, the
+    sandbox's own /run is empty, and without this the link would lead nowhere."""
     if resolv is None or (target := _dns_target()) is None:
-        return []
-    if os.path.realpath(resolv) == target:
         return []
     return ["--ro-bind", str(resolv), target]
 
