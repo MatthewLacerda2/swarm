@@ -10,10 +10,11 @@ import json
 import anthropic
 import httpx2
 import pytest
+from anthropic.types.beta import BetaMessage
 from conftest import GOAL, PRICES, bash, broken, call, lead_script, task, tool_calls
 
 from taskswarm import agent as agentmod
-from taskswarm import config, llm, orchestrator
+from taskswarm import config, llm, orchestrator, status
 
 
 def usage_rows(run, agent: str) -> list:
@@ -56,6 +57,13 @@ async def test_a_call_that_breaks_after_it_was_accepted_is_counted(make_run, pro
     assert error["type"] == "CallBroke" and error["counted"] == pytest.approx(gone.usage.cost)
     assert error["usage"] == ("reported" if prompt else "estimated")
     books_balance(run)
+    answered = [r for r in run.db.all("SELECT * FROM usage") if r["stop_reason"] != "error"]
+    read = sum(r["cache_read_tokens"] for r in answered)
+    whole = sum(
+        r["input_tokens"] + r["cache_write_tokens"] + r["cache_read_tokens"] for r in answered
+    )
+    calls = run.db.value("SELECT COUNT(*) FROM usage")  # `status`: every call, answered figures
+    assert f"Calls {calls}, cache hit {100 * read / whole:.0f}%" in status.render("t")
 
 
 async def test_a_call_the_api_never_accepted_counts_nothing(make_run):
@@ -65,6 +73,30 @@ async def test_a_call_the_api_never_accepted_counts_nothing(make_run):
     assert [r["stop_reason"] for r in usage_rows(run, "a")] == ["tool_use"]
     [error] = events(run, "api_error")
     assert error["type"] == "APIConnectionError" and "counted" not in error
+    books_balance(run)
+
+
+async def test_an_estimated_prompt_is_never_priced_over_its_ceiling(make_run):
+    """A stream that broke before reporting is estimated from the request's JSON, which runs
+    over the real prompt: alone it could cross the long-prompt line the reservation did not."""
+    run, fake = make_run({})
+    fake.scripts["lead"] = [llm.CallBroke(llm.estimated_usage(102_000, PRICES), {}, False)]
+    messages = [{"role": "user", "content": [{"type": "text", "text": "You are `lead`."}]}]
+    ceiling = agentmod._ceiling(run, messages, 60_000)
+    assert ceiling < 100_000
+    await agentmod._call(run, "lead", messages, 60_000)
+    assert run.budget.spent == pytest.approx(ceiling * 0.1 / 1e6)  # 1x: under the line
+    assert run.budget.spent <= llm.worst_case_cost(PRICES, 62_000, 12_000, ceiling)
+    books_balance(run)
+
+
+async def test_a_compaction_the_api_failed_twice_is_reported_as_the_apis_failure(make_run):
+    run, fake = make_run(one_task([[bash("echo big")], [call("report", summary="x", how="y")]]))
+    fake.big.add("a")
+    fake.compact_fails = [broken(), broken()]
+    await orchestrator.execute(run)
+    assert run.db.task("a")["findings"] == "the model API kept failing"
+    assert [r["stop_reason"] for r in usage_rows(run, "a")] == ["tool_use", "error", "error"]
     books_balance(run)
 
 
@@ -167,6 +199,43 @@ async def test_a_stream_that_breaks_before_it_reports_is_estimated_from_the_requ
         await sample(served(200, Body([], httpx2.ReadError("reset"))))
     assert not e.value.reported and e.value.raw_usage == {}
     assert e.value.usage.input_tokens > 3000  # the request as sent: the message, tools, system
+
+
+END = (
+    sse("content_block_stop", {"index": 0})
+    + sse(
+        "message_delta",
+        {
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 1000},
+        },
+    )
+    + sse("message_stop", {})
+)
+
+
+class ClosesBadly(Body):
+    async def aclose(self) -> None:
+        raise httpx2.ReadError("reset while closing")
+
+
+async def test_a_complete_response_survives_a_stream_that_fails_to_close():
+    resp = await sample(served(200, ClosesBadly([START, TEXT, END], None)))
+    assert resp.stop_reason == "end_turn" and resp.usage.prompt_tokens == 81_000
+
+
+class Unreadable:
+    """A stream whose snapshot can't be read."""
+
+    @property
+    def current_message_snapshot(self) -> BetaMessage:
+        raise RuntimeError("no snapshot")
+
+
+def test_a_cost_that_cant_be_read_falls_back_to_the_request():
+    request = {"messages": [{"role": "user", "content": "hi " * 3000}]}
+    usage, raw, reported = llm._unfinished_usage(Unreadable(), request, PRICES)
+    assert not reported and raw == {} and usage.input_tokens >= 3000 and usage.cost > 0
 
 
 async def test_a_refused_request_is_the_sdks_error_and_costs_nothing():

@@ -22,6 +22,9 @@ from .terminal import _Box, _execute
 from .tools import TOOLS
 
 RESUMED = "[The run was interrupted and has resumed. Carry on from where you were.]"
+# Tokens a request has beyond the text of its messages: the framing of each block, and
+# for a compaction the summarizing instructions the API adds. A margin, not a measure.
+FRAMING = 2000
 
 
 def _text_block(text: str) -> dict:
@@ -228,10 +231,10 @@ async def _call(
 ) -> tuple[llm.LLMResponse | None, str]:
     """One sampling call under the budget and the concurrency limit: (response, "") or (None, why not)."""
     model, effort, long_cache = run.call_settings(agent)
-    worst = llm.worst_case_cost(
-        config.prices(model), est + 2000, run.cfg.max_tokens, _ceiling(run, messages, est)
+    prices, ceiling = config.prices(model), _ceiling(run, messages, est)
+    res = run.budget.reserve(
+        agent, llm.worst_case_cost(prices, est + FRAMING, run.cfg.max_tokens, ceiling)
     )
-    res = run.budget.reserve(agent, worst)
     if isinstance(res, str):
         run.db.event(agent, "stopped", {"reason": res})
         run.wake.set()
@@ -242,10 +245,10 @@ async def _call(
                 run.system, messages, run.cfg.max_tokens, model, effort, long_cache
             )
     except asyncio.CancelledError as e:
-        _unanswered(run, agent, res, e)
+        _unanswered(run, agent, res, e, prices, ceiling)
         raise
     except Exception as e:  # noqa: BLE001 - an API failure stops this agent, never the run
-        counted = _unanswered(run, agent, res, e)
+        counted = _unanswered(run, agent, res, e, prices, ceiling)
         cause = _cause(e)
         detail = {"type": type(cause).__name__, "message": str(cause)[:2000]}
         run.db.event(agent, "api_error", detail | counted)
@@ -256,14 +259,14 @@ async def _call(
 
 def _ceiling(run: Run, messages: list[dict], est: int) -> int:
     """The most the next prompt can be, in tokens: `est`, plus a token for every byte of
-    what it only guessed at (no token is shorter than a byte).
+    what it only guessed at (no token is shorter than a byte), plus `FRAMING`.
 
     The estimate is exact up to the last response (its prompt and output, as reported);
     what came after it was guessed at about 3 characters a token. With no response in
     the history (an agent's first call, or the first after a compaction) the system
     prompt, the tools and the summary were guessed at too.
     """
-    guessed = 0
+    guessed = FRAMING
     for m in reversed(messages):
         if m["role"] == "assistant" and not _is_compaction(m):
             return est + guessed
@@ -285,19 +288,31 @@ def _settle(run: Run, agent: str, res: llm.Reservation, resp: llm.LLMResponse) -
     _record_usage(run, agent, resp)
 
 
-def _unanswered(run: Run, agent: str, res: llm.Reservation, e: BaseException) -> dict:
+def _unanswered(
+    run: Run,
+    agent: str,
+    res: llm.Reservation,
+    e: BaseException,
+    prices: config.Prices,
+    ceiling: int,
+) -> dict:
     """Settle a call that ended without a response; returns what was counted for it.
 
     A call the API accepted was billed (`llm.Unfinished`): what is known of its cost is
-    counted, and written to `usage` so that a resumed run counts it too. One the API
-    never accepted cost nothing, and its reservation is released.
+    counted, and written to `usage` so that a resumed run counts it too. A prompt that
+    was only estimated is capped at its `ceiling`, so that the estimate alone never
+    prices it over a line the reservation did not. One the API never accepted cost
+    nothing, and its reservation is released.
     """
     if not isinstance(e, llm.Unfinished):
         run.budget.release(res)
         return {}
+    usage = e.usage
+    if not e.reported:
+        usage = llm.estimated_usage(min(usage.input_tokens, ceiling), prices)
     why = "cancelled" if isinstance(e, asyncio.CancelledError) else "error"
-    _settle(run, agent, res, llm.LLMResponse([], why, e.usage, e.raw_usage))
-    return {"counted": e.usage.cost, "usage": "reported" if e.reported else "estimated"}
+    _settle(run, agent, res, llm.LLMResponse([], why, usage, e.raw_usage))
+    return {"counted": usage.cost, "usage": "reported" if e.reported else "estimated"}
 
 
 def _cause(e: Exception) -> BaseException:
@@ -335,11 +350,11 @@ async def _compact(
     if est > run.cfg.refuse_above:
         run.db.event(agent, "stopped", {"reason": "context", "estimate": est})
         return None, est, "context"
+    raised = 0  # attempts the API failed, rather than answered without a summary
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
-        worst = llm.worst_case_cost(
-            config.prices(model), est, run.cfg.max_tokens, _ceiling(run, messages, est)
-        )
+        prices, ceiling = config.prices(model), _ceiling(run, messages, est)
+        worst = llm.worst_case_cost(prices, est + FRAMING, run.cfg.max_tokens, ceiling)
         res = run.budget.reserve(agent, worst)
         if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
             run.db.event(agent, "stopped", {"reason": res})
@@ -351,12 +366,13 @@ async def _compact(
                     run.system, messages, run.cfg.max_tokens, model, effort, long_cache
                 )
         except asyncio.CancelledError as e:
-            _unanswered(run, agent, res, e)
+            _unanswered(run, agent, res, e, prices, ceiling)
             raise
         except Exception as e:  # noqa: BLE001
-            counted = _unanswered(run, agent, res, e)
+            counted = _unanswered(run, agent, res, e, prices, ceiling)
             detail = {"attempt": attempt, "error": str(_cause(e))[:2000]}
             run.db.event(agent, "compaction_error", detail | counted)
+            raised += 1
             continue
         _settle(run, agent, res, resp)
         blocks = resp.content
@@ -374,4 +390,4 @@ async def _compact(
             agent, "compaction_error", {"attempt": attempt, "stop_reason": resp.stop_reason}
         )
     run.db.event(agent, "stopped", {"reason": "compaction_failed", "estimate": est})
-    return None, est, "context"
+    return None, est, "api_error" if raised == 2 else "context"

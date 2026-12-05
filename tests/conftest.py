@@ -40,7 +40,7 @@ class FakeLLM:
     turn saying it), or an exception, raised as the call's failure (`broken`). An agent
     past the end of its list ends its turn. A reviewer without a script passes the work.
     `prompt` sets the size of the prompt a call reports, per agent; `compact_prompt`
-    that of a compaction.
+    that of a compaction; `compact_fails` holds exceptions the next compactions raise.
     """
 
     def __init__(self, scripts: dict, output_tokens: int = 200):
@@ -55,6 +55,7 @@ class FakeLLM:
         self.bad: list[str] = []  # malformed script steps, failed on by make_run
         self.prompt: dict[str, int] = {}
         self.compact_prompt = 91_000
+        self.compact_fails: list[BaseException] = []
 
     @staticmethod
     def who(messages: list[dict]) -> str:
@@ -113,6 +114,8 @@ class FakeLLM:
 
     async def compact(self, system, messages, max_tokens, model, effort=None, long_cache=True):
         self.compactions += 1
+        if self.compact_fails:
+            raise self.compact_fails.pop(0)
         agent = self.who(messages)
         self.big.discard(agent)
         usage = {

@@ -4,7 +4,8 @@ Cost: `usage_from_dict` prices a response from its usage, compaction iterations
 included, at the prices in `config.MODELS`. Before a call, `Budget.reserve` holds its
 worst case (`worst_case_cost`): the estimated prompt all written to the 1-hour cache,
 the full output, +20%, at the long-prompt price whenever the prompt could be over that
-line (its ceiling, agent.py: the estimate with a token for every byte it guessed at).
+line (its ceiling, agent.py: the estimate, with a token for every byte it guessed at and
+a margin for what the API adds).
 `Budget.settle` then books what the call really cost; a call that ended without its
 response books what is known of it (`Unfinished`), and one the API never accepted books
 nothing. So a call costs more than was reserved for it only when its prompt is well over
@@ -245,7 +246,9 @@ class Unfinished(BaseException):
     stream reported when the message started (the prompt exactly), with the output so
     far estimated from the content received (thinking arrives as a summary, so the
     output can be more); or, when the stream broke before reporting anything, the
-    request as sent, estimated and priced as uncached input.
+    request as sent, estimated and priced as uncached input (`estimated_usage`). That
+    estimate can be over the real prompt, so whoever knows the prompt's ceiling caps it
+    there (agent.py): on its own it could cross a price line the real prompt did not.
 
     A request that never reached the API, or that the API answered with an error status,
     was never processed and costs nothing: it raises the SDK's own error, not this.
@@ -268,17 +271,45 @@ class CallCancelled(Unfinished, asyncio.CancelledError):
     """The call was cancelled after the API accepted it. Still a cancellation."""
 
 
+class _Stream(Protocol):
+    """What `_unfinished_usage` reads of an SDK message stream."""
+
+    @property
+    def current_message_snapshot(self) -> BetaMessage: ...
+
+
+def estimated_usage(prompt_tokens: int, prices: config.Prices) -> CallUsage:
+    """The cost of a prompt whose size is only estimated: priced as uncached input."""
+    return usage_from_dict({"input_tokens": prompt_tokens}, prices)
+
+
+def _finished(stream: _Stream) -> BetaMessage | None:
+    """The stream's message if it arrived whole (it has its stop reason), else None."""
+    try:
+        snapshot = stream.current_message_snapshot
+    except Exception:  # noqa: BLE001 - asserts until a message has started
+        return None
+    return snapshot if snapshot.stop_reason is not None else None
+
+
 def _unfinished_usage(
-    snapshot: BetaMessage | None, request: dict[str, Any], prices: config.Prices
+    stream: _Stream, request: dict[str, Any], prices: config.Prices
 ) -> tuple[CallUsage, dict, bool]:
-    """(usage, the raw usage reported, whether any was reported) for an unfinished call."""
-    if snapshot is None:
+    """(usage, the raw usage reported, whether any was reported) for an unfinished call.
+
+    Whatever fails here falls back to the request's estimate: a billed call is never
+    counted as free because its cost could not be read.
+    """
+    try:
+        snapshot = stream.current_message_snapshot  # asserts once a message has started
+        raw = snapshot.usage.to_dict()
+        content = [b.to_dict() for b in snapshot.content]
+        received = estimate_tokens(json.dumps(content, ensure_ascii=False, default=str))
+        seen = raw | {"output_tokens": max(snapshot.usage.output_tokens or 0, received)}
+        return usage_from_dict(seen, prices), raw, True
+    except Exception:  # noqa: BLE001 - nothing reported, or nothing readable: estimate
         sent = estimate_tokens(json.dumps(request, ensure_ascii=False, default=str))
-        return usage_from_dict({"input_tokens": sent}, prices), {}, False
-    raw = snapshot.usage.to_dict()
-    received = estimate_tokens(json.dumps([b.to_dict() for b in snapshot.content]))
-    seen = raw | {"output_tokens": max(snapshot.usage.output_tokens or 0, received)}
-    return usage_from_dict(seen, prices), raw, True
+        return estimated_usage(sent, prices), {}, False
 
 
 class LLM(Protocol):
@@ -347,21 +378,19 @@ class AnthropicLLM:
             **kwargs,
         }
         prices = config.prices(model)
-        stream = None
+        stream = msg = None
         try:
             async with self.client.beta.messages.stream(**request) as stream:
                 msg = await stream.get_final_message()
         except (Exception, asyncio.CancelledError) as e:
             if stream is None:  # no stream was opened: the API never accepted the request
                 raise
-            try:
-                snapshot = stream.current_message_snapshot
-            except AssertionError:  # it broke before the message started
-                snapshot = None
-            spent = _unfinished_usage(snapshot, request, prices)
-            if isinstance(e, asyncio.CancelledError):
-                raise CallCancelled(*spent) from e
-            raise CallBroke(*spent) from e
+            cancelled = isinstance(e, asyncio.CancelledError)
+            msg = msg or _finished(stream)  # a complete message survives a failed close
+            if msg is None or cancelled:
+                spent = _unfinished_usage(stream, request, prices)
+                raise (CallCancelled(*spent) if cancelled else CallBroke(*spent)) from e
+        assert msg is not None  # the stream ended with its message, or raised above
         raw_usage = msg.usage.to_dict()
         return LLMResponse(
             content=[b.to_dict() for b in msg.content],
