@@ -76,6 +76,9 @@ class Triggers(unittest.TestCase):
         # placed on a list, or here with its reason.
         off = {"readme.py", "status.py", "outcome.py", "__main__.py", "__init__.py"}
         off.add("config.local.example.toml")
+        # The tool's rules in prose, like the root `CLAUDE.md`: a change to a
+        # rule is the user's decision, which a review does not stand in for.
+        off.add("CLAUDE.md")
         listed = subprocess.run(
             ["git", "ls-files", "taskswarm"], cwd=ROOT, capture_output=True, text=True, check=True
         ).stdout.split()
