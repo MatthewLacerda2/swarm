@@ -104,9 +104,17 @@ def test_state_survives_reopening(tmp_path):
 def test_derived_collection_needs_no_source(tmp_path):
     store = make(
         tmp_path,
-        {"totals": {"derived": True, "fields": {"n": {"type": "integer", "required": True}}}},
+        COLLECTIONS
+        | {"totals": {"derived": True, "fields": {"n": {"type": "integer", "required": True}}}},
     )
-    assert store.write("totals", [{"n": 3}], "lead", None).accepted == 1
+    store.write("companies", [record("Acme")], "t1", "t1")
+    total = {
+        "n": 1,
+        "inputs": [{"collection": "companies", "ids": [1]}],
+        "method": "counted the companies",
+        "assumptions": ["every maker is in `companies`"],
+    }
+    assert store.write("totals", [total], "lead", None).accepted == 1
 
 
 def test_schema_gates():

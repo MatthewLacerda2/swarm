@@ -34,10 +34,9 @@ def test_each_new_field_is_required_and_says_what_it_is_for(tmp_path):
         why = refusal(store, {k: v for k, v in record("Acme").items() if k != name})
         assert why == f"`{name}` is required: {UNIVERSAL[name]['about']}"
     assert "one of register, filing, own" in UNIVERSAL["source_type"]["about"]
+    # a derived record names its inputs instead (test_derivations.py)
     totals = {"totals": {"derived": True, "fields": {"n": {"type": "integer", "required": True}}}}
-    assert (
-        make(tmp_path, collections=totals).write("totals", [{"n": 3}], "lead", None).accepted == 1
-    )
+    assert "`inputs` is required" in refusal(make(tmp_path, collections=totals), {"n": 3}, "totals")
 
 
 def test_the_values_a_source_can_be_described_with(tmp_path):
@@ -106,7 +105,9 @@ def test_a_table_in_the_data_folder_is_a_source(tmp_path):
     # a derived record may name the table it was computed from
     totals = {"totals": {"derived": True, "fields": {"n": {"type": "integer", "required": True}}}}
     derived = make(tmp_path / "derived", data, totals)
-    assert refusal(derived, {"n": 3, "source": "data:receita"}, "totals") == ""
+    how = {"method": "counted the rows", "assumptions": ["the table is complete"]}
+    rows = {"inputs": [{"table": "data:receita", "rows": "all"}]}
+    assert refusal(derived, {"n": 3, "source": "data:receita"} | how | rows, "totals") == ""
 
 
 async def test_a_run_given_a_data_folder_checks_its_tables(make_run, tmp_path):

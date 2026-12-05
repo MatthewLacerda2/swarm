@@ -4,10 +4,13 @@ The result has to pass the same gates as a new record (schema.py), the whole cha
 applied or none of it, and the records of one key still agree and come from different
 sources after it (observations.py). What was done to which records, by whom and why goes in
 changes.jsonl. The old content is not kept there, so a record removed for holding
-something it should not hold is really gone.
+something it should not hold is really gone. The derived records that named a changed or
+deleted record among their inputs stay as they are: the result and the log name them
+(`rested_on`), so whoever owns them can check that they still hold (derivations.py).
 
 `StoreCorrections` is the part of Store that does it: it uses the Store's `schema`,
-`lock`, `data`, `root`, `changes`, `_records`, `_rewrite` and `_load`.
+`lock`, `data`, `root`, `ids`, `changes`, `_records`, `_rewrite`, `_load` and
+`_resting_on`.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .derivations import DERIVATION
 from .observations import STAMPS, disagreements, norm, now
 from .schema import UNIVERSAL, record_problem
 
@@ -30,6 +34,9 @@ MAX_REASONS = 10
 class ChangeResult:
     changed: int = 0
     problems: list[str] = field(default_factory=list)  # why nothing was changed
+    # the derived records, by collection, that named a changed record among their inputs
+    rested_on: list[tuple[str, dict]] = field(default_factory=list)
+    yours: list[tuple[str, dict]] = field(default_factory=list)  # of those, the caller may change
 
     def text(self, collection: str, action: str) -> str:
         if self.problems:
@@ -37,7 +44,31 @@ class ChangeResult:
                 f"- {p}" for p in self.problems[: MAX_REASONS + 2]
             )
         done = "deleted" if action == "delete" else "updated"
-        return f"{collection}: {self.changed} records {done}. Logged in /task/store/changes.jsonl."
+        text = f"{collection}: {self.changed} records {done}. Logged in /task/store/changes.jsonl."
+        if self.rested_on:
+            text += (
+                f"\n{len(self.rested_on)} derived records were computed from them, and stay as they are: "
+                f"{derived_list(self.rested_on)}."
+            )
+        if self.yours:
+            text += (
+                f" Check that those you can change still hold ({derived_list(self.yours)}): correct or delete "
+                "those that don't."
+            )
+        return text
+
+
+MAX_DERIVED_NAMED = 20
+
+
+def derived_list(recs: list[tuple[str, dict]]) -> str:
+    """`` `estimates` record 4 (task `t2`), ... ``: at most MAX_DERIVED_NAMED."""
+    shown = ", ".join(
+        f"`{name}` record {r.get('_id')} (task `{r.get('_task') or r.get('_by')}`)"
+        for name, r in recs[:MAX_DERIVED_NAMED]
+    )
+    more = len(recs) - MAX_DERIVED_NAMED
+    return shown + (f" and {more} more" if more > 0 else "")
 
 
 class StoreCorrections:
@@ -45,6 +76,7 @@ class StoreCorrections:
     data: Path | None
     lock: threading.Lock
     schema: dict
+    ids: dict[str, set[int]]
     changes: int
 
     def _records(self, name: str) -> Iterator[dict]:
@@ -54,6 +86,9 @@ class StoreCorrections:
         raise NotImplementedError
 
     def _load(self, name: str) -> None:
+        raise NotImplementedError
+
+    def _resting_on(self, collection: str, ids: set[int]) -> list[tuple[str, dict]]:
         raise NotImplementedError
 
     def change(
@@ -76,7 +111,11 @@ class StoreCorrections:
         spec = self.schema[collection]
         res = ChangeResult()
         action = "delete" if new_values is None else "update"
-        known = set(spec["fields"]) | set(UNIVERSAL)
+        known = (
+            set(spec["fields"])
+            | set(UNIVERSAL)
+            | (set(DERIVATION) if spec.get("derived") else set())
+        )
         if where is not None:
             if unknown := sorted(set(where) - known - set(STAMPS)):
                 res.problems.append(
@@ -120,7 +159,7 @@ class StoreCorrections:
                 for r in hits:
                     body = {k: v for k, v in r.items() if k not in STAMPS} | new_values
                     body = {k: v for k, v in body.items() if v is not None}
-                    if problem := record_problem(body, spec, today, self.data):
+                    if problem := record_problem(body, spec, today, self.data, self.ids):
                         res.problems.append(f"record {r['_id']}: {problem}")
                         continue
                     stamps = {s: r[s] for s in STAMPS if s in r}
@@ -150,6 +189,18 @@ class StoreCorrections:
                 }
                 if new_values is not None:
                     entry["fields"] = sorted(new_values)
+                # A derived record changed in this same change is its own, not resting on it.
+                res.rested_on = [
+                    (name, r)
+                    for name, r in self._resting_on(collection, gone)
+                    if not (name == collection and r.get("_id") in gone)
+                ]
+                res.yours = [(name, r) for name, r in res.rested_on if may_change(r)]
+                if res.rested_on:
+                    entry["rested_on"] = {
+                        name: [r.get("_id") for n, r in res.rested_on if n == name]
+                        for name in dict.fromkeys(n for n, _ in res.rested_on)
+                    }
                 log.write(json.dumps(entry, ensure_ascii=False) + "\n")
             self.changes += 1
             self._load(collection)

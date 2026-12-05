@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import config
+from .derivations import SENTENCE_CHARS
 from .run import Run
 
 # What each conclusion of the deliverable carries, said wherever the lead is told to write it
@@ -76,6 +77,7 @@ def system_prompt(cfg: config.RunConfig) -> str:
         if cfg.data_dir
         else "",
         "searches_line": _searches_line(cfg),
+        "sentence_chars": SENTENCE_CHARS,
         "worker_name": config.short(cfg.worker_model),
         "lead_name": config.short(cfg.lead_model),
         "task_models": "; ".join(
@@ -143,6 +145,15 @@ AGREEING = (
     "yours to judge, not the store's: five articles repeating one press release are one source, and so is a page "
     "repeating what the subject says of itself. `source_type`, `self_reported` and the pages tell. Where the work "
     "counts sources as agreeing that are not independent, say so."
+)
+
+# To a task's reviewer, above the derived records the task stored, each beside its inputs.
+DERIVED = (
+    "# Values the task computed\n\nThese records of the task were computed from other records, not read at a "
+    "source, so nothing but their inputs, method and assumptions supports them. Check each against its inputs: "
+    "that the inputs are the records the method needs, that redoing the method on them gives the value, and that "
+    "the assumptions are stated and hold for the cases the value is used for. An input changed or deleted after "
+    "the record was written says so: the value may no longer follow from it."
 )
 
 WORTH_MOST = (

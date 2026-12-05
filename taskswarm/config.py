@@ -114,6 +114,7 @@ def worst_call(model: str, max_tokens: int, prompt_tokens: int = 8_000) -> float
 
 
 DATA_README_CHARS = 8_000  # how much of the data folder's README.md goes in the system prompt
+MESSAGE_CHARS = 4_000  # the longest message one agent can send another, or the store sends for it
 
 # % of a limit (the run's budget, an agent's calls) at which whoever is spending it is told:
 # at 80%, then every 5%, then every 1% from 95%.

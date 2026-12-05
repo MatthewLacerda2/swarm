@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+from .derivations import DERIVATION
 from .observations import counted
 from .run import Run
 from .schema import UNIVERSAL
@@ -81,7 +82,7 @@ def render(run: Run) -> str:
         )
         where.append(
             f"| `store/changes.jsonl` | {run.store.changes} corrections: which records were updated or "
-            "deleted, by whom and why |"
+            "deleted, by whom and why, and which derived records were computed from them (`rested_on`) |"
         )
     chans = db.all(
         "SELECT c.name, c.created, c.created_by, COUNT(p.id) AS n FROM channels c"
@@ -104,6 +105,7 @@ def render(run: Run) -> str:
             f"- `{name}`{'' if spec.get('required') else ' (optional)'}: {spec['about']}"
             for name, spec in UNIVERSAL.items()
         )
+        derivation = "\n".join(f"- `{name}`: {spec['about']}" for name, spec in DERIVATION.items())
         out.append(
             "## The store\n\nOne JSON object per line. Unless a collection is derived, every record carries "
             f"these fields beside its collection's own:\n\n{universal}\n\nA record stored before task-swarm "
@@ -112,8 +114,10 @@ def render(run: Run) -> str:
             "and `_edited_by` and `_edited_at` on a record that was corrected.\n\nA record is a value as one "
             "source gave it. Records with the same key agree on every field the collection declares, and each "
             "was read at a different source: all of them are the sources behind that value. A store written "
-            "before task-swarm kept a second source (December 2026) has one record per key.\n\n"
-            + run.store.describe()
+            "before task-swarm kept a second source (December 2026) has one record per key.\n\nA record of "
+            "a derived collection was computed from other records, not read at a source. Instead of the fields "
+            f"above, it carries:\n\n{derivation}\n\nA derived record stored before task-swarm asked for "
+            "these (December 2026) has none of them.\n\n" + run.store.describe()
         )
 
     tasks = db.tasks()
