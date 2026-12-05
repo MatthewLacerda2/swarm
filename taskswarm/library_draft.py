@@ -1,11 +1,12 @@
 """Drafting a table's card from the table's own files: `task-swarm library draft`.
 
-A card (`task-swarm library check --help`) has nine fields. Three can be read from a
-table's Parquet files: `files`, `columns`, and `period` when a column holds dates (a date
-or timestamp column, or text written YYYY-MM or YYYY-MM-DD). The others only a person
-knows, so the draft leaves each of them as `<fill in: ...>`, which `library check`
-refuses: a drafted card can't pass as a finished one. Below the card, a line says what
-the draft read: the rows, the files, and the column `period` came from.
+A card (`task-swarm library check --help`) has nine fields. Two are read from a table's
+Parquet files: `files` and `columns`. The others only a person knows, so the draft leaves
+each of them as `<fill in: ...>`, which `library check` refuses: a drafted card can't
+pass as a finished one. When a column holds dates (a date or timestamp column, or text
+written YYYY-MM or YYYY-MM-DD), the `period` placeholder holds their span and the column's
+name, for a person to confirm: the first such column may not be the one that says what
+period the rows cover. Below the card, a line says how many rows and files it read.
 
   task-swarm library draft TABLE_FOLDER          print the card
   task-swarm library draft --write TABLE_FOLDER  write it as the folder's README.md; the
@@ -78,7 +79,12 @@ class Draft:
             "source": own,
             "row": fill("what one row is"),
             "place": fill("the place it covers"),
-            "period": self.period or fill("the period it covers, `<date> to <date>`"),
+            # A suggestion, never a value: the first column of dates may be a birth date,
+            # and 1900-01-01 or 9999-12-31 may stand for "unknown"; a period that passed
+            # unseen would reach agents as a fact about the table.
+            "period": fill(f"confirm {self.period}, from the column `{self.period_from}`")
+            if self.period
+            else fill("the period it covers, `<date> to <date>`"),
             "files": files,
             "columns": f"[{', '.join(self.columns)}]"
             if all(c.strip() and not set(c) & {",", "\n", "\r"} for c in self.columns)
@@ -89,10 +95,9 @@ class Draft:
         }
         assert tuple(values) == library.FIELDS
         lines = ["---", *(f"{k}: {v}" for k, v in values.items()), "---", ""]
-        read = f"Drafted by `task-swarm library draft` from its files: {self.rows:,} rows"
-        read += f" in {library.count(self.count, 'file')}" if self.count > 1 else ""
-        read += f"; `period` is the span of the column `{self.period_from}`" * bool(self.period)
-        lines.append(read + ".")
+        rows = f"{self.rows:,} row" + "s" * (self.rows != 1)
+        files = f" in {library.count(self.count, 'file')}" if self.count > 1 else ""
+        lines.append(f"Drafted by `task-swarm library draft` from its files: {rows}{files}.")
         if self.partial:
             lines.append(f"Only some of the files have {', '.join(self.partial)}.")
         return "\n".join(lines) + "\n"

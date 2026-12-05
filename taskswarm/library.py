@@ -54,8 +54,8 @@ The card is the first lines of a table's README.md, between two `---` lines, one
 - `lesson`: `lessons/<source>.md` with the table's own source folder name (any lesson
   for a derived table), or `none`. A lesson it names exists.
 - No value holds `<fill in: ...>`, what `task-swarm library draft` leaves for a person.
-  It drafts a card from a table's Parquet files (`files`, `columns`, and `period` when a
-  column holds dates); see `task-swarm library draft --help`.
+  It drafts a card from a table's Parquet files (`files` and `columns`, and a `period` to
+  confirm when a column holds dates); see `task-swarm library draft --help`.
 
 The list in README.md gives each table one line: its folder, what one row is, its place
 and period. When that would make README.md longer than what agents are given of it

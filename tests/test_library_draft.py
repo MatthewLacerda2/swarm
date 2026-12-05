@@ -21,6 +21,7 @@ FILLED = {
     "made_by": "a test, 2026-12-05",
     "checked": "by hand",
     "lesson": "none",
+    "period": "2021-01 to 2026-09",  # a person confirms the draft's suggestion, or corrects it
 }
 
 
@@ -65,8 +66,8 @@ def test_a_draft_reads_files_columns_and_period_and_leaves_the_rest_to_fill(
     assert code == 0 and not (folder / "README.md").exists()
     card, problems = library.parse_card(out)
     assert card["files"] == ["caged.parquet"] and card["columns"] == ["period", "cbo2"]
-    assert card["period"] == "2021-01-04 to 2026-09-30"
-    assert "3 rows; `period` is the span of the column `period`" in out
+    suggested = "<fill in: confirm 2021-01-04 to 2026-09-30, from the column `period`>"
+    assert card["period"] == suggested and "from its files: 3 rows.\n" in out
     assert sorted(p.split("`")[1] for p in problems) == sorted(FILLED)
     assert all("still the draft's `<fill in: ...>`" in p for p in problems)
     assert "who publishes novo-caged" in out and "lessons/novo-caged.md, or none" in out
@@ -309,3 +310,20 @@ def test_names_a_card_cannot_hold_are_not_written_as_they_are(
     assert draft(capsys, "--write", folder)[0] == 0
     columns = library.parse_card((folder / "README.md").read_text())[0]["columns"]
     assert "<fill in: the columns: a name in the files is empty or holds a comma" in columns[0]
+
+
+def test_a_period_found_is_a_suggestion_the_check_refuses_until_confirmed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = tmp_path / "library"
+    folder = root / "data/novo-caged/one"
+    parquet(folder / "t.parquet", born=[date(1900, 1, 1)])  # a birth date, or "unknown"
+    assert draft(capsys, "--write", folder) == (0, f"wrote {folder}/README.md\n")
+    card = (folder / "README.md").read_text()
+    assert "period: <fill in: confirm 1900-01-01, from the column `born`>\n" in card
+    assert "from its files: 1 row.\n" in card
+    suggested = "<fill in: confirm 1900-01-01, from the column `born`>"
+    (folder / "README.md").write_text(fill(card).replace("2021-01 to 2026-09", suggested))
+    assert "`period` is still the draft's `<fill in: ...>`" in "\n".join(library.check(root))
+    (folder / "README.md").write_text(fill(card).replace("2021-01 to 2026-09", "1900-01-01"))
+    assert library_write.write(root, out=lambda _: None) == [] and library.check(root) == []

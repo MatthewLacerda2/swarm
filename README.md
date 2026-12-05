@@ -246,9 +246,9 @@ uv run task-swarm library draft ~/library/data/rais/jobs          # a card draft
 uv run task-swarm library draft --all --write ~/library           # one for each table without a README.md
 ```
 
-A draft fills in what the files show (`files`, `columns`, and `period` when a column
-holds dates) and leaves `<fill in: ...>` for the rest, which `library check` refuses
-until you write it. Drafting reads Parquet with pyarrow, the `parquet` extra
+A draft fills in `files` and `columns` from the files and leaves `<fill in: ...>` for the
+rest, which `library check` refuses until you write it; when a column holds dates, the
+`period` placeholder suggests their span, for you to confirm. Drafting reads Parquet with pyarrow, the `parquet` extra
 (`uv sync --extra parquet`; `uv sync` installs it with the development tools anyway). A
 run given a library that fails `library check` prints its first problems before it
 starts, and starts all the same.
