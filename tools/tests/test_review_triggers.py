@@ -101,6 +101,83 @@ class Triggers(unittest.TestCase):
         self.assertEqual(hit("x.py", additions=review_triggers.REFACTOR_LINES), [])
 
 
+PYPROJECT = """\
+[project]
+name = "x"
+requires-python = ">=3.14"
+dependencies = ["anthropic>=0.80"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff==0.17.3"]
+
+[tool.ruff]
+line-length = 100
+"""
+
+
+def edited(*changes: tuple[str, str]) -> str:
+    text = PYPROJECT
+    for old, new in changes:
+        assert old in text, old
+        text = text.replace(old, new)
+    return text
+
+
+class Pyproject(unittest.TestCase):
+    """`pyproject.toml` counts only when what the gates read of it moves."""
+
+    def test_a_version_alone_is_no_trigger_in_any_list(self) -> None:
+        extra = '\n[project.optional-dependencies]\nlib = ["pyarrow>={}"]\n'
+        for text in (
+            edited(('"anthropic>=0.80"', '"anthropic>=0.90"')),
+            edited(('"ruff==0.17.3"', '"ruff==0.18.0"'), ('"pytest>=8"', '"pytest >= 9, <10"')),
+        ):
+            with self.subTest(text):
+                self.assertFalse(review_triggers.gated(PYPROJECT, text))
+        bumped = PYPROJECT + extra.format(20), PYPROJECT + extra.format(21)
+        self.assertFalse(review_triggers.gated(*bumped))
+
+    def test_a_dependency_added_to_any_list_is_a_trigger(self) -> None:
+        for text in (
+            edited(('"anthropic>=0.80"', '"anthropic>=0.80", "pytest-randomly"')),
+            edited(('"anthropic>=0.80"', '"anthropic>=0.80", "x @ git+https://example.com/x"')),
+            edited(('"anthropic>=0.80"', '"anthropic[bedrock]>=0.80"')),
+            # A new extra of the tool's, with a dependency of its own.
+            PYPROJECT + '\n[project.optional-dependencies]\nlib = ["pyarrow>=20"]\n',
+        ):
+            with self.subTest(text):
+                self.assertTrue(review_triggers.gated(PYPROJECT, text))
+
+    def test_what_the_gates_read_is_a_trigger(self) -> None:
+        for text in (
+            edited(("line-length = 100", "line-length = 120")),
+            edited(('">=3.14"', '">=3.15"')),
+            edited(('"pytest>=8", ', '"pytest>=8", "mypy>=1", ')),
+            edited(('"pytest>=8"', '"pytest[cov]>=8"')),
+        ):
+            with self.subTest(text):
+                self.assertTrue(review_triggers.gated(PYPROJECT, text))
+
+    def test_a_side_missing_or_unreadable_is_a_trigger(self) -> None:
+        self.assertTrue(review_triggers.gated(None, PYPROJECT))
+        self.assertTrue(review_triggers.gated(PYPROJECT, None))
+        self.assertTrue(review_triggers.gated(PYPROJECT, "[project\n"))
+
+    def test_judged_quiet_it_counts_for_nothing_and_unjudged_by_its_path(self) -> None:
+        name = review_triggers.PYPROJECT
+        self.assertEqual(hit(name, quiet=[name]), [])
+        self.assertEqual(hit(name, "Makefile", quiet=[name]), ["CI and the gates"])
+        self.assertEqual(hit(name), ["CI and the gates"])
+        self.assertEqual(review_triggers.planned([name]), "CI and the gates: pyproject.toml")
+
+    def test_the_lock_alone_is_no_trigger_and_a_workflow_always_one(self) -> None:
+        self.assertEqual(hit("uv.lock"), [])
+        workflows = (".github/workflows/ci.yml", ".github/actions/setup/action.yml")
+        for path in workflows:
+            self.assertEqual(hit(path), ["CI and the gates"], path)
+            self.assertNotIn(path, review_triggers.ungated([path], lambda p: ("", "")))
+
+
 class TheSkill(unittest.TestCase):
     """The skill is read only once it exists; until then there is nothing to compare."""
 
@@ -225,6 +302,7 @@ class CommandLine(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         git(self.root, "init", "-q", "-b", "main")
         self.write("README.md", "# x\n")
+        self.write("pyproject.toml", PYPROJECT)
         self.commit("base")
         git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
 
@@ -259,6 +337,23 @@ class CommandLine(unittest.TestCase):
         said = self.main(head).splitlines()
         self.assertEqual(said, [*queue, "level: high"])
         self.assertIn("refactor: 1201 lines added (over 1000)", said)
+
+    def test_a_version_bump_in_pyproject_is_no_trigger_and_a_lint_setting_is(self) -> None:
+        self.write("pyproject.toml", edited(('"ruff==0.17.3"', '"ruff==0.18.0"')))
+        self.write("uv.lock", "version = 1\n")
+        self.commit("bump")
+        self.assertIn("no trigger", self.main())
+        self.write("pyproject.toml", edited(("line-length = 100", "line-length = 120")))
+        self.commit("lint")
+        self.assertEqual(self.main(), "CI and the gates: pyproject.toml\nlevel: medium")
+
+    def test_a_new_pyproject_is_a_trigger(self) -> None:
+        git(self.root, "rm", "-q", "pyproject.toml")
+        git(self.root, "commit", "-q", "-m", "gone")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.write("pyproject.toml", PYPROJECT)
+        self.commit("back")
+        self.assertIn("CI and the gates: pyproject.toml", self.main())
 
     def test_it_says_when_git_cannot_answer(self) -> None:
         with self.assertRaises(SystemExit) as failed:

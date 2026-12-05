@@ -166,6 +166,18 @@ class ReviewLane(Pass):
         self.clone.same.add(frozenset((old, one["head"])))
         self.assertTrue(self.sweep(one))
 
+    def test_a_version_bump_in_pyproject_merges_without_a_record(self) -> None:
+        one, two = pr(1), pr(2)
+        self.clone.files["pyproject.toml"] = '[dependency-groups]\ndev = ["ruff==0.17.3"]\n'
+        self.clone.at[(one["head"], "pyproject.toml")] = '[dependency-groups]\ndev = ["ruff==1"]\n'
+        self.clone.at[(two["head"], "pyproject.toml")] = '[dependency-groups]\ndev = ["ty==1"]\n'
+        for pull in (one, two):
+            self.hub.green(pull)
+            self.clone.paths[pull["head"]] = ["pyproject.toml", "uv.lock"]
+        self.assertFalse(self.sweep(two))
+        self.assertIn("trigger: CI and the gates: pyproject.toml", self.out.getvalue())
+        self.assertTrue(self.sweep(one))
+
 
 class Closing(Pass):
     def test_a_pr_closing_a_planning_issue_is_handed_back(self) -> None:
