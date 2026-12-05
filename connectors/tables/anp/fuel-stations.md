@@ -1,3 +1,15 @@
+---
+source: ANP (National Agency of Petroleum, Natural Gas and Biofuels)
+row: one fuel station authorised by ANP
+place: Brazil
+period: 2026-11-22
+files: fuel-stations-2026-11.parquet
+columns: [cnpj, razao_social, codigo_simp, autorizacao, data_autorizacao, bairro, cep, municipio, uf, bandeira, data_vinculacao]
+made_by: connectors/convert.py in the task-swarm repository, 2026-11-22
+checked: every CNPJ is in the CNPJ register (45,846 of 45,846; 45,803 active there), 2026-11-22
+lesson: none
+---
+
 # ANP: every authorised fuel station in Brazil, November 2026
 
 One row per fuel station (posto revendedor) authorised by ANP, the oil and fuel regulator.
@@ -5,14 +17,13 @@ One row per fuel station (posto revendedor) authorised by ANP, the oil and fuel 
 - Source: https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/dados-cadastrais-dos-revendedores-varejistas-de-combustiveis-automotivos
   (one CSV, replaced by ANP as it updates; downloaded 2026-11-22, newest authorisation in it 2026-11-18).
 - Use that URL as the `source` and 2026-11-22 as the date.
-- Made by `connectors/convert.py` in the task-swarm repository.
 - **Left out on purpose:** the street line and complement. Bairro, CEP and city are kept.
 
-## `postos_2026-11.parquet` — 45,846 rows
+## `fuel-stations-2026-11.parquet`: 45,846 rows
 
 | Column | Meaning |
 |---|---|
-| `cnpj` | The station's CNPJ (14 characters, unique here). Joins to `cnpj` in `../cnpj-brasil-2026-11/estabelecimentos_*.parquet` |
+| `cnpj` | The station's CNPJ (14 characters, unique here). Joins to `cnpj` in `data/receita-cnpj/establishment-keys/` |
 | `razao_social` | Company name |
 | `codigo_simp`, `autorizacao` | ANP's own codes for the station |
 | `data_autorizacao` | Date (type date) ANP published the authorisation; 2000-08-18 to 2026-11-18, one empty |
@@ -22,7 +33,6 @@ One row per fuel station (posto revendedor) authorised by ANP, the oil and fuel 
 
 ## What to know before trusting a number from it
 
-- Every CNPJ here is in the CNPJ register (45,846 of 45,846; 45,803 active there). *Checked 2026-11-22.*
 - The register has 60,835 active establishments whose main activity is fuel retail
   (`4731800`). The 15,000 or so that are not here have a CNPJ but no ANP authorisation:
   this file is the list of who may sell, the register is not.
