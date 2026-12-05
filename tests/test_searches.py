@@ -11,7 +11,7 @@ import urllib.request
 import pytest
 from conftest import COLLECTIONS, GOAL, bash, call, lead_script, task
 
-from taskswarm import config, orchestrator, prompts, searches, status
+from taskswarm import config, orchestrator, prompts, readme, searches, status
 
 
 @pytest.fixture
@@ -109,6 +109,11 @@ async def test_a_search_that_got_no_answer_is_not_counted(make_run, monkeypatch)
         code, data, _ = await get(gate, "/search?q=x&format=json")
         assert code == 502 and "did not answer" in data["error"]
         assert gate.used == 0 and gate.crossed() is None
+        # logged all the same, with why
+        logged = run.db.all("SELECT kind, detail FROM events WHERE kind LIKE 'search%'")
+        assert [e["kind"] for e in logged] == ["search_unanswered"]
+        why = json.loads(logged[0]["detail"])["why"]
+        assert why.startswith("the search service did not answer: ") and "refused" in why
     finally:
         await gate.close()
 
@@ -204,3 +209,34 @@ async def test_a_run_is_told_as_its_searches_run_out_and_then_refused(make_run, 
         "Web searches" in t or "searches are used up" in t for t in fake.seen["find.review1"]
     )
     assert "Web searches 5 of 5" in status.render("t")
+
+
+async def test_the_readme_lists_the_searches_and_marks_the_unanswered(make_run, searxng):
+    searched = (
+        "search 'maker 1'; search --page 2 'maker 1'; search 'blocked maker'; "
+        "search 'blocked maker'; search 'the `tick` maker'; sleep 0.5"
+    )
+    run, _ = make_run(
+        {
+            "lead": lead_script(GOAL | {"collections": COLLECTIONS, "tasks": [task("find")]}),
+            "find": [[bash(searched)], [call("report", summary="Looked.", how="Searched.")]],
+        },
+        max_searches=5,
+    )
+    assert "No web search was logged." in readme.render(run)  # before anyone searched
+    assert await orchestrator.execute(run) == "done"
+
+    told = (run.cfg.run_dir / "README.md").read_text()
+    assert (
+        "## Web searches\n\nIn the order their answers came back, from the `search` and "
+        "`search_unanswered` events in `run.db`. 3 answered, counted against the run's limit "
+        "of 5; 2 not answered and not counted." in told
+    )
+    assert (
+        "1. `maker 1`\n"
+        "2. `maker 1`, page 2\n"
+        "3. `blocked maker`: **not answered**, the engines did not answer "
+        "(google cse: too many requests) (2 times in a row)\n"
+        "4. `the 'tick' maker`\n" in told
+    )
+    assert run.db.get_meta("searches") == 3
