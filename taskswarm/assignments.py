@@ -12,7 +12,8 @@ import sqlite3
 from . import config
 from .derivations import listed_derived
 from .observations import listed
-from .prompts import AGREEING, DERIVED, WORTH_MOST, _budget, identity
+from .personal import listed as listed_personal
+from .prompts import AGREEING, DERIVED, PERSONAL, WORTH_MOST, _budget, identity
 from .run import Run
 
 
@@ -194,6 +195,12 @@ def _derived(run: Run, task: sqlite3.Row) -> list[str]:
     return [f"{DERIVED}\n\n{listed_derived(found)}"] if found else []
 
 
+def _personal(run: Run, task: sqlite3.Row) -> list[str]:
+    """The records of the task that hold what looks like personal data, and were kept."""
+    found = run.store.personal_of(task["id"])
+    return [f"{PERSONAL}\n\n{listed_personal(found)}"] if found else []
+
+
 def _review_count(run: Run, task: sqlite3.Row) -> str:
     return (
         f"This is review {task['attempts']} of this task. Its work was sent back {task['fails']} times so far; "
@@ -209,6 +216,7 @@ def review_again(run: Run, task: sqlite3.Row) -> str:
             *_handed_in(task),
             *_agreeing(run, task),
             *_derived(run, task),
+            *_personal(run, task),
             "Check that each problem in your findings is fixed, and that the fixes are right: re-read what changed and "
             "re-run what it rests on. Where the worker says a finding is wrong or could not be met, check its reason. "
             "What you already checked and found right stands unless the worker changed it, so don't start the review "
@@ -257,6 +265,7 @@ def reviewer_first(run: Run, reviewer: str, task: sqlite3.Row, previous: str | N
         ),
         *_agreeing(run, task),
         *_derived(run, task),
+        *_personal(run, task),
         f"The worker's files are in /task/work/{task['id']}/. The records it stored have "
         f'"_task": "{task["id"]}". {_review_count(run, task)}',
         _store(run),
