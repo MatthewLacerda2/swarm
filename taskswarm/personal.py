@@ -115,7 +115,7 @@ def told(flagged: list[tuple[int, Flags]], head: str) -> str:
         lines.append(f"- and {len(by) - MAX_LINES} more fields")
     lines.append(
         "The store is for what the task needs. Keep these only if your task needs them, and say why when you "
-        "hand in your work. Otherwise correct each record without it with `store_update` (null removes an "
+        "hand in your work. Otherwise correct each record without them with `store_update` (null removes an "
         "optional field), or remove the record with `store_delete`. When it is not clear whether the task needs "
         "it, keep it."
     )
