@@ -37,7 +37,7 @@ class TaskJob:
     async def _task_job(self, tid: str) -> None:
         run, db, cfg = self.run, self.db, self.run.cfg
         text = ""
-        if db.agent(tid) is None:
+        if db.find_agent(tid) is None:
             db.add_agent(tid, "worker", tid)
             text = assignments.worker_first(run, db.task(tid))
         while True:
@@ -152,7 +152,7 @@ class TaskJob:
     ) -> Outcome:
         run, db, tid = self.run, self.db, task["id"]
         text = ""
-        if db.agent(reviewer) is None:
+        if db.find_agent(reviewer) is None:
             db.add_agent(reviewer, "reviewer", tid)
             text = assignments.reviewer_first(run, reviewer, task, previous)
             db.update_task(tid, reviewer=reviewer, asked=task["attempts"])

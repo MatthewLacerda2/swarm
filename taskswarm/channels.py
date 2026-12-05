@@ -97,8 +97,8 @@ def post(run: Run, agent: str, channel: object, text: object) -> tuple[str, bool
 def unread(run: Run, agent: str) -> str | None:
     """The posts others made since this agent last looked, as one text; they then count as seen."""
     db = run.db
-    row = db.agent(agent)
-    last = db.one("SELECT COALESCE(MAX(id), 0) AS id FROM posts")["id"]
+    row = db.find_agent(agent)
+    last = db.value("SELECT COALESCE(MAX(id), 0) FROM posts")
     if row is None or last <= row["seen_post"]:
         return None
     rows = db.all(

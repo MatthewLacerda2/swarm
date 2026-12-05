@@ -15,6 +15,7 @@ from pathlib import Path
 from . import progress, safeio
 from .db import OPEN
 from .outcome import Outcome, Result
+from .plan import _text
 from .run import Run
 from .safeio import _own_file
 
@@ -44,7 +45,7 @@ async def _report(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dic
             True,
             None,
         )
-    not_done = inp.get("not_done").strip() if isinstance(inp.get("not_done"), str) else ""
+    not_done = _text(inp.get("not_done"))
     if len(not_done) > limit // 2:
         return (
             (
@@ -63,13 +64,13 @@ async def _report(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dic
         if waiting := progress.undecided(run, agent):
             text += f" Waiting for your decision (`decide`): {', '.join(waiting)}."
         return text, True, None
-    how = inp.get("how") if isinstance(inp.get("how"), str) else ""
+    how = _text(inp.get("how"))
     report = summary.strip() + (f"\n\n{NOT_DONE}\n{not_done}" if not_done else "")
     return (
         "Handed in. A reviewer will check it. If something in it is wrong you get the findings to fix; if "
         "something is missing that you could not get, whoever gave you the task decides what happens.",
         False,
-        Outcome("report", {"summary": report, "how": how.strip()[:limit]}),
+        Outcome("report", {"summary": report, "how": how[:limit]}),
     )
 
 
@@ -85,7 +86,7 @@ async def _verdict(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: di
             True,
             None,
         )
-    missing = inp.get("missing").strip() if isinstance(inp.get("missing"), str) else ""
+    missing = _text(inp.get("missing"))
     if result == "partial" and len(missing) < 20:
         return (
             (

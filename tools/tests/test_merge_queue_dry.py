@@ -80,9 +80,11 @@ class DryRun(unittest.TestCase):
     def test_a_dry_pass_writes_nothing_and_answers_as_a_real_pass_would(self) -> None:
         pulls, before = self.world(), self.state.read_bytes()
         memory = Memory(self.state, read_only=True)
-        gate = judge.MainGate(self.hub, self.clone, [CI_OK], memory, dry=True)
+        # FakeHub and FakeClone answer what GitHub and git would, without being them.
+        gate = judge.MainGate(self.hub, self.clone, [CI_OK], memory, dry=True)  # ty: ignore[invalid-argument-type]
         opts = Namespace(watch=False, dry_run=True, label="queue", poll=0, watch_for=1, prs=[])
-        queue = Queue(opts, self.hub, self.clone, memory, judge.Judge(self.hub, self.clone, gate))
+        # FakeHub and FakeClone answer what GitHub and git would, without being them.
+        queue = Queue(opts, self.hub, self.clone, memory, judge.Judge(self.hub, self.clone, gate))  # ty: ignore[invalid-argument-type]
         self.assertTrue(queue.sweep(pulls))
         queue.memory.save()
         self.assertEqual((self.hub.merges, self.hub.reran), ([9], []))

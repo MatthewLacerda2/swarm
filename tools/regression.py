@@ -62,7 +62,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
@@ -233,7 +233,7 @@ def lay_over(head: Path, worktree: Path, paths: list[str], present: set[str]) ->
 
 
 @contextmanager
-def base_worktree(head: Path, base: str) -> Iterator[Path]:
+def base_worktree(head: Path, base: str) -> Generator[Path]:
     """A worktree of `base` at a path of its own, removed on the way out, with
     the environment `uv run` made in it: no other run shares either."""
     git("worktree", "prune", cwd=head)  # registrations a killed run left behind

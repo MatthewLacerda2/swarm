@@ -15,17 +15,18 @@ from tools.tests.queue_world import pull_request as pr
 class Cleanup(unittest.TestCase):
     def setUp(self) -> None:
         self.hub = FakeHub()
-        self.after = aftermath.Aftermath(self.hub, "/nowhere", dry=False)
+        # FakeHub answers what GitHub would, without being one.
+        self.after = aftermath.Aftermath(self.hub, "/nowhere", dry=False)  # ty: ignore[invalid-argument-type]
         self.after.worktrees = lambda pull: []
         self.after.delete_branch = self.delete_branch
         self.deleted: list[tuple[str, str]] = []
         self.enterContext(mock.patch.object(aftermath.time, "sleep"))
 
-    def delete_branch(self, branch: str, head: str) -> str:
-        self.deleted.append((branch, head))
-        if branch == "refused":
+    def delete_branch(self, name: str, head: str) -> str:
+        self.deleted.append((name, head))
+        if name == "refused":
             raise talk.AuthFailed("HTTP 403: Resource not accessible by integration")
-        return f"remote branch `{branch}` deleted."
+        return f"remote branch `{name}` deleted."
 
     def test_nothing_is_deleted_until_github_says_merged(self) -> None:
         settled, lines = self.after.run(pr(1))
@@ -55,7 +56,8 @@ class Cleanup(unittest.TestCase):
         self.assertIn("`git push origin --delete feat/x1`", lines[0])  # what a person can do
 
     def test_a_dry_run_says_which_head_it_would_delete_at(self) -> None:
-        dry = aftermath.Aftermath(self.hub, "/nowhere", dry=True)
+        # FakeHub answers what GitHub would, without being one.
+        dry = aftermath.Aftermath(self.hub, "/nowhere", dry=True)  # ty: ignore[invalid-argument-type]
         dry.worktrees = lambda pull: []
         line = dry.run(pr(1))[1][0]
         self.assertEqual(

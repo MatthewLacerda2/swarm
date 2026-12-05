@@ -208,7 +208,7 @@ One `Makefile` holds every gate, and CI runs those same targets
 
 ```bash
 make check        # everything below; run it before a push
-make lint         # ruff check, ruff format --check, the house lint (tools/house_lint.py)
+make lint         # ruff check, ruff format --check, ty check, the house lint (tools/house_lint.py)
 make tools        # the repository's own tools and their tests (stdlib only)
 make test         # uv run pytest: whole runs with a scripted model, on real sandboxes
 make fix          # the formatter and ruff's safe fixes

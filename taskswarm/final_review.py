@@ -80,7 +80,7 @@ class FinalReview:
         run, db = self.run, self.db
         deliverable = db.get_meta("deliverable")
         text = ""
-        if db.agent(reviewer) is None:
+        if db.find_agent(reviewer) is None:
             db.add_agent(reviewer, "reviewer")
             text = assignments.final_first(
                 run,

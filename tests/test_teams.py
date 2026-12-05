@@ -20,6 +20,7 @@ from conftest import (
 
 from taskswarm import config, orchestrator, plan, progress
 from taskswarm import run as runmod
+from taskswarm.db import DB
 
 OPUS = "claude-opus-5-5"
 
@@ -214,9 +215,9 @@ async def test_hard_stop_with_a_waiting_worker_pauses_and_resumes(make_run):
     run.db.conn.close()
 
     cfg = config.RunConfig(**(run.cfg.to_dict() | {"run_budget": 5.0}))
-    probe = runmod.open_run(cfg, None)
-    probe.db.set_meta("config", cfg.to_dict())
-    probe.db.conn.close()
+    db = DB(cfg.run_dir / "run.db")
+    db.set_meta("config", cfg.to_dict())
+    db.conn.close()
     run2 = runmod.open_run(cfg, FakeLLM(scripts))
     assert await asyncio.wait_for(orchestrator.execute(run2), 30) == "done"
     assert run2.db.task("big")["status"] == "done"
@@ -313,7 +314,7 @@ async def test_no_planner_when_the_budget_is_too_small(make_run):
         run_budget=0.50,
     )
     assert await orchestrator.execute(run) == "done"
-    assert run.db.agent("planner") is None and "planner" not in fake.seen
+    assert run.db.find_agent("planner") is None and "planner" not in fake.seen
     assert run.db.one("SELECT 1 FROM events WHERE kind = 'planner_skipped'")
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from conftest import GOAL, call, lead_script, task, texts_of, tool_calls, worker
 
@@ -266,7 +268,9 @@ def test_the_rule_is_in_what_agents_are_told():
 
 # --- a task may run on a model of its own ---------------------------------------------------
 
-BIG = dict(run_budget=20, lead_budget=6, agent_budget=4, planner_budget=6, task_budget=10)
+BIG: dict[str, Any] = dict(
+    run_budget=20, lead_budget=6, agent_budget=4, planner_budget=6, task_budget=10
+)
 
 
 def split_on_models(messages):

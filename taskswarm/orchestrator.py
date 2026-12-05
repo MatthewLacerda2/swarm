@@ -55,7 +55,7 @@ class Orchestrator(TaskJob, FinalReview):
         db.set_meta("status", "running")
         await self.gate.start()
         run.search_port = self.gate.port
-        if db.agent("lead") is not None:
+        if db.find_agent("lead") is not None:
             run.send(
                 "lead",
                 "system",
@@ -108,7 +108,7 @@ class Orchestrator(TaskJob, FinalReview):
 
     def _reap(self) -> None:
         for name, job in list(self.jobs.items()):
-            task = self.db.task(name)
+            task = self.db.find_task(name)
             if task is not None and task["status"] == "cancelled" and not job.done():
                 job.cancel()  # cancelled while it was being worked on
                 continue
@@ -156,7 +156,7 @@ class Orchestrator(TaskJob, FinalReview):
         """A stronger model drafts the plan; the lead owns it from then on."""
         run, db = self.run, self.db
         text = ""
-        if db.agent("planner") is None:
+        if db.find_agent("planner") is None:
             db.add_agent("planner", "planner")
             text = assignments.planner_first(db.get_meta("task"))
         out = await run_agent(run, "planner", text)
@@ -180,7 +180,7 @@ class Orchestrator(TaskJob, FinalReview):
 
     def _notices(self) -> None:
         run = self.run
-        if self.db.agent("lead") is None:
+        if self.db.find_agent("lead") is None:
             return
         # The lead and the workers at work are told; reviewers are not, a review is not cut short.
         if (searched := self.gate.crossed()) is not None:
@@ -204,7 +204,7 @@ class Orchestrator(TaskJob, FinalReview):
     def _workers_at_work(self) -> list[str]:
         out = []
         for name in sorted(self.run.active):
-            row, task = self.db.agent(name), self.db.task(name)
+            row, task = self.db.agent(name), self.db.find_task(name)
             if row["role"] == "worker" and task is not None and task["status"] == "running":
                 out.append(name)
         return out
@@ -228,7 +228,9 @@ class Orchestrator(TaskJob, FinalReview):
     def _start_tasks(self) -> None:
         run = self.run
         # A worker waiting for its sub-team holds no slot: its sub-tasks need them.
-        working = [n for n in self.jobs if self.db.task(n) is not None and n not in self.waiting]
+        working = [
+            n for n in self.jobs if self.db.find_task(n) is not None and n not in self.waiting
+        ]
         # Tasks a previous process left in the middle go first.
         for t in self.db.tasks():
             if t["status"] in ("running", "reviewing") and t["id"] not in self.jobs:
@@ -255,7 +257,7 @@ class Orchestrator(TaskJob, FinalReview):
         for agent in self.db.waiting_mail():
             if agent in self.run.active or agent in self.jobs or f"answer:{agent}" in self.jobs:
                 continue
-            row = self.db.agent(agent)
+            row = self.db.find_agent(agent)
             if row is None:
                 continue
             if agent == "lead":
@@ -266,7 +268,7 @@ class Orchestrator(TaskJob, FinalReview):
 
     def _nudge_lead(self) -> bool:
         """Nothing is running and the lead is idle: tell it where things stand. False = give up."""
-        if self.db.get_meta("final_pending") or self.db.agent("lead") is None:
+        if self.db.get_meta("final_pending") or self.db.find_agent("lead") is None:
             return True
         self.stalls += 1
         if self.stalls > MAX_STALLS:

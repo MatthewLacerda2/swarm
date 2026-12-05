@@ -92,3 +92,14 @@ def test_task_limit(make_run):
     run, _ = make_run({}, max_tasks=2)
     ok, text = plan.apply(run, GOAL | {"tasks": [task("a"), task("b"), task("c")]})
     assert not ok and "the limit is 2" in text
+
+
+def test_cancel_takes_task_ids_only(make_run):
+    """`cancel` is whatever JSON the agent sent: an entry that is not an id is refused, and
+    the plan is unchanged, where it used to crash the planner's call (an unhashable id)."""
+    run, _ = make_run({})
+    assert plan.apply(run, GOAL | {"tasks": [task("a")]})[0]
+    for bad in (["a"], {"id": "a"}, 3):
+        ok, text = plan.apply(run, {"cancel": [bad]})
+        assert not ok and "`cancel` must be a list of task ids." in text
+    assert run.db.task("a")["status"] == "pending"

@@ -41,7 +41,7 @@ class CiOk(unittest.TestCase):
     def test_ci_ok_needs_every_other_job(self) -> None:
         self.assertIn(OK_JOB, self.jobs, "ci.yml has no `ok` job")
         needs = re.search(r"^    needs: \[(.*)\]$", self.jobs[OK_JOB], flags=re.MULTILINE)
-        self.assertIsNotNone(needs, "`CI ok` must list its needs as [a, b]")
+        assert needs is not None, "`CI ok` must list its needs as [a, b]"
         listed = {name.strip() for name in needs.group(1).split(",")}
         self.assertEqual(
             listed, set(self.jobs) - {OK_JOB}, "list every job under `CI ok`'s needs: in ci.yml"
@@ -50,6 +50,7 @@ class CiOk(unittest.TestCase):
     def test_the_ruleset_requires_ci_ok_by_its_name(self) -> None:
         # Renaming the job, or the context in the ruleset, unguards `main`.
         name = re.search(r"^    name: (.+)$", self.jobs[OK_JOB], flags=re.MULTILINE)
+        assert name is not None, "`CI ok` has no `name:`"
         rules = json.loads(RULESET.read_text(encoding="utf-8"))["rules"]
         contexts = [
             check["context"]
@@ -104,6 +105,7 @@ class CiOk(unittest.TestCase):
         # A push to `main` has no description to read; a draft checks nothing.
         block = self.jobs["regression"]
         condition = re.search(r"^    if: (.+)$", block, flags=re.MULTILINE)
+        assert condition is not None, "`regression` has no `if:`"
         self.assertIn("github.event_name == 'pull_request'", condition.group(1))
         self.assertIn("!github.event.pull_request.draft", condition.group(1))
 
@@ -130,7 +132,9 @@ class CiOk(unittest.TestCase):
         # `plan` runs the pull request's own Makefile and tools/regression.py
         # with the token; the step that runs its tests gets none.
         block = self.jobs["regression"]
-        grants = re.search(r"\n    permissions:\n((?:      .*\n)+)", block).group(1).split()
+        permissions = re.search(r"\n    permissions:\n((?:      .*\n)+)", block)
+        assert permissions is not None, "`regression` has no `permissions:`"
+        grants = permissions.group(1).split()
         self.assertEqual(set(grants[1::2]), {"read"}, grants)
         steps = block.split("\n      - ")
         # Any token, under any name: `github.token`, or a secret.
@@ -165,7 +169,9 @@ def steps(block: str) -> list[tuple[str, str | None]]:
         if run:
             command = run.group(2) if run.group(1).strip() in ("|", ">", ">-") else run.group(1)
             command = command.strip()
-        out.append(((name or uses).group(1).strip(), command))
+        label = name or uses
+        assert label is not None, f"a step with neither `name:` nor `uses:`: {step!r}"
+        out.append((label.group(1).strip(), command))
     return out
 
 
@@ -184,11 +190,10 @@ class EachJobRunsMakeTargets(unittest.TestCase):
                 if command is None or (job, name) in NOT_GATES:
                     continue
                 one = ONE_TARGET.fullmatch(command)
-                self.assertIsNotNone(
-                    one,
+                assert one is not None, (
                     f"{job} / {name} runs {command!r}: a gate step is one make target "
                     "(put the check in the Makefile), or, for a step that is not a gate, "
-                    "name it in NOT_GATES in tools/tests/test_ci_workflow.py",
+                    "name it in NOT_GATES in tools/tests/test_ci_workflow.py"
                 )
                 self.assertIn(one.group(1), self.targets, f"{job} runs a target the Makefile lacks")
                 found.append(one.group(1))
@@ -199,6 +204,7 @@ class EachJobRunsMakeTargets(unittest.TestCase):
 
     def test_make_check_runs_what_ci_runs(self) -> None:
         check = re.search(r"^check: (.+)$", MAKEFILE.read_text(), flags=re.MULTILINE)
+        assert check is not None, "the Makefile has no `check:` rule"
         self.assertEqual(set(check.group(1).split()), GATES)
 
     def test_every_step_named_as_not_a_gate_still_exists(self) -> None:
@@ -236,7 +242,7 @@ class EveryReadyPullRequestGetsARun(unittest.TestCase):
 
     def test_main_runs_every_night_off_the_hour(self) -> None:
         cron = re.search(r'^    - cron: "(\d+) (\d+) \* \* \*"$', self.triggers, flags=re.MULTILINE)
-        self.assertIsNotNone(cron, "ci.yml needs a nightly schedule")
+        assert cron is not None, "ci.yml needs a nightly schedule"
         self.assertNotEqual(cron.group(1), "0")
 
 

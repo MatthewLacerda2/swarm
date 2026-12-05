@@ -196,6 +196,7 @@ class Store(StoreSchema):
                     if len(res.examples) < 3:
                         res.examples.append(json.dumps(rec, ensure_ascii=False)[:300])
                     continue
+                assert isinstance(rec, dict)  # record_problem refuses anything else
                 key = self._key(collection, rec)
                 digest = self._digest(collection, rec)
                 stamped = rec | {
@@ -292,7 +293,7 @@ class Store(StoreSchema):
                     "you own; `lead` can change any. Ask with `send_message`."
                 )
             new: dict[int, dict] = {}
-            if action == "update" and not res.problems:
+            if new_values is not None and not res.problems:
                 # keys held by the records that stay as they are
                 taken = dict(self.keys[collection])
                 for r in hits:
@@ -335,7 +336,7 @@ class Store(StoreSchema):
                     "ids": sorted(gone),
                     "reason": reason,
                 }
-                if action == "update":
+                if new_values is not None:
                     entry["fields"] = sorted(new_values)
                 log.write(json.dumps(entry, ensure_ascii=False) + "\n")
             self.changes += 1

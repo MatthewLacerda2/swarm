@@ -37,12 +37,15 @@ tools-python:
 
 lint tools: tools-python
 
-# ruff (its rules are in pyproject.toml), then the house lint: file and test
-# length and marker comments (tools/house_lint.py says why). Seconds; the
-# pre-commit hook runs this and nothing else.
+# ruff, then ty, the type checker (the settings of both are in pyproject.toml),
+# then the house lint: file and test length, marker comments, and a reason on
+# every type-checker silence (tools/house_lint.py says why). All three read
+# every Python file git would commit. Seconds; the pre-commit hook runs this
+# and nothing else.
 lint:
 	$(UV_RUN) ruff check .
 	$(UV_RUN) ruff format --check .
+	$(UV_RUN) ty check
 	$(TOOLS_PYTHON) tools/house_lint.py .
 
 # The repository's own tools (tools/), tested with unittest, after the docs

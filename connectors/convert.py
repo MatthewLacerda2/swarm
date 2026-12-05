@@ -54,7 +54,7 @@ def unzip(archive: Path, member: str | None, dest: Path) -> None:
     subprocess.run(cmd, check=True)
 
 
-def csv(path: str, extra: str = "") -> str:
+def csv(path: str | Path, extra: str = "") -> str:
     return f"read_csv('{path}', delim=';', header=true, all_varchar=true, quote='\"'{extra})"
 
 

@@ -89,10 +89,10 @@ class FakeLLM:
             "output_tokens": self.output_tokens,
         }
         thinking = {"type": "thinking", "thinking": f"{agent} thinks", "signature": "sig"}
-        if isinstance(step, str):
-            content, stop = [thinking, {"type": "text", "text": step}], "end_turn"
-        else:
+        if isinstance(step, list):
             content, stop = [thinking, *step], "tool_use"
+        else:
+            content, stop = [thinking, {"type": "text", "text": step}], "end_turn"
         return llm.LLMResponse(
             content, stop, llm.usage_from_dict(usage, config.prices(model)), usage
         )
@@ -151,7 +151,7 @@ BRIEF = (
     "Only companies with a public website count."
 )
 VERIFY = "Open three stored records and check that each source page names the company."
-COLLECTIONS = {
+COLLECTIONS: dict[str, dict] = {
     "companies": {
         "description": "Companies that make the thing",
         "key": ["name"],

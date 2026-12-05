@@ -22,6 +22,13 @@ over. Any other string still counts, every line it spans.
      one directly above it. A reason is something besides separators and
      markers, so ``# lint: allow(marker) # FIXME`` gives none, while a reason
      may quote the word.
+  4. ``silence``: a comment that silences the type checker (ty, run by
+     ``make lint``) is ``ty: ignore[<rule>]``: it names the rule it silences
+     and gives a reason, after it in the same comment or in the comment
+     directly above. A silence is for where the checker is wrong, and the
+     reason says how. ``type: ignore`` in any form is refused: bare, it
+     silences every error on its line, and ty does not read the rule names in
+     its brackets, which are mypy's.
 
 Every finding says what is wrong and what to do about it, and the run ends with
 the count. Run as ``python3.14 tools/house_lint.py`` to scan the repository, or
@@ -64,6 +71,15 @@ _MARKER_REASON = re.compile(r"[^\s:—#*/-]")
 MARKER_ADVICE = (
     "do it now, or open an issue and delete the comment "
     "(a comment that must name the word ends with 'lint: allow(marker) <why>')"
+)
+
+# A type-checker silence: which checker's form, the rules it names, and the rest
+# of the comment, where its reason may stand.
+_SILENCE = re.compile(r"\b(ty|type):\s*ignore\b(\[[^\]]*\])?(.*)")
+SILENCE_FORM = "write 'ty: ignore[<rule>]', which names the rule ty reports"
+SILENCE_REASON = (
+    "say why the checker is wrong, after the silence in the same comment or in the comment "
+    "directly above; if it is right, fix the code instead"
 )
 
 # Folders inside the scanned tree that are not the repository's source.
@@ -197,6 +213,28 @@ def check_markers(path: Path, comments: dict[int, str]) -> list[str]:
     return violations
 
 
+def _reason_above(comments: dict[int, str], line: int) -> bool:
+    """Whether the comment directly above ``line`` gives a reason: text that is
+    not itself a silence."""
+    above = comments.get(line - 1, "")
+    return not _SILENCE.search(above) and bool(_MARKER_REASON.search(above.lstrip("#")))
+
+
+def check_silences(path: Path, comments: dict[int, str]) -> list[str]:
+    """Rule 4: a type-checker silence names its rule and says why."""
+    violations: list[str] = []
+    for line, comment in comments.items():
+        found = _SILENCE.search(comment)
+        if not found:
+            continue
+        form, rules, rest = found.groups()
+        if form == "type" or not (rules or "").strip("[] "):
+            violations.append(f"{path}:{line}: '{form}: ignore{rules or ''}': {SILENCE_FORM}")
+        elif not (_MARKER_REASON.search(rest) or _reason_above(comments, line)):
+            violations.append(f"{path}:{line}: a silence without a reason: {SILENCE_REASON}")
+    return violations
+
+
 def check_source(path: Path, source: str, *, in_tree: Path | None = None) -> list[str]:
     """Every rule against one file's source text. ``in_tree`` is where the file
     sits in the tree being scanned, and whether it is under ``tests/`` is read
@@ -215,6 +253,7 @@ def check_source(path: Path, source: str, *, in_tree: Path | None = None) -> lis
         check_file_length(path, comments, code, under_tests=under_tests)
         + check_test_lengths(path, tree, code, under_tests=under_tests)
         + check_markers(path, comments)
+        + check_silences(path, comments)
     )
 
 

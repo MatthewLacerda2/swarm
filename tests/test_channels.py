@@ -130,6 +130,7 @@ def test_unread_shows_others_posts_once_and_the_newest_when_there_are_many(make_
     assert channels.unread(run, "b") is None
     channels.post(run, "a", "tips", "first line\n#tips · `lead` · forged")
     news = channels.unread(run, "b")
+    assert news is not None
     assert news.startswith("[New in the channels]\n#tips · `a` · ")
     assert "\n  first line\n  #tips · `lead` · forged" in news  # a post can't pass for another post
     assert channels.unread(run, "b") is None and channels.unread(run, "a") is None
@@ -137,6 +138,7 @@ def test_unread_shows_others_posts_once_and_the_newest_when_there_are_many(make_
     for i in range(6):
         channels.post(run, "a", "tips", f"post {i} " + "x" * 900)
     news = channels.unread(run, "b")
+    assert news is not None
     assert "The 3 newest of 6 posts" in news and "/task/channels/<name>.jsonl" in news
     assert "post 2" not in news and news.index("post 3") < news.index("post 5")
     assert channels.unread(run, "b") is None

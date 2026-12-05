@@ -110,18 +110,18 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
     limit = (
         cfg.plan_max_calls if role == "planner" else cfg.max_calls
     )  # for this assignment; a hard stop
-    seq = db.one("SELECT COUNT(*) AS n FROM commands WHERE agent = ?", (agent,))["n"]
+    seq = db.value("SELECT COUNT(*) FROM commands WHERE agent = ?", (agent,))
     while True:
         if est >= cfg.compaction_trigger:
             messages, est = await _compact(run, agent, messages, est)
             if messages is None:
                 return Outcome("failed", reason="context")
-            note: dict = {
+            compacted: dict = {
                 "role": "user",
                 "content": [_text_block(prompts.compacted_note(agent, role))],
             }
-            messages.append(note)
-            db.add_message(agent, "user", note["content"])
+            messages.append(compacted)
+            db.add_message(agent, "user", compacted["content"])
         if est > cfg.refuse_above:
             db.event(agent, "stopped", {"reason": "context", "estimate": est})
             return Outcome("failed", reason="context")
@@ -150,7 +150,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
 
         tool_uses = [b for b in resp.content if b.get("type") == "tool_use"]
         if not tool_uses:
-            note = None
+            note: str | None = None
             if resp.stop_reason == "max_tokens" and cut_off < 2:
                 # All thinking, no action: say so instead of ending the turn silently.
                 cut_off += 1

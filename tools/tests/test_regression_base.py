@@ -143,6 +143,7 @@ class Interrupted(unittest.TestCase):
         ):
             regression_runners.call([sys.executable, "-c", STARTS, self.pidfile], Path.cwd(), {})
         proc = started[0]
+        assert proc.stdout is not None
         self.addCleanup(proc.stdout.close)
         try:
             proc.wait(timeout=5)

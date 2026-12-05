@@ -194,7 +194,7 @@ class Plan(ScratchRepository):
             ],
         }
 
-        def gh(path: str) -> dict:
+        def gh(path: str) -> dict | list:
             if path not in answers:
                 raise LookupError(f"{path}: Not Found (HTTP 404)")
             return answers[path]
