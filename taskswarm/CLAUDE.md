@@ -75,7 +75,9 @@ the project is developed is in the `CLAUDE.md` at the root.
   port leads to the run's gate (`searches.py`), not to SearXNG, so every search counts
   however it is made and none goes around the count. A run has `max_searches` (100) for
   everyone; the same schedule of notices applies, and past the limit a search is
-  refused. Fetching a known address is not a search. A search the engines behind
+  refused and not counted. The run's README lists the first refusals
+  (`searches.REFUSALS_LOGGED`) and counts them all, so an agent asking past the limit
+  leaves a bounded mark in the run. Fetching a known address is not a search. A search the engines behind
   SearXNG refused to answer is not counted, and the agent is told it says nothing about
   what exists: one run read blocked engines as "nothing published" (seen in a real run).
 - **The store is corrected in the store.** A wrong record is updated or deleted
@@ -95,8 +97,28 @@ the project is developed is in the `CLAUDE.md` at the root.
   record most likely to be wrong, so it is the one that must be traceable. Changing or
   deleting an input leaves the derived record where it is and tells whoever can change
   it; the store never deletes on its own.
+- **A record read on the web keeps a copy of what was read** (`copies.py`). The writer
+  saves the page in its folder and gives `copy` and `copy_at`, a piece of it found
+  there exactly once. The orchestrator reads the file through `safeio`, keeps the bytes
+  it checked in `store/copies/` under their SHA-256 and stamps the record (`_copy`), so
+  a reviewer and the user can open what a value was read from. The copy goes when its
+  last record does. It shows what the agent saved, not what the address served. A copy
+  and a run's copies have limits (`copy_max_mb`, `copies_max_mb`), told to agents.
+- **What looks like personal data is flagged, never refused** (`personal.py`): a CPF,
+  an e-mail address or a phone number in a record. Whoever can change the record is
+  told, keeps it only if the task needs it and says why; a task's reviewer is shown
+  what its worker kept, and the run's README counts every record kept. No value is repeated in a message, an
+  event or a log. A match is not proof: a company's own phone number matches, and
+  about 1 in 100 other 11-digit numbers passes a CPF's check digits (a FISTEL number
+  has a CPF's length), so a gate that refused would empty whole tables.
 - **A plan the user gives passes the same gates as one an agent sets** (`plan.give`),
   and no planner is called for it.
+- **A data library that fails its check warns and never stops a run** (`library.warning`):
+  the library is the user's, and a table described by half is still data. What is held
+  to the check is what the tool writes: a card drafted from a table's files
+  (`library_draft.py`) carries a placeholder the check refuses in every field a person
+  must give or confirm, the period it found included, and is written only where the
+  check reads it.
 - **A channel post is a tip: it wakes nobody and changes no task.** Posts ride along
   with something an agent is given anyway (a command's result, the text that woke
   it). Anything that needs an answer or changes a task goes by `send_message`.

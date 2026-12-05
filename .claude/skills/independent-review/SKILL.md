@@ -186,7 +186,11 @@ be wrong, so every finding is checked against the code first. Then:
 4. When the fixes rework a gate, what agents are told, or the logic substantially, one
    more reviewer reads the new diff. Otherwise one round is the review. When two rounds
    have each found a hole in the same mechanism, the third replaces the mechanism
-   rather than patching it again.
+   rather than patching it again. A new defect is most often in the code an answer
+   added, so the next reviewer is given only the answer's commits (the template's first
+   line names them, and how to read them), and the relay that precedes it says so: the
+   coder keeps the answer in commits of its own, pushes and stops there, and the record
+   and ready wait for the last round. The record then lists every round.
 
 Then the pull request carries on along `ci-merge` to merged. The review runs alongside
 the gates and CI; it never replaces them.
