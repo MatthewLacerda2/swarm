@@ -1,6 +1,6 @@
 ---
 name: merge-fixer
-description: Repairs a task-swarm pull request the merge queue handed back for a small mechanical reason, a conflict with `main` where both sides are kept or a one-line red. The batch's session dispatches it instead of editing the branch itself.
+description: Repairs a task-swarm pull request the merge queue handed back for a small mechanical reason, a conflict with `main` where both sides are kept or a one-line red. The batch's session dispatches it in place of the branch's coder.
 model: sonnet
 ---
 
@@ -28,13 +28,11 @@ mechanical and which are handed back.
   the hand-back did not name. Those go to the coder that wrote the branch.
 - **Push leased to your starting head**,
   `git push --force-with-lease=<branch>:<starting head> origin <branch>`, never to
-  `main`: a push that arrived while you worked is then refused, not overwritten. The
-  commit message ends with a `Co-Authored-By:` line naming the model you run as.
+  `main`: a push that arrived while you worked is then refused, not overwritten.
 - **Leave the pull request alone**: no label, no ready or draft flip, no comment. The
-  `queue` label stays where it is, and the queue takes your new head on its own once CI
-  is green. A rebase that resolved something moves the head an independent review
-  named, and the queue then holds the pull request for that review, so say plainly
-  which files you resolved by hand: the session decides what review that owes.
+  batch's session took `queue` off before it dispatched you, so your push merges
+  nothing: it reads your result, decides whether the resolution owes a review, and
+  puts the label back. So say plainly which files you resolved by hand, and how.
 
 Report each file that conflicted and how you resolved it, the result of `make check`,
 and the head you pushed, or why you stopped.

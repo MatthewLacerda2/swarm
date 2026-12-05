@@ -51,8 +51,11 @@ The paths each trigger covers are listed once, in `tools/review_triggers.py`: th
 queue reads it to hold a triggered pull request until its review record exists, and
 `make tools` fails while a path named above is missing from it. A file split into
 several adds its new paths to the trigger of the file it came from, there and here, so
-what the review guarded stays guarded. Ask it about a branch with
-`git diff --name-only origin/main...HEAD | python3.14 -m tools.review_triggers`.
+what the review guarded stays guarded. Ask it about the branch checked out with
+`python3.14 -m tools.review_triggers`, after a `git fetch origin main` (another commit:
+add it, as in `git fetch origin pull/<n>/head` then `FETCH_HEAD`): it names the
+triggers hit and the review's level. For paths not written yet, an issue's plan,
+`--paths <path>...` answers by path alone.
 
 The list is the floor, not the whole of it. Code moved between files in a small diff,
 or a gate that starts reading a file not listed, is for the session that labels the
@@ -63,22 +66,22 @@ already merged (*Catching up on a merged pull request*, below).
 
 ## Dispatch
 
-- **A fresh agent**: the Agent tool with `subagent_type: "reviewer"`. Its definition
-  (`.claude/agents/reviewer.md`) holds the model (Opus, unless the user says
-  otherwise), its own detached worktree, and that the editing tools are taken from it. **Never `"fork"`**:
-  a fork inherits the coder's whole context, and with it the bias this skill exists to
-  avoid. In a session older than the definition, dispatch `general-purpose` with
+- **The `reviewer` agent**: the Agent tool with `subagent_type: "reviewer"`
+  (`.claude/agents/reviewer.md`). **Never `"fork"`**: a fork inherits the coder's whole
+  context, and with it the bias this skill exists to avoid. Its definition holds what
+  every review shares, so the prompt does not repeat it: it has no tool that edits or
+  writes a file, it works in a detached worktree of its own and may run a gate there,
+  it probes in the scratchpad, it never calls the real API, and it writes nothing to
+  GitHub. It still has a shell, so all but the first are its instructions, not a lock.
+  In a session older than the definition, dispatch `general-purpose` with
   `model: "opus"` and `isolation: "worktree"`, and point it at that file: without its
   own worktree it would check the pull request out in the checkout everyone shares.
 - **Its description names the pull request** (`Independent review of PR #<n>`), so
   `make claude-usage` can tie the review's tokens to it.
-- **Read-only.** It may read the pull request, the repository and the issue, and run
-  read-only commands. It makes no edits, commits, pushes, pull request comments or
-  issue comments. It checks the pull request out in its own worktree and may run a gate
-  there. It never calls the real API: no `task-swarm run`, no `task-swarm resume`, no
-  `make live-check`. The `code-review` skill fetches the pull request into a local
-  `pr<n>` branch, which every worktree of the clone shares; the reviewer deletes that
-  ref before it finishes, so the clone gains nothing.
+- **Its level is the trigger tool's** (`level:` in its answer), and `high` when it
+  names none (no trigger hit, or a merged pull request, which it cannot judge): pass it
+  as the Agent tool's `effort` and as the `code-review` level in the prompt. The model
+  stays Opus, unless the user says otherwise: this read is the only one the code gets.
 - **The prompt carries only what an outsider would get:** the pull request number, the
   issue it closes, the steering for the pull request's nature, and the template below.
   **Not** a summary of the change, the coder's rationale, what was already checked,
@@ -99,19 +102,11 @@ It closes issue #<i>: read it with `gh issue view <i>`; it is what the PR is
 meant to deliver. <Or: "It closes no issue; its description says what it is
 for.">
 
-Run the `code-review` skill on the PR at `high`, without `--comment` and
-without `--fix`. You are read-only: no edits, commits, pushes, PR comments or
-issue comments. You may run read-only commands, and the gates in your own
-worktree. Never run anything that calls the real Anthropic API
-(`task-swarm run`, `task-swarm resume`, `make live-check`).
+Run the `code-review` skill on the PR at `<level>`, without `--comment` and
+without `--fix`.
 
 Look especially for: <the steering list for each trigger the PR hits, pasted
 whole>.
-
-Answer with one entry per finding: file:line, the defect in one sentence, a
-concrete failure scenario (inputs or state -> wrong result or crash), and
-whether it must be fixed before merge. Verify each one against the code before
-reporting it. An empty list is a valid answer.
 ```
 
 ### Steering, by trigger

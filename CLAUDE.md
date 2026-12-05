@@ -138,13 +138,17 @@ any rule in this file, with a reason that still holds.
   version isn't the densest, leave it clear.
 - **Cut what doesn't justify itself.** Say so when something isn't earning its place.
   Removing it, or folding it into something else, is the best outcome.
-- **Take the initiative.** A change that is a clear win with no downside is made, not
-  proposed. The exception is changing a decision: what agents are told (the system
-  prompt, a tool's description, a message), what a gate refuses, the format of the
-  store or of a run folder, what the sandbox allows, a default in `RunConfig`, a rule
-  in this file. Those are proposed, and the user decides. Making a description true or
-  complete (a README, a comment, a docstring, a skill, this file) is never the
-  exception, and neither is adding the check for a rule already written down.
+- **Take the initiative.** Claude proposes freely anything that makes the tool or its
+  development better, a rule here included. **It waits for the user only when** a
+  change goes against this file or changes a **decision** (what agents are told: the
+  system prompt, a tool's description, a message; what a gate refuses; the format of
+  the store or of a run folder, and how the folder of a finished run is read; what the
+  sandbox allows; a default in `RunConfig`; a rule in this file), or when several
+  options are valid, none clearly wins, and the choice is costly to undo.
+  **Everything else Claude decides**, taste included: it names the choice and why in
+  the pull request and goes on, and the user overrules what they want to. Making a
+  description true or complete (a README, a comment, a docstring, a skill, this file)
+  is never a decision, and neither is adding the check for a rule already written down.
 - **Nothing that spends the user's money is done on initiative.** A run against the
   real API (`task-swarm run`, `task-swarm resume`, `make live-check`) is asked first,
   every time. No test calls it.
@@ -166,12 +170,14 @@ where the work is described, so nobody finds out at the end. A decision that is 
 user's is not an item there: it is a stage label (below). An item never holds the
 work: the coder carries it into the pull request and carries on.
 
-**File an issue only on a signal**: it has bitten or will bite, or leaving it costs
-more than fixing it. A small finding is folded into the task at hand, one with no
-signal is dropped, and any other is filed right away. **A change that needs the
-user's approval is never folded in**: one that changes a decision (*Take the
-initiative*), or that changes how the folder of a finished run is read. A bug or a
-documentation fix never needs that approval.
+**File only a problem someone hit**: the work, a test or a run ran into it (a wrong
+result, something the work needed), or Claude can name the input that reaches it as a
+crash, data loss, money spent unasked or a way out of the sandbox. Anything less (an
+edge nobody reaches, a test that could be stronger, a nit) is never an issue: a line
+in the pull request, or dropped. A finding in the way is folded into the task at
+hand; one that passes is filed right away, not saved for the end. **A change that
+waits for the user is never folded in** (*Take the initiative* says which); a bug or
+a documentation fix never waits.
 
 **Labels** (`make labels` creates them):
 
@@ -183,11 +189,21 @@ documentation fix never needs that approval.
   tool can do), `documentation`.
 - **Size** (at most one, beside the type): `refactor`, a big change. It sends the
   pull request to the independent review.
+- **Coder** (at most one, beside the type): `sonnet` sends a clear issue to a Sonnet
+  coder. `issue-batch` (*Which coder*) has the test; in doubt, no label.
 - **Stage** (at most one): `planning` and `human`. Both mean do not start, and they
   are the only thing that does: an issue with neither can be started the moment it
   exists. Claude settles a design by stating the decisions with a recommendation
   each; the user answers, and the answers go into the issue. `human` is for what an
   agent cannot finish alone.
+- **The box**: what waits for the user (*Take the initiative*), met while they are
+  away, is one comment in the open issue `Decisions for the user [YYYY-MM-DD]` (the
+  day it opened; labelled `human`; first line `questions for the user, not work; never
+  started.`), never a body edit and never a `planning` issue per question:
+  `- [ ] <the question, in one sentence>`, then what shows it, where it was found, and
+  Claude's recommendation. No box open: open one. Whoever reads an answer carries it
+  out, says so under it, and closes the box once all are answered. It is never a place
+  to ask an opinion.
 - **`agent`**: on every issue Claude files without being asked.
 
 **Priority: `infrastructure`, `architecture`, `fix`, `foundation`, `feat`;
@@ -203,8 +219,9 @@ sub-issues that all land in one file are one branch.
 assign the user and tell them.
 
 **Three skills hold the steps**: `issue-batch`, `ci-merge` and `independent-review`.
-The agents in `.claude/agents/` (`coder`, `reviewer`, `merge-fixer`) hold who does
-them and on which model. This file holds the rules and the reasons. Where they
+The agents in `.claude/agents/` (`coder`, with `coder-sonnet` on Sonnet, `reviewer`,
+`merge-fixer`) hold who does them, on which model, and each role's standing rules, so
+a brief carries only what one branch adds. This file holds the rules and the reasons. Where they
 disagree, this file is right and the skill or the agent is fixed in the change that
 finds it.
 
@@ -219,7 +236,9 @@ finds it.
 - **Every pull request is assigned to the user.**
 - **When to merge depends on how the work started.** In a batch (`issue-batch`),
   starting the batch is the approval. In a conversation, the pull request stays open
-  while the user is still adding to it, and merges on their word. Either way, once
+  while the user is still adding to it, and merges on their word. A pull request that
+  only updates dependencies is approved once CI is green, with no asking, unless it
+  changes the `anthropic` version: that one waits for a live check. Either way, once
   approved it is labelled `queue` and the merge queue (`make queue`, `ci-merge`)
   merges it when CI is green.
 - **"Do" an issue means the whole chain**, with no asking between steps: assign the
@@ -231,9 +250,10 @@ finds it.
   schedule and the money, what agents are told, CI and the gates, a refactor. The
   `independent-review` skill keeps the reviewer unbiased.
 - **Decisions are written down, never waited on.** A call the issue left open is
-  yours when a rule here, the code's own conventions or earlier decisions point the
-  way: take it and record it, with its reason, in the pull request. One with nothing
-  behind it goes to the user, and the pull request stays a draft that names it.
+  yours unless *Take the initiative* keeps it for the user (then the pull request is a
+  draft that names it, and with the user away it goes in the box): follow what points
+  the way (a rule here, the code's own conventions, earlier decisions) and record it,
+  with its reason, in the pull request.
 
 ## Working agreement
 
