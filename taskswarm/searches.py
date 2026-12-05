@@ -13,8 +13,11 @@ the same, and nothing inside a sandbox reaches SearXNG around the gate.
 Every search passed on is logged in the run's events as its answer comes back: a `search`
 that was answered, or a `search_unanswered` with why (the engines that refused, the
 service's HTTP error, or that it could not be reached), with the page when it is not the
-first. So the run's README can tell "searched and found nothing" from "the engines were
-blocked".
+first. A search refused at the limit never reaches SearXNG and is not counted, but is
+logged too, as a `search_refused`. So the run's README can tell "searched and found
+nothing" from "the engines were blocked", and shows what the team wanted to look up and
+could not. None of these events names the agent: every sandbox reaches the gate through
+the same port, so the gate cannot tell who asked.
 
 The count lives in the run's database, so it survives a resume.
 """
@@ -148,15 +151,16 @@ class SearchGate:
             return 200, json.dumps({"used": self.used, "limit": self.limit}).encode(), JSON
         if url.path != "/search":
             return 404, _error("only /search and /count exist here"), JSON
-        used = self.used
-        if self.limit and used >= self.limit:
-            return 429, _error(f"the run's {self.limit} web searches are used up"), JSON
-        # Counted before it is sent, so searches made at the same moment can't pass the limit together.
-        self.db.set_meta("searches", used + 1)
         asked = parse_qs(url.query)
         logged: dict[str, str] = {"q": " ".join(asked.get("q", []))[:300]}
         if (page := asked.get("pageno", ["1"])[0]) != "1":  # a further page of the same query
             logged["page"] = page[:10]
+        used = self.used
+        if self.limit and used >= self.limit:
+            self.db.event(None, "search_refused", logged)  # what the team wanted and couldn't
+            return 429, _error(f"the run's {self.limit} web searches are used up"), JSON
+        # Counted before it is sent, so searches made at the same moment can't pass the limit together.
+        self.db.set_meta("searches", used + 1)
         why: str | None
         try:
             status, body, kind = await asyncio.to_thread(_fetch, url.query)

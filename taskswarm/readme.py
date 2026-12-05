@@ -200,17 +200,20 @@ def _one_line(text: str) -> str:
 
 
 def _searches(run: Run) -> str:
-    """Every web search the gate logged, and which ones were not answered: so "searched and
-    found nothing", "never searched" and "the engines were blocked" read differently. The
-    same search not answered several times in a row (an agent retrying blocked engines) is
-    one line."""
+    """Every web search the gate logged, which ones were not answered and which were refused
+    at the run's limit: so "searched and found nothing", "never searched", "the engines were
+    blocked" and "wanted to and could not" read differently. The same search not answered or
+    refused several times in a row (an agent retrying) is one line. A run saved before
+    refusals were logged (December 2026) has none, and its section claims none: the count of
+    refused searches is given only when there is one."""
     rows = run.db.all(
-        "SELECT kind, detail FROM events WHERE kind IN ('search', 'search_unanswered') ORDER BY id"
+        "SELECT kind, detail FROM events"
+        " WHERE kind IN ('search', 'search_unanswered', 'search_refused') ORDER BY id"
     )
     if not rows:
         return "## Web searches\n\nNo web search was logged."
     lines: list[tuple[str, int]] = []  # (the line, how many times in a row)
-    unanswered = 0
+    unanswered = refused = 0
     for r in rows:
         d = json.loads(r["detail"])
         q = _one_line(d["q"]).replace("`", "'")  # a code span can't break
@@ -220,7 +223,10 @@ def _searches(run: Run) -> str:
         if r["kind"] == "search_unanswered":
             unanswered += 1
             text += f": **not answered**, {_one_line(d['why'])}"
-        if lines and r["kind"] == "search_unanswered" and lines[-1][0] == text:
+        elif r["kind"] == "search_refused":
+            refused += 1
+            text += ": **refused**, the run's searches were used up"
+        if lines and r["kind"] != "search" and lines[-1][0] == text:
             lines[-1] = (text, lines[-1][1] + 1)
         else:
             lines.append((text, 1))
@@ -232,11 +238,14 @@ def _searches(run: Run) -> str:
         f"{n}. {text}" + (f" ({times} times in a row)" if times > 1 else "")
         for n, (text, times) in enumerate(lines, 1)
     )
+    answered = len(rows) - unanswered - refused
+    totals = f"{answered} answered, {counted}; {unanswered} not answered and not counted"
+    if refused:
+        totals += f"; {refused} refused because the run's limit was reached, and not counted"
     return (
-        "## Web searches\n\nIn the order their answers came back, from the `search` and "
-        f"`search_unanswered` events in `run.db`. {len(rows) - unanswered} answered, {counted}; "
-        f"{unanswered} not answered and not counted. A search not answered says nothing about "
-        "what is published.\n\n" + listed
+        "## Web searches\n\nIn the order their answers came back, from the `search`, "
+        "`search_unanswered` and `search_refused` events in `run.db`. "
+        f"{totals}. A search not answered says nothing about what is published.\n\n" + listed
     )
 
 

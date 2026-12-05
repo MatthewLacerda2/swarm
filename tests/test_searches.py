@@ -81,6 +81,13 @@ async def test_gate_counts_passes_on_and_refuses(make_run, searxng, monkeypatch)
             and headers["X-Searches-Used"] == "3"
         )
         assert len(searxng) == 3  # never reached SearXNG
+        # refused, not counted, and logged with what was asked: a further page too
+        assert (await get(gate, "/search?q=one+more&pageno=2&format=json"))[0] == 429
+        refused = run.db.all("SELECT agent, detail FROM events WHERE kind = 'search_refused'")
+        assert [(e["agent"], json.loads(e["detail"])) for e in refused] == [
+            (None, {"q": "one more"}),
+            (None, {"q": "one more", "page": "2"}),
+        ]
         # asking for the count is free, and nothing else is served
         assert (await get(gate, "/count"))[1] == {"used": 3, "limit": 3}
         assert (await get(gate, "/"))[0] == 404 and (await get(gate, "/search?q=x", "POST"))[
@@ -211,32 +218,57 @@ async def test_a_run_is_told_as_its_searches_run_out_and_then_refused(make_run, 
     assert "Web searches 5 of 5" in status.render("t")
 
 
-async def test_the_readme_lists_the_searches_and_marks_the_unanswered(make_run, searxng):
+async def test_the_readme_lists_the_searches_and_marks_the_unanswered_and_refused(
+    make_run, searxng
+):
     searched = (
         "search 'maker 1'; search --page 2 'maker 1'; search 'blocked maker'; "
-        "search 'blocked maker'; search 'the `tick` maker'; sleep 0.5"
+        "search 'blocked maker'; search 'the `tick` maker'; "
+        "search 'one more'; search 'one more'; search 'last one'; sleep 0.5"
     )
     run, _ = make_run(
         {
             "lead": lead_script(GOAL | {"collections": COLLECTIONS, "tasks": [task("find")]}),
             "find": [[bash(searched)], [call("report", summary="Looked.", how="Searched.")]],
         },
-        max_searches=5,
+        max_searches=3,
     )
     assert "No web search was logged." in readme.render(run)  # before anyone searched
     assert await orchestrator.execute(run) == "done"
 
     told = (run.cfg.run_dir / "README.md").read_text()
     assert (
-        "## Web searches\n\nIn the order their answers came back, from the `search` and "
-        "`search_unanswered` events in `run.db`. 3 answered, counted against the run's limit "
-        "of 5; 2 not answered and not counted." in told
+        "## Web searches\n\nIn the order their answers came back, from the `search`, "
+        "`search_unanswered` and `search_refused` events in `run.db`. 3 answered, counted "
+        "against the run's limit of 3; 2 not answered and not counted; 3 refused because the "
+        "run's limit was reached, and not counted." in told
     )
     assert (
         "1. `maker 1`\n"
         "2. `maker 1`, page 2\n"
         "3. `blocked maker`: **not answered**, the engines did not answer "
         "(google cse: too many requests) (2 times in a row)\n"
-        "4. `the 'tick' maker`\n" in told
+        "4. `the 'tick' maker`\n"
+        "5. `one more`: **refused**, the run's searches were used up (2 times in a row)\n"
+        "6. `last one`: **refused**, the run's searches were used up\n" in told
     )
-    assert run.db.get_meta("searches") == 3
+    assert run.db.get_meta("searches") == 3 and len(searxng) == 5  # refused never reach it
+
+
+async def test_a_run_saved_before_refusals_were_logged_reads_as_before(make_run):
+    """A run folder from before `search_refused` was logged: it reached its limit, so some
+    searches may have been refused, but none was logged and the README claims none."""
+    run, _ = make_run({}, max_searches=2)
+    run.db.event(None, "search", {"q": "maker 1"})
+    run.db.event(None, "search_unanswered", {"q": "maker 2", "why": "the engines did not answer"})
+    run.db.event(None, "search", {"q": "maker 3"})
+    run.db.set_meta("searches", 2)
+    told = readme.render(run)
+    section = told[told.index("## Web searches") :]
+    assert (
+        "2 answered, counted against the run's limit of 2; 1 not answered and not counted. "
+        "A search not answered says nothing about what is published.\n\n"
+        "1. `maker 1`\n2. `maker 2`: **not answered**, the engines did not answer\n3. `maker 3`"
+        in section
+    )
+    assert "refused because" not in section and "**refused**" not in section
