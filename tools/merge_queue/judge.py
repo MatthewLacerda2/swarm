@@ -12,7 +12,11 @@ hand-back names the first thing to do:
 5. **CI passed on the head** (`checks.head`), and its `regression` verdict
    answers for what the merge closes now (`owed.py`): one that does not is
    re-run, and waited on like any pending check;
-6. **`main` is not red**, or the branch carries the fix (`main_gate.py`).
+6. **the live check** (`live.py`): a pull request that changes the `anthropic`
+   SDK's version in `uv.lock` has a `Live check` record for its head. It comes
+   after CI because it costs money and a person: it is asked for only on the
+   head that would otherwise merge;
+7. **`main` is not red**, or the branch carries the fix (`main_gate.py`).
 
 It decides and says nothing: the queue speaks. The one thing it does is ask
 GitHub to re-run a stale `regression` job, which a dry run only says it would.
@@ -23,7 +27,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from tools import regression_owed, review_triggers
-from tools.merge_queue import checks, closing, github, owed, repo, review, talk
+from tools.merge_queue import checks, closing, github, live, owed, repo, review, talk
 from tools.merge_queue.main_gate import MainGate
 
 DRAFT, HANDED, CONFLICT, PENDING, HELD, GREEN = (
@@ -41,6 +45,7 @@ class Judge:
         self.hub, self.clone, self.gate = hub, clone, gate
         self.labels: dict[int, list[str]] = {}  # the pull request's and its issues'
         self.reviewed: set[str] = set()  # heads whose review record was found
+        self.checked: set[str] = set()  # heads that owe no live check, or have its record
         self.commits: dict[str, list[str]] = {}  # each head's commit messages
         self.readings: dict[int, str] = {}  # what each closes, as `regression` reads it
         self.said: dict[int, str | None] = {}  # what each settled `regression` run recorded
@@ -103,6 +108,26 @@ class Judge:
             self.reviewed.add(head)
             return []
         return [*why, *(f"trigger: {hit}" for hit in hits)]
+
+    def live_check(self, pull: dict) -> list[str]:
+        """Why its live check is owed; empty when the SDK did not move or a
+        person's `Live check` record covers the head."""
+        head = pull["head"]
+        if head in self.checked:
+            return []
+        moved = None
+        if live.LOCK in self.clone.changed(head):
+            base = self.clone.base(head)
+            moved = live.change(self.clone.file(base, live.LOCK), self.clone.file(head, live.LOCK))
+        if moved is not None:
+            named = live.records(self.hub.comments(pull["number"]))
+            ok, why = live.verdict(
+                moved, named, pull["number"], head, lambda sha: self.clone.covers(sha, head)
+            )
+            if not ok:
+                return why
+        self.checked.add(head)
+        return []
 
     def regression_verdict(
         self, pull: dict, runs: list[dict], red: bool
@@ -173,5 +198,8 @@ class Judge:
             return HANDED, result.lines
         if result.state == checks.PENDING:
             return PENDING, result.lines
+        owed_run = self.live_check(pull)
+        if owed_run:
+            return HANDED, owed_run
         held = self.gate.holds(pull["head"], runs)
         return (HELD, held) if held else (GREEN, result.lines)

@@ -32,18 +32,26 @@ that no longer covers the code.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 
-# The first line of the comment the `independent-review` skill posts: the
-# heading, alone or with a short note in parentheses (`(second round)`).
-HEADING = re.compile(
-    r"^[#*_\s]*independent review(?:\s*\([^()\n]{1,60}\))?[#*_\s.:]*$", re.IGNORECASE
-)
-# The line under that heading naming the commit it vouches for, alone (bold
-# or code marks allowed), as a full SHA: a short one names no head.
-REVIEWED_HEAD = re.compile(
-    r"^[*_`\s]*reviewed head[*_`\s]*:[*_`\s]*([0-9a-f]{40})[*_`\s.]*$", re.IGNORECASE
-)
+
+def heading(title: str) -> re.Pattern[str]:
+    """A record's first line: the title as a heading, alone or with a short
+    note in parentheses (`(second round)`)."""
+    return re.compile(rf"^[#*_\s]*{title}(?:\s*\([^()\n]{{1,60}}\))?[#*_\s.:]*$", re.IGNORECASE)
+
+
+def head_line(label: str) -> re.Pattern[str]:
+    """The line under a record's heading naming the commit it vouches for,
+    alone (bold or code marks allowed), as a full SHA: a short one names no head."""
+    return re.compile(
+        rf"^[*_`\s]*{label}[*_`\s]*:[*_`\s]*([0-9a-f]{{40}})[*_`\s.]*$", re.IGNORECASE
+    )
+
+
+# The first line of the comment the `independent-review` skill posts, and the next.
+HEADING = heading("independent review")
+REVIEWED_HEAD = head_line("reviewed head")
 
 MISSING = (
     "it hits an `independent-review` trigger and has no `Independent review` comment"
@@ -52,36 +60,49 @@ MISSING = (
 )
 
 
-def records(comments: list[tuple[str, str]], coders: Collection[str]) -> list[str]:
+def named(bodies: Iterable[str], title: re.Pattern[str], line: re.Pattern[str]) -> list[str]:
+    """The heads the records among `bodies` name, oldest first: a body whose
+    first line matches `title`, its next line `line`. A record whose next line
+    does not match names `""`, which is no head."""
+    heads = []
+    for body in bodies:
+        lines = [text for text in body.splitlines() if text.strip()] + ["", ""]
+        if title.match(lines[0]):
+            found = line.match(lines[1])
+            heads.append(found.group(1).lower() if found else "")
+    return heads
+
+
+def records(comments: Iterable[tuple[str, ...]], coders: Collection[str]) -> list[str]:
     """The heads the coders' `Independent review` records name, oldest first.
 
-    `comments` are `(login, body)` pairs; `coders` the pull request's author
-    and assignees. A record whose next line is not `Reviewed head: <sha>`
-    names `""`, which is no head.
+    `comments` are `(login, body, ...)` tuples; `coders` the pull request's
+    author and assignees.
     """
-    named = []
-    for login, body in comments:
-        lines = [line for line in body.splitlines() if line.strip()] + ["", ""]
-        if login in coders and HEADING.match(lines[0]):
-            found = REVIEWED_HEAD.match(lines[1])
-            named.append(found.group(1).lower() if found else "")
-    return named
+    return named((body for login, body, *_ in comments if login in coders), HEADING, REVIEWED_HEAD)
+
+
+def covered(heads: list[str], head: str, covers: Callable[[str], bool]) -> tuple[bool, str]:
+    """Whether the records naming `heads` cover `head`; when not, the newest
+    head one names (`""` when none does).
+
+    `covers(sha)` says whether `head` is `sha`'s change replayed onto `head`'s
+    base, and nothing else (a rebase that resolved nothing). Only the newest
+    record that names a head is asked about; an older one was overtaken by it.
+    """
+    if head.lower() in heads:
+        return True, ""
+    last = next((sha for sha in reversed(heads) if sha), "")
+    return bool(last) and covers(last), last
 
 
 def verdict(named: list[str], head: str, covers: Callable[[str], bool]) -> tuple[bool, list[str]]:
-    """Whether the records cover `head`, and, when not, why and what to do.
-
-    `covers(sha)` says whether `head` is `sha`'s change replayed onto `head`'s
-    base, and nothing else (a rebase that resolved nothing). Only the newest record that names a head is
-    asked about; an older one was overtaken by it.
-    """
+    """Whether the records cover `head` ([`covered`]), and, when not, why and what to do."""
     head = head.lower()
-    if head in named:
-        return True, []
     if not named:
         return False, [MISSING]
-    last = next((sha for sha in reversed(named) if sha), "")
-    if last and covers(last):
+    ok, last = covered(named, head, covers)
+    if ok:
         return True, []
     record = "the newest `Independent review` comment"
     if not last:

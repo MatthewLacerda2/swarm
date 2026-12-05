@@ -85,6 +85,15 @@ class Clone(unittest.TestCase):
         self.assertEqual(self.clone.conflicts(one, two), ["a.txt"])
         self.assertIsNone(self.clone.conflicts(one, three))
 
+    def test_the_merge_base_is_where_the_branch_began(self) -> None:
+        began = git(self.work, "rev-parse", "origin/main")
+        head = self.branch("lock", "uv.lock", "new\n")
+        self.advance_main("b.txt", "b\n")
+        git(self.work, "fetch", "-q", "origin")
+        self.assertEqual(self.clone.base(head), began)
+        self.assertEqual(self.clone.file(head, "uv.lock"), "new\n")
+        self.assertIsNone(self.clone.file(began, "uv.lock"))
+
     def test_a_clean_rebase_is_pushed_with_a_lease_and_keeps_the_change(self) -> None:
         head = self.branch("feat", "b.txt", "new\n")
         broke = self.advance_main("c.txt", "main\n")

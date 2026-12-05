@@ -137,6 +137,10 @@ class Clone:
             self._paths[key] = [line for line in out.splitlines() if line]
         return self._paths[key]
 
+    def base(self, head: str) -> str:
+        """`head`'s merge base with `main`: where the pull request's change starts."""
+        return self.ask("merge-base", head, UPSTREAM).strip()
+
     def file(self, rev: str, path: str) -> str | None:
         """`path` as `rev` has it, or `None` where it has no such file."""
         done = talk.git("show", f"{rev}:{path}", cwd=self.root)
