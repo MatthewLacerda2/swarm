@@ -204,10 +204,11 @@ class StoreCorrections:
                         res.problems.append(f"record {r['_id']}: {problem}")
                         continue
                     stamps = {s: r[s] for s in STAMPS if s in r}
-                    if copy and given is not None and copy.name != r.get("_copy"):
+                    if copy and given is not None:
+                        # kept even when it is the record's own: that restores a copy gone missing
                         taken[copy.name] = copy
+                        recopied |= copy.name != r.get("_copy")
                         stamps["_copy"] = copy.name
-                        recopied = True
                     new[r["_id"]] = body | stamps | {"_edited_by": agent, "_edited_at": stamp}
                 if not res.problems:
                     after = (new.get(r["_id"], r) for r in self._records(collection))
@@ -239,7 +240,6 @@ class StoreCorrections:
                     "reason": reason,
                 }
                 if new_values is not None:
-                    # the fields stored: a new `copy` is stored as its `_copy`
                     # the fields stored: `copy` is given, and stored as `_copy` when a record's changed
                     entry["fields"] = sorted(
                         (set(new_values) - {"copy"}) | ({"_copy"} if recopied else set())

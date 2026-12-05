@@ -367,20 +367,64 @@ def test_the_lengths_agents_are_told_are_the_ones_enforced():
         assert f"{said}, up to {UNIVERSAL[field]['max_length']} characters" in told, field
 
 
-async def test_a_later_reading_is_indexed_and_told_like_a_first_write(make_run):
+EMAIL = "contato@acme.com.br"
+
+
+async def test_a_later_reading_is_indexed_and_told_for_what_it_brought(make_run):
     """Seen in review: a later reading's `copy_at` was stored without being looked at for
-    personal data, so the reviewer and the README missed it until a resume."""
+    personal data; then it was told with every flag the record had, to whoever read it."""
     run = lead_run(make_run)
-    save(run, "<li>Acme</li>", "a.html")
-    save(run, "<li>Acme</li> contato@acme.com.br", "b.html")
-    await tool(run, "store_write", records=[read("Acme", "a.html", retrieved="2026-12-01")])
-    later = read(
-        "Acme", "b.html", retrieved="2026-12-03", copy_at="<li>Acme</li> contato@acme.com.br"
-    )
+    save(run, "<li>Acme</li> 9 9999-9999", "a.html")
+    save(run, f"<li>Acme</li> {EMAIL}", "b.html")
+    first = read("Acme", "a.html", retrieved="2026-12-01", quote="call (61) 9 9999-9999")
+    await tool(run, "store_write", records=[first])
+    later = read("Acme", "b.html", retrieved="2026-12-03", copy_at=f"<li>Acme</li> {EMAIL}")
     text, _ = await tool(run, "store_write", records=[later])
-    assert "1 of those already there, read again later, hold what looks like personal data" in text
-    assert "`copy_at`: an e-mail address, in record 1" in text
-    assert list(run.store.personal["companies"]) == [1]
+    assert "1 of those already there were read again, and the `copy_at` you gave for them" in text
+    assert "`copy_at`: an e-mail address, in record 1" in text and "`quote`" not in text
+    assert sorted(f for f, _ in run.store.personal["companies"][1][1]) == ["copy_at", "quote"]
+    # another task's record: its reader is told who decides, and that one what to do
+    run.db.add_agent("w2", "worker", "w2")
+    (work_dir(run, "w2") / "c.html").write_text(f"<li>Acme</li> {EMAIL} again")
+    again = read("Acme", "c.html", retrieved="2026-12-05", copy_at=f"{EMAIL} again")
+    text, _, _ = await handlers.handle(
+        run, "w2", False, "store_write", {"collection": "companies", "records": [again]}
+    )
+    assert "Record 1 was read again" in text and "so `lead` was told and decides" in text
+    assert "store_update" not in text
+    [told] = run.db.all("SELECT body FROM inbox WHERE to_agent = 'lead'")
+    assert (
+        "`w2` read again records of `companies`" in told["body"] and "store_update" in told["body"]
+    )
+
+
+async def test_a_record_stored_and_read_again_in_one_write_is_told_once(make_run):
+    run = lead_run(make_run)
+    save(run, "<li>Acme</li> (61) 9 9999-9999 x", "a.html")
+    a = read("Acme", "a.html", retrieved="2026-12-01", quote="call (61) 9 9999-9999")
+    a2 = read("Acme", "a.html", retrieved="2026-12-02")
+    text, _ = await tool(run, "store_write", records=[a, a2])
+    assert "1 of the accepted hold what looks like personal data" in text
+    assert "read again" not in text
+    [event] = run.db.all("SELECT detail FROM events WHERE kind = 'store_write'")
+    assert json.loads(event["detail"])["flagged"] == 1
+
+
+async def test_giving_the_same_copy_again_restores_one_gone_missing(make_run):
+    """Seen in review: the store asked for `copy` again, and the same file was taken as no change."""
+    run = lead_run(make_run)
+    save(run, HTML)
+    await tool(run, "store_write", records=[read("Acme")])
+    name = stored(run)[0]["_copy"]
+    (run.store.root / name).unlink()
+    why = "the quote was cut short"
+    text, error = await tool(run, "store_update", ids=[1], set={"quote": "x"}, reason=why)
+    assert error and "is not in the store: give `copy` again" in text
+    text, error = await tool(
+        run, "store_update", ids=[1], set={"quote": "y", "copy": PAGE}, reason=why
+    )
+    assert not error and (run.store.root / name).read_text() == HTML
+    assert not (await tool(run, "store_update", ids=[1], set={"quote": "z"}, reason=why))[1]
 
 
 async def test_records_alternating_between_files_read_each_once(make_run, monkeypatch):

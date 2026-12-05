@@ -7,18 +7,21 @@ holds the value and occurs in it once: that is where in the copy the value is.
 
 The orchestrator reads the file through safeio (the handler's `open`: inside the
 agent's folder, no link followed, a regular file only), at most `copy_max_mb`, and
-refuses anything that is not text. Text is read as UTF-8, else as Windows-1252 (bytes
-that has no letter for, as Latin-1): nothing inside the file chooses how it is read, so
-`copy_at` matches only what is literally in it. It hashes the bytes it read and keeps exactly those
-bytes in <run>/store/copies/, named by their SHA-256, and stamps the record `_copy` with
+refuses anything that is not text. Text is read as UTF-8, else as Windows-1252, else
+as Latin-1 (which has a letter for every byte, so reading never fails): nothing inside
+the file chooses how it is read, so `copy_at` matches only what is literally in it. It
+hashes the bytes it read and keeps exactly those bytes in <run>/store/copies/, named by their SHA-256, and stamps the record `_copy` with
 that name. The agent's own file may change or go afterwards; the kept copy is read-only
 to agents, and its name shows that it did not change. The hash does not show that the
 URL served the copy: the reviewer's live fetch stays the check on that while the page
 exists.
 
 The run's copies take at most `copies_max_mb` in all; the same bytes are kept once,
-whatever the file was called. A write holds at most `HELD` copies in memory (`Copies`),
-however many records and files it names, so what it holds is bounded by `copy_max_mb`.
+whatever the file was called. A write holds at most `HELD` copies in memory, and the one
+it is reading (`Copies`). A held copy takes up to five times `copy_max_mb` (its bytes,
+and its text at up to four bytes a letter, when one letter outside Latin-1 is in it),
+and reading one briefly up to twelve: at worst about twenty-two times `copy_max_mb` for
+one write, however many records and files it names.
 A kept copy that no record points at any more is deleted (`_sweep`), so a record removed
 with `store_delete` takes its copy with it unless another record points at the same one.
 
@@ -106,8 +109,9 @@ class Copies:
     it was read from: the file's identity, so that a file named again under any spelling
     is not read again, or the name a kept copy is stored under. It remembers the files it
     refused by identity (`_refused`), without their bytes. So records alternating between
-    two files read each once, and a write holds at most HELD copies and the one it is
-    reading, each at most `max_bytes`, however many files it names."""
+    two files read each once (three or more taken in turn are read again each time), and a
+    write holds at most HELD copies and the one it is reading, each its bytes (at most
+    `max_bytes`) and its text (one to four times that), however many files it names."""
 
     open: Callable[[str], int]
     max_bytes: int  # one copy

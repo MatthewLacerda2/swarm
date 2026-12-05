@@ -33,7 +33,7 @@ from .copies import Copies, StoreCopies
 from .corrections import MAX_REASONS, StoreCorrections
 from .derivations import StoreDerivations
 from .observations import STAMPS, Group, digest, key, now, source
-from .personal import StorePersonal, told
+from .personal import Flags, StorePersonal, recognised, told
 from .schema import StoreSchema, record_problem
 
 REREAD = "read again at its source, later: the record keeps the later `retrieved`, and the copy read then"
@@ -51,9 +51,9 @@ class WriteResult:
     # of the duplicates, derived ones: the `_id` of the stored record that holds the key
     kept: list[int] = field(default_factory=list)
     flagged: list = field(default_factory=list)  # (`_id`, flags) of the accepted that look personal
-    flagged_again: list = field(
-        default_factory=list
-    )  # and of those read again, after the later reading
+    # of the records read again later and not stored by this write: (`_id`, what looks personal in the
+    # `copy_at` the later reading brought, the record), told by the handler to whoever can act on it
+    flagged_again: list[tuple[int, Flags, dict]] = field(default_factory=list)
 
     def refuse(self, problem: str, rec: object) -> None:
         self.rejected += 1
@@ -104,12 +104,6 @@ class WriteResult:
         if self.flagged:
             head = f"{len(self.flagged)} of the accepted hold what looks like personal data, and were stored:"
             lines.append(told(self.flagged, head))
-        if self.flagged_again:
-            head = (
-                f"{len(self.flagged_again)} of those already there, read again later, hold what looks like "
-                "personal data, and were kept:"
-            )
-            lines.append(told(self.flagged_again, head))
         return "\n".join(lines)
 
 
@@ -298,13 +292,15 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                 later
             ):  # a change like any other: stamped, and logged with the task that read it again
                 edited = {"_edited_by": agent, "_edited_at": stamp}
-                self._rewrite(
-                    collection,
-                    (
-                        r | later[r["_id"]] | edited if r.get("_id") in later else r
-                        for r in self._records(collection)
-                    ),
-                )
+                whose: dict[int, dict] = {}  # each record read again, as rewritten
+
+                def rewritten(r: dict) -> dict:
+                    if r.get("_id") not in later:
+                        return r
+                    whose[r["_id"]] = r = r | later[r["_id"]] | edited
+                    return r
+
+                self._rewrite(collection, map(rewritten, self._records(collection)))
                 with (self.root / "changes.jsonl").open("a") as log:
                     entry = {
                         "at": stamp,
@@ -319,10 +315,19 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                     log.write(json.dumps(entry, ensure_ascii=False) + "\n")
                 self.changes += 1
                 self._sweep()  # the copies of the earlier readings
-                # The later reading's `copy_at` is new content: indexed as a reload would, and told.
+                # The later reading's `copy_at` is new content: indexed as a reload would. A record
+                # stored by this same write is told once, with what it holds now; another, only
+                # for what the later reading brought.
                 self._load(collection)
-                flags = self.personal.get(collection, {})
-                res.flagged_again = [(i, flags[i][1]) for i in sorted(later) if i in flags]
+                now_flags = self.personal.get(collection, {})
+                res.flagged = [
+                    (i, now_flags[i][1] if i in now_flags else f) for i, f in res.flagged
+                ]
+                first = {i for i, _ in res.flagged}
+                for i in sorted(later):
+                    brought = recognised({"copy_at": later[i].get("copy_at")})
+                    if i not in first and brought and i in whose:
+                        res.flagged_again.append((i, brought, whose[i]))
         return res
 
     # --- reads -----------------------------------------------------------------------

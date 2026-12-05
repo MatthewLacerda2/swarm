@@ -26,8 +26,10 @@ from .copies import MB, Copies, Refused
 from .corrections import derived_list
 from .db import Json
 from .outcome import Handler, Result
+from .personal import Flags, told
 from .run import Run
 from .safeio import _own_file
+from .store import WriteResult
 
 REASON_MIN = 10
 CUT = "... (cut here: the whole reason is in /task/store/changes.jsonl)"
@@ -79,7 +81,7 @@ async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp
     res = await asyncio.to_thread(
         run.store.write, collection, source, agent, task, _copies(run, agent)
     )
-    text = res.text(collection)
+    text = res.text(collection) + _flag_reread(run, agent, row, collection, res)
     if bad_lines:
         text += f"\n{len(bad_lines)} of the rejected lines are not valid JSON (first: line {bad_lines[0]})."
     run.db.event(
@@ -97,6 +99,47 @@ async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp
         },
     )
     return text, res.accepted == 0 and res.rejected > 0, None
+
+
+def _may_change(row: sqlite3.Row, agent: str, rec: dict) -> bool:
+    """A record belongs to whoever wrote it. A task's owner may also change what its tasks
+    wrote: the lead any record, a worker the records of its sub-tasks."""
+    return (
+        row["role"] == "lead"
+        or rec.get("_by") == agent
+        or str(rec.get("_task") or "").startswith(agent + ".")
+    )
+
+
+def _flag_reread(run: Run, agent: str, row: sqlite3.Row, collection: str, res: WriteResult) -> str:
+    """What the writer is told about records it read again whose new `copy_at` looks
+    personal: what to do about those it may change; for the others, that it was found and
+    who was told, and their owners are sent what to do (`_owner`, as `_flag_derived`)."""
+    mine = [(i, f) for i, f, rec in res.flagged_again if _may_change(row, agent, rec)]
+    others: dict[str, list[tuple[int, Flags]]] = {}
+    for i, f, rec in res.flagged_again:
+        if not _may_change(row, agent, rec):
+            others.setdefault(_owner(run, rec.get("_task")), []).append((i, f))
+    text = ""
+    if mine:
+        head = (
+            f"{len(mine)} of those already there were read again, and the `copy_at` you gave for them holds what "
+            "looks like personal data:"
+        )
+        text += "\n" + told(mine, head)
+    for owner, flagged in others.items():
+        ids = ", ".join(str(i) for i, _ in flagged)
+        which = f"Records {ids} were" if len(flagged) > 1 else f"Record {ids} was"
+        text += (
+            f"\n{which} read again, and the `copy_at` you gave, now stored, holds what looks like personal "
+            f"data. Written under other tasks, so `{owner}` was told and decides."
+        )
+        head = (
+            f"`{agent}` read again records of `{collection}` written under tasks you own, and the `copy_at` it "
+            "gave for them, now stored, holds what looks like personal data:"
+        )
+        run.send(owner, "system", told(flagged, head))
+    return text
 
 
 def _store_change(action: str) -> Handler:
@@ -142,14 +185,8 @@ def _store_change(action: str) -> Handler:
         if action == "update" and not (isinstance(new_values, dict) and new_values):
             return "`set` must map at least one field to its new value.", True, None
 
-        # A record belongs to whoever wrote it. A task's owner may also change what its tasks wrote:
-        # the lead any record, a worker the records of its sub-tasks.
         def may_change(rec: dict) -> bool:
-            return (
-                row["role"] == "lead"
-                or rec.get("_by") == agent
-                or str(rec.get("_task") or "").startswith(agent + ".")
-            )
+            return _may_change(row, agent, rec)
 
         res = await asyncio.to_thread(
             run.store.change,
