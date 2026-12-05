@@ -10,6 +10,11 @@ the same, and nothing inside a sandbox reaches SearXNG around the gate.
                         and X-Searches-Limit. 429 once the limit is reached.
     GET /count          {"used": n, "limit": m}. Costs nothing.
 
+Every search passed on is logged in the run's events, in order: a `search` that was
+answered, or a `search_unanswered` with why (the engines that refused, or the service's
+error), so the run's README can tell "searched and found nothing" from "the engines were
+blocked".
+
 The count lives in the run's database, so it survives a resume.
 """
 
@@ -48,17 +53,23 @@ def _fetch(query: str) -> tuple[int, bytes, str]:
         return e.code, e.read(), e.headers.get("Content-Type", JSON)
 
 
-def _unanswered(body: bytes) -> bool:
-    """SearXNG answered, but with nothing, and says its engines did not answer (blocked, rate-limited)."""
+def _unanswered(body: bytes) -> str | None:
+    """Why SearXNG answered with nothing, if it says its engines did not answer (blocked,
+    rate-limited): "the engines did not answer (name: reason, ...)". None when it answered."""
     try:
         data = json.loads(body)
     except ValueError:
-        return False
-    return (
-        isinstance(data, dict)
-        and not data.get("results")
-        and bool(data.get("unresponsive_engines"))
+        return None
+    if not isinstance(data, dict) or data.get("results"):
+        return None
+    engines = data.get("unresponsive_engines")
+    if not engines or not isinstance(engines, list):
+        return None
+    named = (
+        ": ".join(map(str, e)) if isinstance(e, list) else str(e)  # SearXNG: [name, reason]
+        for e in engines
     )
+    return f"the engines did not answer ({', '.join(named)})"
 
 
 def _error(text: str) -> bytes:
@@ -145,11 +156,13 @@ class SearchGate:
             status, body, kind = await asyncio.to_thread(_fetch, url.query)
         except OSError as e:
             status, body, kind = 502, _error(f"the search service did not answer: {e}"), JSON
-        if status != 200 or _unanswered(body):
+        query = " ".join(parse_qs(url.query).get("q", []))[:300]
+        why = f"the search service answered HTTP {status}" if status != 200 else _unanswered(body)
+        if why:
             self.db.set_meta("searches", self.used - 1)  # nothing was searched: not counted
+            self.db.event(None, "search_unanswered", {"q": query, "why": why})
             return status, body, kind
-        query = " ".join(parse_qs(url.query).get("q", []))
-        self.db.event(None, "search", {"q": query[:300]})
+        self.db.event(None, "search", {"q": query})
         if self.limit and config.notice_mark(
             100 * used / self.limit, 100 * (used + 1) / self.limit
         ):

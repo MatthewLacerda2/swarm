@@ -148,11 +148,41 @@ def render(run: Run) -> str:
                 for c in chans
             )
         )
+    out.append(_searches(run))
     if deliverable:
         out.append(f"## What the lead said about the result\n\n{deliverable['summary']}")
     if findings := db.get_meta("final_findings"):
         out.append(f"## What the final reviewer found\n\n{findings}")
     return "\n\n".join(out) + "\n"
+
+
+def _searches(run: Run) -> str:
+    """Every web search, in order, and which ones the engines did not answer: so "searched
+    and found nothing", "never searched" and "the engines were blocked" read differently."""
+    rows = run.db.all(
+        "SELECT kind, detail FROM events WHERE kind IN ('search', 'search_unanswered') ORDER BY id"
+    )
+    if not rows:
+        return "## Web searches\n\nNo agent searched the web."
+    lines, unanswered = [], 0
+    for n, r in enumerate(rows, 1):
+        d = json.loads(r["detail"])
+        q = " ".join(d["q"].replace("`", "'").split())  # one line, and a code span can't break
+        line = f"{n}. `{q}`" if q else f"{n}. (an empty query)"
+        if r["kind"] == "search_unanswered":
+            unanswered += 1
+            line += f": **not answered**, {d['why']}"
+        lines.append(line)
+    limit = run.cfg.max_searches
+    counted = (
+        f"counted against the run's limit of {limit}" if limit else "counted (no limit was set)"
+    )
+    return (
+        f"## Web searches\n\nIn the order they were made, from the `search` and `search_unanswered` "
+        f"events in `run.db`. {len(rows) - unanswered} answered, {counted}; {unanswered} not "
+        "answered and not counted. A search not answered says nothing about what is published."
+        "\n\n" + "\n".join(lines)
+    )
 
 
 def write(run: Run) -> None:
