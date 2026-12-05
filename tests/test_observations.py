@@ -194,9 +194,9 @@ def test_a_refusal_names_who_holds_the_other_records_and_what_to_do(tmp_path):
         }
     }
     store.merge(regions)
-    store.write(
-        "regions", [{"region": "north", "total": 4}, {"region": "south", "total": 4}], "lead", None
-    )
+    how = {"inputs": [{"collection": "companies", "ids": [1]}], "method": "m", "assumptions": ["a"]}
+    north, south = {"region": "north", "total": 4}, {"region": "south", "total": 4}
+    assert store.write("regions", [north | how, south | how], "lead", None).accepted == 2
     res = store.change(
         "regions", "lead", lambda r: True, "same region", ids=[2], new_values={"region": "north"}
     )

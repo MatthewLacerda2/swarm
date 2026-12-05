@@ -145,6 +145,15 @@ AGREEING = (
     "counts sources as agreeing that are not independent, say so."
 )
 
+# To a task's reviewer, above the derived records the task stored, each beside its inputs.
+DERIVED = (
+    "# Values the task computed\n\nThese records of the task were computed from other records, not read at a "
+    "source, so nothing but their inputs, method and assumptions supports them. Check each against its inputs: "
+    "that the inputs are the records the method needs, that redoing the method on them gives the value, and that "
+    "the assumptions are stated and hold for the cases the value is used for. An input changed or deleted after "
+    "the record was written says so: the value may no longer follow from it."
+)
+
 WORTH_MOST = (
     "Put what is left where it is worth most: the part of your task that matters most to the goal and "
     "can still be finished, even if a smaller part is closer to done. Drop the rest and list it under "

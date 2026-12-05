@@ -78,7 +78,8 @@ TOOLS = [
                         "integer, number, boolean, date, url. `key` lists the fields that identify a record (they "
                         "must be required). Every record also carries `source`, `retrieved`, `source_type`, "
                         "`self_reported`, `as_of` and optionally `quote`; don't declare them. Set `derived: true` "
-                        "for a collection computed from other records, which doesn't need them."
+                        "for a collection computed from other records: its records carry `inputs`, `method` and "
+                        "`assumptions` instead, which aren't declared either."
                     ),
                 },
                 "tasks": {"type": "array", "items": _TASK},
@@ -133,8 +134,8 @@ TOOLS = [
         "description": (
             "Add records to a store collection. Give `records` (a list of objects) for a few, or `path` to a JSON "
             "Lines file in your folder (one record per line) for many. Each record is checked against the "
-            "collection's fields and, unless the collection is derived, must carry `source`, `retrieved`, "
-            "`source_type`, `self_reported` and `as_of`. You are told how many were accepted, how many of those "
+            "collection's fields and must carry `source`, `retrieved`, `source_type`, `self_reported` and `as_of`; "
+            "in a derived collection, `inputs`, `method` and `assumptions` instead. You are told how many were accepted, how many of those "
             "confirm a stored record with a second source, and why the others were refused."
         ),
         "input_schema": {

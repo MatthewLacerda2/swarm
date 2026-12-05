@@ -9,7 +9,8 @@ With other values it is a conflict, which is a signal: the stored one is kept, a
 the new one is written to signals.jsonl for the lead and the reviewers.
 
 A stored record can be corrected or removed (`change`, in corrections.py), by whoever
-the caller says may.
+the caller says may. A record of a derived collection names what it was computed from,
+and the records it names must be stored (derivations.py).
 
 Records are plain JSON lines under <run>/store/<collection>.jsonl, read-only inside
 the sandboxes at /task/store, so agents read them with any tool. What the orchestrator
@@ -28,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .corrections import MAX_REASONS, StoreCorrections
+from .derivations import StoreDerivations
 from .observations import STAMPS, Group, digest, key, now, source
 from .schema import StoreSchema, record_problem
 
@@ -72,7 +74,7 @@ class WriteResult:
         return "\n".join(lines)
 
 
-class Store(StoreSchema, StoreCorrections):
+class Store(StoreSchema, StoreDerivations, StoreCorrections):
     def __init__(self, root: Path, data: Path | None = None) -> None:
         self.root, self.data = root, data  # data: the run's --data folder, for `data:` sources
         root.mkdir(parents=True, exist_ok=True)
@@ -85,6 +87,7 @@ class Store(StoreSchema, StoreCorrections):
         self.keys: dict[str, dict[tuple, Group]] = {}
         self.counts: Counter = Counter()
         self.last_id: Counter = Counter()  # collection -> the highest `_id` given so far
+        self.ids: dict[str, set[int]] = {}  # collection -> the `_id`s it holds now
         self.signals = self.changes = 0
         for name in self.schema:
             self._load(name)
@@ -129,11 +132,13 @@ class Store(StoreSchema, StoreCorrections):
     def _load(self, name: str) -> None:
         self.keys[name] = {}
         self.counts[name] = 0
+        self.ids[name] = set()
         unnumbered = False
         for rec in self._records(name):
             self.counts[name] += 1
             if "_id" in rec:
                 self.last_id[name] = max(self.last_id[name], rec["_id"])
+                self.ids[name].add(rec["_id"])
             else:
                 unnumbered = True
         if unnumbered:  # a store written before records were numbered, indexed once numbered
@@ -170,7 +175,7 @@ class Store(StoreSchema, StoreCorrections):
                 for rec in records:
                     if isinstance(rec, dict):
                         rec = {k: v for k, v in rec.items() if k not in STAMPS}
-                    if problem := record_problem(rec, spec, today, self.data):
+                    if problem := record_problem(rec, spec, today, self.data, self.ids):
                         res.rejected += 1
                         res.reasons[problem] += 1
                         if len(res.examples) < 3:
@@ -210,6 +215,7 @@ class Store(StoreSchema, StoreCorrections):
                         continue
                     out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
                     self.last_id[collection] += 1
+                    self.ids[collection].add(self.last_id[collection])
                     if k is not None:
                         if group is None:
                             group = self.keys[collection][k] = Group(digest(spec, rec))

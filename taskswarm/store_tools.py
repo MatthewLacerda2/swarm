@@ -3,6 +3,9 @@ file in the agent's own folder, and `store_update` and `store_delete` correct th
 record may be changed by the agent that wrote it, by the owner of the task that wrote
 it, or by the lead. The checks every record passes are in schema.py, and the store
 itself, which applies a change whole or not at all, in store.py.
+
+When a change touches records that derived records were computed from, the derived
+records stay, and whoever owns the task that wrote each is told (`_flag_derived`).
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import sqlite3
 from collections.abc import Iterator
 
 from . import safeio
+from .corrections import derived_list
 from .db import Json
 from .outcome import Handler, Result
 from .run import Run
@@ -151,6 +155,52 @@ def _store_change(action: str) -> Handler:
             f"store_{action}",
             {"collection": collection, "changed": res.changed, "refused": bool(res.problems)},
         )
-        return res.text(collection, action), bool(res.problems), None
+        text = res.text(collection, action)
+        if told := _flag_derived(run, agent, collection, action, reason.strip(), res.rested_on):
+            text += (
+                f" Told: {', '.join(f'`{t}`' for t in told)}, who own the tasks that wrote them."
+            )
+        return text, bool(res.problems), None
 
     return handler
+
+
+def _flag_derived(
+    run: Run, agent: str, collection: str, action: str, reason: str, rested: list[tuple[str, dict]]
+) -> list[str]:
+    """Tell whoever owns the task that wrote each derived record in `rested` that a record
+    it was computed from changed: the nearest owner up the plan that can still change it
+    (a worker whose task is running, else `lead`). Not the agent that made the change, nor
+    about a record it wrote itself: it was told in the result. Returns who was told."""
+    by_owner: dict[str, list[tuple[str, dict]]] = {}
+    for name, rec in rested:
+        if rec.get("_by") == agent:
+            continue
+        owner = _owner(run, rec.get("_task"))
+        if owner != agent:
+            by_owner.setdefault(owner, []).append((name, rec))
+    done = "deleted" if action == "delete" else "updated"
+    for owner, recs in by_owner.items():
+        run.send(
+            owner,
+            "system",
+            f"`{agent}` {done} records of `{collection}` (reason: {reason}). These derived records were computed "
+            f"from them, and stay as they are: {derived_list(recs)}. They were written under tasks you own. Check "
+            "that they still hold: correct or delete those that don't, or have the task that wrote them do it.",
+        )
+    return list(by_owner)
+
+
+def _owner(run: Run, task: str | None) -> str:
+    """Who owns `task` and can still change what it stored: its parent's worker while that
+    task is running, else the next one up, else `lead`."""
+    row = run.db.find_task(task) if task else None
+    parent = row["parent"] if row is not None else None
+    while parent:
+        up = run.db.find_task(parent)
+        if up is None:
+            break
+        if up["status"] == "running" and run.db.find_agent(parent) is not None:
+            return parent
+        parent = up["parent"]
+    return "lead"

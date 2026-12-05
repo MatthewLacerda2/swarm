@@ -5,7 +5,9 @@ passes before it is stored:
   - required fields are present and every value has its declared type and range;
   - every record says where it came from and what that source is worth (UNIVERSAL):
     `source`, `retrieved`, `source_type`, `self_reported` and `as_of`. A collection
-    declared `derived` (computed from other records, not read from a page) is exempt.
+    declared `derived` (computed from other records, not read from a page) is exempt;
+    its records say instead what they were computed from, and how (DERIVATION, in
+    derivations.py), and every stored record they name must be in the store.
 
 A record read from a table in the run's `--data` folder names it as `data:<path>`, the
 table's path under that folder; the gate checks that the path is there
@@ -26,9 +28,11 @@ import os
 import re
 import threading
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .derivations import DATA, DERIVATION, inputs_problem, strings_problem
 from .observations import Group, counted
 
 TYPES = ("string", "integer", "number", "boolean", "date", "url")
@@ -36,7 +40,6 @@ TYPES = ("string", "integer", "number", "boolean", "date", "url")
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 AS_OF_RE = re.compile(r"\d{4}(-\d{2}){0,2}")  # a day, a month or a year
-DATA = "data:"  # a `source` that names a table in the run's --data folder
 SOURCE_TYPES = ("register", "filing", "own", "news", "aggregator", "forum", "other")
 # Fields every record may carry, beside those its collection declares. `required` ones are
 # required unless the collection is derived; `about` says what the field is for, in the
@@ -118,6 +121,11 @@ def schema_problems(collections: object, kept: dict | None = None) -> list[str]:
                     f"{fwhere}: every record already has {', '.join(f'`{u}`' for u in UNIVERSAL)}; "
                     "don't declare them"
                 )
+            elif c.get("derived") and fname in DERIVATION and fname not in declared:
+                out.append(
+                    f"{fwhere}: every record of a derived collection already has "
+                    f"{', '.join(f'`{u}`' for u in DERIVATION)}; don't declare them"
+                )
             if not isinstance(spec, dict) or spec.get("type") not in TYPES:
                 out.append(f"{fwhere}: needs a `type`, one of {', '.join(TYPES)}")
                 continue
@@ -169,8 +177,7 @@ def _value_problem(value: object, spec: dict) -> str | None:
             return "must be an http(s) URL"
     elif t == "source":
         if isinstance(value, str) and value.startswith(DATA):
-            parts = value[len(DATA) :].split("/")
-            if any(p.strip() != p or p in ("", ".", "..") or "\0" in p for p in parts):
+            if _bad_path(value[len(DATA) :]):
                 return (
                     "must name a table by its path under /task/data, as `data:<folder>/<file>`: no leading "
                     "/task/data or /, no `..`"
@@ -180,6 +187,8 @@ def _value_problem(value: object, spec: dict) -> str | None:
                 "must be the http(s) URL the record was read from, or, in a run given a folder of data, "
                 "`data:<path>` for a table in /task/data"
             )
+    elif t == "strings":
+        return strings_problem(value)
     elif t == "as_of":
         if value == "unknown":
             return None
@@ -199,6 +208,11 @@ def _value_problem(value: object, spec: dict) -> str | None:
     return None
 
 
+def _bad_path(path: str) -> bool:
+    """Whether a table's path under /task/data is not written as one: `a/b`, no `..`."""
+    return any(p.strip() != p or p in ("", ".", "..") or "\0" in p for p in path.split("/"))
+
+
 def _is_url(value: object) -> bool:
     if not isinstance(value, str):
         return False
@@ -207,15 +221,23 @@ def _is_url(value: object) -> bool:
 
 
 def record_problem(
-    record: object, collection: dict, today: dt.date, data: Path | None = None
+    record: object,
+    collection: dict,
+    today: dt.date,
+    data: Path | None = None,
+    stored: Mapping[str, set[int]] | None = None,
 ) -> str | None:
-    """The first gate this record fails, or None. `data` is the run's --data folder."""
+    """The first gate this record fails, or None. `data` is the run's --data folder;
+    `stored` maps each collection to the `_id`s it holds, which a derived record's inputs
+    must be among."""
     if not isinstance(record, dict):
         return "a record must be a JSON object"
     fields = collection["fields"]
     derived = bool(collection.get("derived"))
     for name in record:
-        if name not in fields and name not in UNIVERSAL:
+        if name not in fields and name not in UNIVERSAL and not (derived and name in DERIVATION):
+            if name in DERIVATION:
+                return f"unknown field `{name}`: only a record of a derived collection names its `{name}`"
             return f"unknown field `{name}`: the schema doesn't declare it"
     for name, spec in fields.items():
         value = record.get(name)
@@ -227,16 +249,25 @@ def record_problem(
             return f"`{name}` {problem}"
     # A collection declared before a name was universal keeps its own: checked as declared.
     universal = {n: spec for n, spec in UNIVERSAL.items() if n not in fields}
+    derivation = {n: spec for n, spec in DERIVATION.items() if n not in fields} if derived else {}
     missing = [
         f"`{n}` is required: {spec['about']}"
-        for n, spec in universal.items()
-        if spec.get("required") and not derived and record.get(n) is None
+        for n, spec in (derivation if derived else universal).items()
+        if spec.get("required") and record.get(n) is None
     ]
     if missing:  # all at once: a record from before a field existed may lack several
         return "; ".join(missing)
-    for name, spec in universal.items():
+    for name, spec in (universal | derivation).items():
         value = record.get(name)
-        if value is not None and (problem := _value_problem(value, spec)):
+        if value is None:
+            continue
+        if spec["type"] == "inputs":
+            problem = inputs_problem(
+                value, stored or {}, lambda path: _path_problem("inputs", path, data)
+            )
+        else:
+            problem = _value_problem(value, spec)
+        if problem:
             return f"`{name}` {problem}"
     if record.get("retrieved") and dt.date.fromisoformat(
         record["retrieved"]
@@ -250,11 +281,22 @@ def _table_problem(record: dict, data: Path | None) -> str | None:
     source = record.get("source")
     if not (isinstance(source, str) and source.startswith(DATA)):
         return None
-    path = source[len(DATA) :]
+    if problem := _path_problem("source", source[len(DATA) :], data):
+        return f"`source` {problem}"
+    if record.get("source_type", "register") != "register":
+        return "`source_type` must be `register` for a record read from a table in /task/data"
+    return None
+
+
+def _path_problem(field: str, path: str, data: Path | None) -> str | None:
+    """What is wrong with `path` as a table in the --data folder, named in `field`, or None."""
+    if _bad_path(path):
+        return "must name a table by its path under /task/data, as `data:<folder>/<file>`: no `..`"
     if data is None:
-        return (
-            f"`source` names `{path}` in /task/data, but this run was given no folder of data: give the URL "
-            "the record was read from"
+        return f"names `{path}` in /task/data, but this run was given no folder of data: " + (
+            "give the URL the record was read from"
+            if field == "source"
+            else "name stored records instead"
         )
     # Resolved, so a symlink in the user's folder that leads out of it tells nothing about
     # the host: inside the sandbox it leads nowhere either.
@@ -263,21 +305,20 @@ def _table_problem(record: dict, data: Path | None) -> str | None:
     except ValueError, OSError:  # a name the file system can't hold, such as a lone surrogate
         target = None
     if not (target and target.is_relative_to(data.resolve()) and target.exists()):
-        return f"`source` names `{path}`, which is not in /task/data: give the table's path under /task/data"
-    if record.get("source_type", "register") != "register":
-        return "`source_type` must be `register` for a record read from a table in /task/data"
+        return f"names `{path}`, which is not in /task/data: give the table's path under /task/data"
     return None
 
 
 class StoreSchema:
     """The part of Store that holds its schema: whether a plan's collections can be merged
     into it, merging them into schema.json, and describing them to agents. It uses the
-    Store's `root`, `lock`, `schema`, `keys`, `counts` and `_path`."""
+    Store's `root`, `lock`, `schema`, `keys`, `ids`, `counts` and `_path`."""
 
     root: Path
     lock: threading.Lock
     schema: dict
     keys: dict[str, dict[tuple, Group]]
+    ids: dict[str, set[int]]
     counts: Counter
 
     def _path(self, collection: str) -> Path:
@@ -315,6 +356,7 @@ class StoreSchema:
             for name, c in collections.items():
                 self.schema[name] = c
                 self.keys.setdefault(name, {})
+                self.ids.setdefault(name, set())
                 self._path(name).touch()
             tmp = self.root / "schema.json.tmp"
             tmp.write_text(json.dumps(self.schema, indent=1, ensure_ascii=False))

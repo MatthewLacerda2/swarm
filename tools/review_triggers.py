@@ -59,6 +59,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "taskswarm/store.py",
         "taskswarm/observations.py",
         "taskswarm/corrections.py",
+        "taskswarm/derivations.py",
         "taskswarm/schema.py",
         "taskswarm/handlers.py",
         "taskswarm/hand_in.py",
