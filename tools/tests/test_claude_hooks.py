@@ -127,7 +127,12 @@ def matches(rule: str, command: str) -> bool:
     return re.fullmatch(re.escape(pattern).replace(r"\*", ".*"), command) is not None
 
 
-# Every way to name `main`, or every branch at once, in a leased force push.
+# The ways to name `main` in a leased force push that the deny rules catch, and
+# the two flags that push every branch. Not caught: a glob or matching refspec
+# (`'+*:*'`, `:`), whose `*` a rule cannot name since `*` is its own wildcard,
+# and a destination git completes to `main` (`HEAD:heads/main`). The ruleset
+# on `main` is the lock that holds whatever the patterns miss
+# (`test_ci_workflow.py`).
 ONTO_MAIN = (
     "origin main",
     "origin HEAD:main",

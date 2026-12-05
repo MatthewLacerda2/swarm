@@ -173,9 +173,12 @@ def report(paths: list[str], added: int, removed: int) -> str:
 def main(head: str = "HEAD", cwd: str = ".") -> str:
     """[`report`] for `head` against its merge base with `origin/main`.
 
-    Only what is committed counts. It gathers what the merge queue gathers
-    (`tools/merge_queue/judge.py`): the paths, and the lines added, which
-    GitHub counts as `git diff --numstat` does (a binary file adds none).
+    Only what is committed counts. The paths are the ones the merge queue
+    reads (`tools/merge_queue/judge.py`). The lines are `git diff --numstat`'s,
+    which match GitHub's `additions`, the queue's count, except for a renamed
+    file: with `--no-renames` it counts as all its lines removed and added,
+    where GitHub counts only its edits, so a large move may be a `refactor`
+    here and not to the queue.
     """
     command = ["git", "-c", "core.quotePath=false", "diff", *PLAIN_DIFF, "--numstat"]
     done = subprocess.run(
