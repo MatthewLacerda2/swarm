@@ -176,7 +176,8 @@ spends no tokens.
   checkout it runs from up to `origin/main`, then start the watch again with its
   `resume:` line.
 - **Ask without acting**: `make mergeable PR=<n>` asks every question the queue asks
-  before it merges, read-only (a coder can ask it before readying);
+  before it merges, read-only (a coder can ask it before readying; from a worktree
+  whose `tools/` is behind `main`'s it stops like the queue does, so rebase first);
   `make queue ARGS="--watch --dry-run"` runs one read-only pass. Never merge by hand
   beside a running queue: a pull request that must go now is labelled.
 
