@@ -89,8 +89,8 @@ async def _send_message(run: Run, agent: str, row: sqlite3.Row, closed: bool, in
         )
     if to == agent:
         return "That's you.", True, None
-    if not isinstance(to, str) or run.db.agent(to) is None:
-        task = run.db.task(to) if isinstance(to, str) else None
+    if not isinstance(to, str) or run.db.find_agent(to) is None:
+        task = run.db.find_task(to) if isinstance(to, str) else None
         if task is not None:
             return (
                 (
@@ -106,7 +106,7 @@ async def _send_message(run: Run, agent: str, row: sqlite3.Row, closed: bool, in
     run.db.event(agent, "message", {"to": to, "chars": len(body)})
     # Only a task's owner can change what the task is. What the owner tells its worker is
     # kept on the task, so the reviewer checks the work against the brief as it now stands.
-    task = run.db.task(to)
+    task = run.db.find_task(to)
     if task is not None and task["status"] in OPEN and (task["parent"] or "lead") == agent:
         decisions = json.loads(task["decisions"] or "[]") + [body.strip()]
         run.db.update_task(to, decisions=json.dumps(decisions, ensure_ascii=False))
@@ -142,7 +142,7 @@ async def _decide(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dic
     if owner and isinstance(tid, str) and not tid.startswith(owner + "."):
         tid = f"{owner}.{tid}"
     if tid not in waiting:
-        task = db.task(tid) if isinstance(tid, str) else None
+        task = db.find_task(tid) if isinstance(tid, str) else None
         if task is None or task["parent"] != owner:
             text = f"You have no task `{tid}`."
         else:
@@ -165,7 +165,7 @@ async def _decide(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dic
     accept = inp.get("accept")
     if not isinstance(accept, bool):
         return "`accept` must be true or false.", True, None
-    note = inp.get("note").strip() if isinstance(inp.get("note"), str) else ""
+    note = plan._text(inp.get("note"))
     if len(note) > MESSAGE_CHARS:
         return f"`note` is too long ({len(note):,} > {MESSAGE_CHARS:,} characters).", True, None
     task = db.task(tid)

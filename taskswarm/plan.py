@@ -64,10 +64,8 @@ def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
     problems: list[str] = []
     prefix = f"{owner}." if owner else ""
 
-    def full(name: object) -> object:
+    def full(name: str) -> str:
         """A sub-task may be named `x` or `<owner>.x`."""
-        if not isinstance(name, str) or not owner:
-            return name
         return name if name.startswith(prefix) else prefix + name
 
     goal, done_when = db.get_meta("goal"), db.get_meta("done_when")
@@ -107,7 +105,7 @@ def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
     touched: list[str] = []
 
     cancel_in = inp.get("cancel") or []
-    if not isinstance(cancel_in, list):
+    if not isinstance(cancel_in, list) or any(not isinstance(c, str) for c in cancel_in):
         problems.append("`cancel` must be a list of task ids.")
         cancel_in = []
     cancel = [full(c) for c in cancel_in]
@@ -133,9 +131,9 @@ def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
         if not isinstance(t, dict):
             problems.append(f"tasks[{i}] must be an object.")
             continue
-        tid = full(t.get("id"))
-        name = tid[len(prefix) :] if isinstance(tid, str) else None
-        if name is None or not ID_RE.match(name) or name in RESERVED or REVIEW_RE.match(name):
+        tid = full(t["id"]) if isinstance(t.get("id"), str) else ""
+        name = tid[len(prefix) :]
+        if not ID_RE.match(name) or name in RESERVED or REVIEW_RE.match(name):
             problems.append(
                 f"tasks[{i}]: `id` must be 1-24 of a-z, 0-9 and -, starting with a letter, and not one of "
                 f"{sorted(RESERVED)} or `review`."

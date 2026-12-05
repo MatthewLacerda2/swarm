@@ -36,7 +36,7 @@ def _jsonl(fd: int, bad: list[int]) -> Iterator[Json]:
 
 async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
     collection = inp.get("collection")
-    if collection not in run.store.schema:
+    if not isinstance(collection, str) or collection not in run.store.schema:
         have = ", ".join(f"`{c}`" for c in run.store.schema) or "none yet"
         return (
             (
@@ -88,7 +88,7 @@ def _store_change(action: str) -> Handler:
 
     async def handler(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict) -> Result:
         collection = inp.get("collection")
-        if collection not in run.store.schema:
+        if not isinstance(collection, str) or collection not in run.store.schema:
             have = ", ".join(f"`{c}`" for c in run.store.schema) or "none yet"
             return f"There is no collection `{collection}` (collections: {have}).", True, None
         if row["role"] == "worker" and (closed or run.db.task(agent)["status"] != "running"):

@@ -50,6 +50,7 @@ class FakeLLM:
         self.big: set[str] = set()
         self.models: dict[str, str | None] = {}
         self.settings: dict[str, tuple] = {}
+        self.bad: list[str] = []  # malformed script steps, failed on by make_run
 
     @staticmethod
     def who(messages: list[dict]) -> str:
@@ -89,10 +90,17 @@ class FakeLLM:
             "output_tokens": self.output_tokens,
         }
         thinking = {"type": "thinking", "thinking": f"{agent} thinks", "signature": "sig"}
-        if isinstance(step, str):
+        if isinstance(step, list):
+            content, stop = [thinking, *step], "tool_use"
+        elif isinstance(step, str):
             content, stop = [thinking, {"type": "text", "text": step}], "end_turn"
         else:
-            content, stop = [thinking, *step], "tool_use"
+            # The agent's loop takes this for an API error and stops the agent, so the test
+            # would never see it: make_run fails the test on it at teardown.
+            self.bad.append(
+                f"{agent}'s script gave {step!r}: a step is a list of tool calls or a string"
+            )
+            raise AssertionError(self.bad[-1])
         return llm.LLMResponse(
             content, stop, llm.usage_from_dict(usage, config.prices(model)), usage
         )
@@ -138,12 +146,14 @@ def make_run(tmp_path, monkeypatch):
         fake = FakeLLM(scripts, output_tokens)
         cfg.setdefault("plan_model", "")  # the lead plans, unless a test asks for the planner
         run = runmod.open_run(config.RunConfig(run_id=run_id, **cfg), fake, task)
-        made.append(run)
+        made.append((run, fake))
         return run, fake
 
     yield make
-    for run in made:
+    for run, _ in made:
         run.db.conn.close()
+    if bad := [b for _, fake in made for b in fake.bad]:
+        pytest.fail("\n".join(bad))
 
 
 BRIEF = (
@@ -151,7 +161,7 @@ BRIEF = (
     "Only companies with a public website count."
 )
 VERIFY = "Open three stored records and check that each source page names the company."
-COLLECTIONS = {
+COLLECTIONS: dict[str, dict] = {
     "companies": {
         "description": "Companies that make the thing",
         "key": ["name"],

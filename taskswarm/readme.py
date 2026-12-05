@@ -34,14 +34,14 @@ def render(run: Run) -> str:
     db, cfg = run.db, run.cfg
     status = db.get_meta("status")
     reason = db.get_meta("status_reason")
-    first = db.one("SELECT MIN(created) AS t FROM agents")["t"]
+    first = db.value("SELECT MIN(created) FROM agents")
     models = f"lead {cfg.lead_model}, workers and reviewers {cfg.worker_model}"
     others = sorted(
         {t["model"] for t in db.tasks() if t["model"] and t["model"] != cfg.worker_model}
     )
     if others:
         models += f" (some tasks on {', '.join(others)}; the task list says which)"
-    if db.agent("planner") is not None:
+    if db.find_agent("planner") is not None:
         models = f"plan drafted by {cfg.plan_model}, " + models
     out = [
         f"# Run `{cfg.run_id}`",

@@ -37,12 +37,15 @@ tools-python:
 
 lint tools: tools-python
 
-# ruff (its rules are in pyproject.toml), then the house lint: file and test
-# length and marker comments (tools/house_lint.py says why). Seconds; the
-# pre-commit hook runs this and nothing else.
+# ruff, then ty, the type checker (the settings of both are in pyproject.toml),
+# then the house lint: file and test length, marker comments, and a reason on
+# every type-checker silence (tools/house_lint.py says why). All three read
+# every Python file git would commit. Seconds; the pre-commit hook runs this
+# and nothing else.
 lint:
 	$(UV_RUN) ruff check .
 	$(UV_RUN) ruff format --check .
+	$(UV_RUN) ty check
 	$(TOOLS_PYTHON) tools/house_lint.py .
 
 # The repository's own tools (tools/), tested with unittest, after the docs
@@ -88,10 +91,12 @@ setup:
 	@echo "setup: hooks in .git/hooks no longer run, and a branch without .githooks/ runs none."
 	@echo "setup: to commit work in progress anyway, use 'git commit --no-verify'."
 
-# What `make lint` reads, as git pathspecs: every Python file, ruff's
-# settings, the lock `uv run --locked` holds them to, the Python they run on,
-# and the recipe itself.
-LINT_READS := '*.py' pyproject.toml uv.lock .python-version Makefile
+# What `make lint` reads, as git pathspecs: every Python file, the settings of
+# ruff and ty (pyproject.toml; a ty.toml would take precedence, so lint runs
+# for one and the house lint refuses it), the lock `uv run --locked` holds them
+# to (and the packages ty reads the types of), the Python they run on, and the
+# recipe itself.
+LINT_READS := '*.py' pyproject.toml ty.toml '*/ty.toml' uv.lock .python-version Makefile
 
 # The hook runs this while git's environment still points at the index being
 # committed, and passes what it prints to `pre-commit`: `lint`, or `skip` when
@@ -126,7 +131,7 @@ pre-commit: docs-lint
 		echo "pre-commit: uv.lock does not match pyproject.toml, so every gate refuses to run. Fix: uv lock, and stage uv.lock."; \
 		exit 1; \
 	elif ! $(MAKE) --no-print-directory lint; then \
-		echo "pre-commit: lint failed. Fix: make fix (file length, test length and marker comments by hand)."; \
+		echo "pre-commit: lint failed. Fix: make fix (type errors, file length, test length, marker comments and silences by hand)."; \
 		exit 1; \
 	fi
 	@echo "pre-commit: ok"

@@ -57,8 +57,8 @@ class Run:
 
     def task_model(self, agent: str) -> str:
         """The model of a task's worker or reviewer, by the agent's name or the task's id."""
-        row = self.db.agent(agent)
-        task = self.db.task(row["task"] if row is not None and row["task"] else agent)
+        row = self.db.find_agent(agent)
+        task = self.db.find_task(row["task"] if row is not None and row["task"] else agent)
         return (task["model"] if task is not None else None) or self.cfg.worker_model
 
 

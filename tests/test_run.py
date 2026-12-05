@@ -24,6 +24,7 @@ from conftest import (
 
 from taskswarm import config, orchestrator
 from taskswarm import run as runmod
+from taskswarm.db import DB
 
 
 def find_then_check() -> dict:
@@ -333,9 +334,9 @@ async def test_hard_stop_pauses_and_resume_continues(make_run):
 
     # a new process, a bigger budget
     cfg = config.RunConfig(**(run.cfg.to_dict() | {"run_budget": 5.0}))
-    probe = runmod.open_run(cfg, None)
-    probe.db.set_meta("config", cfg.to_dict())
-    probe.db.conn.close()
+    db = DB(cfg.run_dir / "run.db")
+    db.set_meta("config", cfg.to_dict())
+    db.conn.close()
     fake2 = FakeLLM(scripts, output_tokens=200)
     run2 = runmod.open_run(cfg, fake2)
     assert await orchestrator.execute(run2) == "done"

@@ -109,7 +109,8 @@ class TyingCallsToPullRequests(unittest.TestCase):
 
     def test_several_numbers_tie_only_when_they_agree(self) -> None:
         resolver = Resolver(pulls())
-        self.assertEqual(resolver.owner((9, 7), "main", "2026-03-02").number, 9)
+        tied = resolver.owner((9, 7), "main", "2026-03-02")
+        self.assertEqual(tied.number if tied else None, 9)
         self.assertIsNone(resolver.owner((9, 10), "main", "2026-03-02"))  # disagree
         self.assertIsNone(resolver.owner((60, 7), "main", "2026-03-02"))  # #60 still open
 
@@ -121,7 +122,8 @@ class TyingCallsToPullRequests(unittest.TestCase):
                 raw_pr(14, "2026-03-05T00:00:00Z", ref="feat/again"),
             )
         )
-        self.assertEqual(resolver.owner((), "feat/x", "2026-03-03T00:00:00Z").number, 11)
+        tied = resolver.owner((), "feat/x", "2026-03-03T00:00:00Z")
+        self.assertEqual(tied.number if tied else None, 11)
         self.assertIsNone(resolver.owner((), "feat/x", "2026-03-05T00:00:00Z"))  # after merge
         self.assertIsNone(resolver.owner((), "main", "2026-03-03T00:00:00Z"))  # a fork's main
         self.assertIsNone(resolver.owner((), "feat/again", "2026-03-03T00:00:00Z"))  # reused

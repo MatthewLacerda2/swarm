@@ -6,6 +6,7 @@ import json
 
 from conftest import COLLECTIONS, record
 
+from taskswarm import handlers
 from taskswarm.schema import schema_problems
 from taskswarm.store import Store
 
@@ -299,3 +300,20 @@ def test_a_store_from_before_numbering_gets_numbers(tmp_path):
     assert [r["_id"] for r in lines(again, "companies")] == [1, 2]
     assert again.write("companies", [record("Coil")], "t", "t").accepted == 1
     assert lines(again, "companies")[2]["_id"] == 3
+
+
+async def test_a_collection_that_is_not_a_name_is_refused(make_run):
+    """`collection` is whatever JSON the agent sent: one that can't name a collection is
+    refused, where a list used to crash the call (an unhashable key)."""
+    run, _ = make_run({})
+    run.db.add_agent("lead", "lead")
+    pick = {"ids": [1], "reason": "the record is a duplicate"}
+    for tool, inp in (
+        ("store_write", {"records": [record("Acme")]}),
+        ("store_update", pick | {"set": {"name": "Acme"}}),
+        ("store_delete", pick),
+    ):
+        text, is_error, _ = await handlers.handle(
+            run, "lead", False, tool, inp | {"collection": ["companies"]}
+        )
+        assert is_error and "There is no collection" in text, (tool, text)

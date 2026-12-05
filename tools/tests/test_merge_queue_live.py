@@ -191,8 +191,10 @@ class Queue(unittest.TestCase):
     def test_mergeable_says_what_is_missing_and_the_command(self) -> None:
         pull = self.bump(9)
         self.hub.pulls[9] = pull
-        gate = judge.MainGate(self.hub, self.clone, [CI_OK], Memory(None), True)
-        status = cli.mergeable(self.hub, self.clone, judge.Judge(self.hub, self.clone, gate), 9)
+        # FakeHub and FakeClone answer what GitHub and git would, without being them.
+        gate = judge.MainGate(self.hub, self.clone, [CI_OK], Memory(None), True)  # ty: ignore[invalid-argument-type]
+        # FakeHub and FakeClone answer what GitHub and git would, without being them.
+        status = cli.mergeable(self.hub, self.clone, judge.Judge(self.hub, self.clone, gate), 9)  # ty: ignore[invalid-argument-type]
         self.assertEqual(status, cli.HANDED_STATUS)
         said = self.out.getvalue()
         self.assertIn("mergeable #9: no", said)

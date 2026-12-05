@@ -29,11 +29,13 @@ adds what changes when several branches are in flight at once.
 ## Before marking it ready
 
 **Green locally.** `make check` runs every gate: `make lint` (ruff check, ruff format
-check, the house lint), `make tools` (the docs lint and the tests of `tools/`), and
-`make test` (the whole suite on real sandboxes, about 100 seconds). While working, run
-the one you need; `make fix` applies the formatter and ruff's safe fixes. CI runs these
-exact targets, so a local green is a real prediction, as long as your environment
-matches CI's (*CI as it runs today*, below). `uv run --locked` refuses a `uv.lock` that
+check, `ty check` for the types, the house lint), `make tools` (the docs lint and the
+tests of `tools/`), and `make test` (the whole suite on real sandboxes, about 100
+seconds). While working, run the one you need; `make fix` applies the formatter and
+ruff's safe fixes, and repairs no type error: those are fixed by hand, or silenced
+inline as `ty: ignore[<rule>]` with a written reason where the checker is wrong. CI
+runs these exact targets, so a local green is a real prediction, as long as your
+environment matches CI's (*CI as it runs today*, below). `uv run --locked` refuses a `uv.lock` that
 no longer matches `pyproject.toml`, so a stale lock fails the gate instead of judging
 other packages; run `uv lock` and commit it.
 

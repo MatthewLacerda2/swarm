@@ -159,6 +159,12 @@ class DB:
     def one(self, sql: str, params: tuple | dict = ()) -> sqlite3.Row | None:
         return self.conn.execute(sql, params).fetchone()
 
+    # Any: what a column holds is up to the query.
+    def value(self, sql: str, params: tuple | dict = ()) -> Any:  # noqa: ANN401
+        """The first column of an aggregate's one row (COUNT, SUM, MIN, MAX without GROUP
+        BY): such a query always gives exactly one row, so there is no None to check."""
+        return self.conn.execute(sql, params).fetchone()[0]
+
     def all(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
         return self.conn.execute(sql, params).fetchall()
 
@@ -190,8 +196,15 @@ class DB:
     def agents(self) -> list[sqlite3.Row]:
         return self.all("SELECT * FROM agents ORDER BY created, id")
 
-    def agent(self, agent_id: str) -> sqlite3.Row | None:
+    def find_agent(self, agent_id: str) -> sqlite3.Row | None:
+        """The agent of that name, or None: for a name that may not be one yet."""
         return self.one("SELECT * FROM agents WHERE id = ?", (agent_id,))
+
+    def agent(self, agent_id: str) -> sqlite3.Row:
+        """An agent the caller knows exists (`find_agent` when it may not)."""
+        if (row := self.find_agent(agent_id)) is None:
+            raise LookupError(f"no agent {agent_id!r} in this run")
+        return row
 
     # --- messages ------------------------------------------------------------------
 
@@ -205,10 +218,10 @@ class DB:
 
     def history(self, agent: str) -> list[dict]:
         """What the API gets: everything from the latest compaction block on."""
-        last = self.one(
-            "SELECT MAX(id) AS id FROM messages WHERE agent = ? AND kind = 'compaction'", (agent,)
+        last = self.value(
+            "SELECT MAX(id) FROM messages WHERE agent = ? AND kind = 'compaction'", (agent,)
         )
-        start = last["id"] if last and last["id"] is not None else 0
+        start = last if last is not None else 0
         rows = self.all(
             "SELECT role, content FROM messages WHERE agent = ? AND id >= ? ORDER BY id",
             (agent, start),
@@ -220,8 +233,15 @@ class DB:
     def tasks(self) -> list[sqlite3.Row]:
         return self.all("SELECT * FROM tasks ORDER BY seq")
 
-    def task(self, task_id: str) -> sqlite3.Row | None:
+    def find_task(self, task_id: str) -> sqlite3.Row | None:
+        """The task of that id, or None: for an id an agent gave, or a name that may not be a task."""
         return self.one("SELECT * FROM tasks WHERE id = ?", (task_id,))
+
+    def task(self, task_id: str) -> sqlite3.Row:
+        """A task the caller knows exists (`find_task` when it may not)."""
+        if (row := self.find_task(task_id)) is None:
+            raise LookupError(f"no task {task_id!r} in this run")
+        return row
 
     def update_task(self, task_id: str, **fields: str | int | float | None) -> None:
         sets = ", ".join(f"{k} = ?" for k in fields)
@@ -239,11 +259,12 @@ class DB:
 
     def tree_spent(self, root: str) -> float:
         """Spent by a top-level task, its reviewers and everything under it."""
-        row = self.one(
-            "SELECT COALESCE(SUM(spent), 0) AS s FROM agents WHERE task = ? OR task LIKE ?",
-            (root, root + ".%"),
+        return float(
+            self.value(
+                "SELECT COALESCE(SUM(spent), 0) FROM agents WHERE task = ? OR task LIKE ?",
+                (root, root + ".%"),
+            )
         )
-        return float(row["s"])
 
     # --- inbox ---------------------------------------------------------------------
 
@@ -278,8 +299,7 @@ class DB:
         )
 
     def total_spent(self) -> float:
-        row = self.one("SELECT COALESCE(SUM(cost), 0) AS s FROM usage")
-        return float(row["s"])
+        return float(self.value("SELECT COALESCE(SUM(cost), 0) FROM usage"))
 
 
 class _Tx:

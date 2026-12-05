@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, NotRequired, Protocol, TypedDict, Unpack
 
 from . import config
 from .tools import TOOLS
@@ -161,7 +161,7 @@ class Budget:
         A sub-team spends its parent task's money: splitting a task buys parallel
         work and fresh memories, never more budget.
         """
-        row = self.db.agent(agent)
+        row = self.db.find_agent(agent)
         if row is None or not row["task"]:
             return math.inf
         return self.cfg.task_budget - self.db.tree_spent(row["task"].split(".")[0])
@@ -265,16 +265,21 @@ class AnthropicLLM:
     ) -> LLMResponse:
         cache = CACHE_1H if long_cache else CACHE_5M
         t0 = time.monotonic()
-        async with self.client.beta.messages.stream(
-            model=model,
-            tools=TOOLS,
-            system=[b | {"cache_control": cache} for b in system],
-            thinking={"type": "adaptive", "display": "summarized"},
-            output_config={"effort": effort},
-            betas=BETAS,
-            cache_control=cache,
+        # The request is the plain JSON the run keeps: the tools, the system blocks, the
+        # conversation as stored. The SDK types each parameter as a TypedDict of its own,
+        # which JSON read back from the database can't be declared as; the API checks the
+        # shapes when the request arrives.
+        request: dict[str, Any] = {
+            "model": model,
+            "tools": TOOLS,
+            "system": [b | {"cache_control": cache} for b in system],
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": effort},
+            "betas": BETAS,
+            "cache_control": cache,
             **kwargs,
-        ) as stream:
+        }
+        async with self.client.beta.messages.stream(**request) as stream:
             msg = await stream.get_final_message()
         raw_usage = msg.usage.to_dict()
         return LLMResponse(

@@ -11,7 +11,12 @@ dependencies = [
 task-swarm = "taskswarm.__main__:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff==0.17.3"]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff==0.17.3",
+    "ty==1.2.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -42,3 +47,24 @@ ignore = ["E501"]
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
+# The type checker (`make lint`). It reads every Python file git would commit,
+# as ruff does: the tool, its tests, the connectors and tools/.
+[tool.ty.environment]
+# tools/regression.py also runs as a script, with its own folder on the path,
+# and imports its neighbours by their bare names then.
+extra-paths = ["tools"]
+
+[tool.ty.analysis]
+# The connectors' own dependencies (connectors/README.md): installed by whoever
+# runs a connector, never in the project's environment.
+allowed-unresolved-imports = ["duckdb", "openpyxl", "pyarrow"]
+
+[tool.ty.rules]
+# A silence that no longer silences anything is removed, not left to hide the
+# next error on its line.
+unused-ignore-comment = "error"
+
+[tool.ty.terminal]
+# A warning fails the gate as an error does: a warning nobody must act on is noise.
+error-on-warning = true

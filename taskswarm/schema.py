@@ -174,6 +174,10 @@ class StoreSchema:
     keys: dict[str, dict[tuple, str]]
     counts: Counter
 
+    def _path(self, collection: str) -> Path:
+        """Where a collection's records are kept: the Store says."""
+        raise NotImplementedError
+
     def merge_problems(self, collections: dict) -> list[str]:
         """What stops `collections` from being merged into the current schema."""
         out = schema_problems(collections)

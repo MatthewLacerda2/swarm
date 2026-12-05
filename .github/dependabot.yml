@@ -6,9 +6,11 @@
 version: 2
 
 updates:
-  # pyproject.toml's ranges and uv.lock's pins, the dev group's (pytest, ruff)
-  # included. A bump of ruff can bring a new rule or a new format: it goes red
-  # on `lint`, and `make fix` on its branch is the change it needs.
+  # pyproject.toml's ranges and uv.lock's pins, the dev group's (pytest, ruff,
+  # ty) included. A bump of ruff can bring a new rule or a new format: it goes
+  # red on `lint`, and `make fix` on its branch is the change it needs. A bump
+  # of ty can bring a new diagnostic: it goes red on `lint` too, and the code
+  # is fixed by hand (`make fix` does not touch types).
   - package-ecosystem: uv
     directory: /
     schedule: { interval: weekly }

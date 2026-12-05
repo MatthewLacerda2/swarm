@@ -100,7 +100,7 @@ jobs:
             echo "test=true" | tee -a "$GITHUB_OUTPUT"
           fi
 
-  # ruff and the house lint, on every change.
+  # ruff, ty (the type checker) and the house lint, on every change.
   lint:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04

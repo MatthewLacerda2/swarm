@@ -22,6 +22,19 @@ over. Any other string still counts, every line it spans.
      one directly above it. A reason is something besides separators and
      markers, so ``# lint: allow(marker) # FIXME`` gives none, while a reason
      may quote the word.
+  4. ``silence``: a comment that silences the type checker (ty, run by
+     ``make lint``) is ``ty: ignore[<rule>]``: it names the rule it silences
+     and gives a reason: after it in the same comment, up to the next ``#``, or
+     in a comment alone on the line directly above. A reason is prose, two
+     words or more, that does not open as a tool's instruction does
+     (``<word>:``, as in ``fmt: skip`` or ``noqa: E501``). A silence is for
+     where the checker is wrong, and the reason says how. ``type: ignore`` in
+     any form is refused: bare, it silences every error on its line, and ty
+     does not read the rule names in its brackets, which are mypy's. ty's
+     settings live in the scanned folder's ``pyproject.toml`` alone: a
+     ``ty.toml`` anywhere is refused, since ty would read it instead, and no
+     rule is set to ``ignore``, in ``[tool.ty.rules]`` or in an override,
+     which silences it everywhere with nowhere for a reason to stand.
 
 Every finding says what is wrong and what to do about it, and the run ends with
 the count. Run as ``python3.14 tools/house_lint.py`` to scan the repository, or
@@ -40,6 +53,7 @@ import re
 import subprocess
 import sys
 import tokenize
+import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -64,6 +78,30 @@ _MARKER_REASON = re.compile(r"[^\s:—#*/-]")
 MARKER_ADVICE = (
     "do it now, or open an issue and delete the comment "
     "(a comment that must name the word ends with 'lint: allow(marker) <why>')"
+)
+
+# A type-checker silence: which checker's form, the rules it names, and the rest
+# of the comment, where its reason may stand.
+_SILENCE = re.compile(r"\b(ty|type):\s*ignore\b(\[[^\]]*\])?(.*)")
+# What a reason is: prose, at least two words, that does not open as an
+# instruction to a tool does (`noqa:`, `fmt:`, `pragma:`, `ty:`...).
+_INSTRUCTION = re.compile(r"\s*[\w-]+:")
+_WORD = re.compile(r"[^\W_]+")
+# The rules a silence names: one or more, comma-separated.
+_RULES = re.compile(r"\[\s*[\w-]+(?:\s*,\s*[\w-]+)*\s*\]")
+SILENCE_CONFIG = (
+    "silence the lines where the checker is wrong, each with 'ty: ignore[<rule>]' and a reason, "
+    "and fix the rest"
+)
+# ty reads a ty.toml in place of pyproject.toml's [tool.ty] when there is one.
+TY_TOML_ADVICE = (
+    "a ty.toml takes precedence over [tool.ty] in pyproject.toml, the one place the gate and "
+    "the silence rule read ty's settings: put ty's settings in pyproject.toml and delete this file"
+)
+SILENCE_FORM = "write 'ty: ignore[<rule>]', which names the rule ty reports"
+SILENCE_REASON = (
+    "say why the checker is wrong, after the silence in the same comment or in the comment "
+    "directly above; if it is right, fix the code instead"
 )
 
 # Folders inside the scanned tree that are not the repository's source.
@@ -197,6 +235,55 @@ def check_markers(path: Path, comments: dict[int, str]) -> list[str]:
     return violations
 
 
+def _is_reason(text: str) -> bool:
+    """Whether ``text``, a comment's body, gives a reason. The reason is what it
+    says up to the next ``#``, which starts another comment or another tool's
+    pragma; it is prose (two words or more) and not itself an instruction to a
+    tool, so neither ``fmt: skip`` nor a bare ``noqa`` passes for one."""
+    said = text.split("#", 1)[0]
+    return not _INSTRUCTION.match(said) and len(_WORD.findall(said)) >= 2
+
+
+def _reason_above(comments: dict[int, str], code: set[int], line: int) -> bool:
+    """Whether the line directly above ``line`` holds only a comment, and that
+    comment gives a reason. A comment trailing code there belongs to that code."""
+    above = comments.get(line - 1)
+    return above is not None and line - 1 not in code and _is_reason(above.removeprefix("#"))
+
+
+def check_silences(path: Path, comments: dict[int, str], code: set[int]) -> list[str]:
+    """Rule 4: a type-checker silence names its rule and says why."""
+    violations: list[str] = []
+    for line, comment in comments.items():
+        found = _SILENCE.search(comment)
+        if not found:
+            continue
+        form, rules, rest = found.groups()
+        if form == "type" or not _RULES.fullmatch(rules or ""):
+            violations.append(f"{path}:{line}: '{form}: ignore{rules or ''}': {SILENCE_FORM}")
+        elif not (_is_reason(rest) or _reason_above(comments, code, line)):
+            violations.append(f"{path}:{line}: a silence without a reason: {SILENCE_REASON}")
+    return violations
+
+
+def check_ty_settings(path: Path, text: str) -> list[str]:
+    """Rule 4 in ``pyproject.toml``: no rule of ty's turned off."""
+    try:
+        ty = tomllib.loads(text).get("tool", {}).get("ty", {})
+    except tomllib.TOMLDecodeError as exc:
+        return [f"{path}: not valid TOML ({exc}): fix it, the silence rule cannot read it"]
+    tables = [("[tool.ty.rules]", ty.get("rules", {}))] + [
+        (f"override {n} of [[tool.ty.overrides]]", over.get("rules", {}))
+        for n, over in enumerate(ty.get("overrides", []), 1)
+    ]
+    return [
+        f"{path}: {where} sets `{rule}` to ignore: {SILENCE_CONFIG}"
+        for where, rules in tables
+        for rule, level in rules.items()
+        if level == "ignore"
+    ]
+
+
 def check_source(path: Path, source: str, *, in_tree: Path | None = None) -> list[str]:
     """Every rule against one file's source text. ``in_tree`` is where the file
     sits in the tree being scanned, and whether it is under ``tests/`` is read
@@ -215,11 +302,13 @@ def check_source(path: Path, source: str, *, in_tree: Path | None = None) -> lis
         check_file_length(path, comments, code, under_tests=under_tests)
         + check_test_lengths(path, tree, code, under_tests=under_tests)
         + check_markers(path, comments)
+        + check_silences(path, comments, code)
     )
 
 
-def _git_files(root: Path) -> list[Path] | None:
-    """The Python files git would commit under ``root``, or None outside a work tree."""
+def _git_files(root: Path, pattern: str = "*.py") -> list[Path] | None:
+    """The files matching ``pattern`` git would commit under ``root``, or None
+    outside a work tree."""
     try:
         listed = subprocess.run(
             [
@@ -232,7 +321,7 @@ def _git_files(root: Path) -> list[Path] | None:
                 "--others",
                 "--exclude-standard",
                 "--",
-                "*.py",
+                pattern,
             ],
             capture_output=True,
             text=True,
@@ -244,13 +333,18 @@ def _git_files(root: Path) -> list[Path] | None:
     return sorted({root / name for name in listed.split("\0") if name and (root / name).is_file()})
 
 
-def iter_python_files(root: Path) -> list[Path]:
-    """Python files under ``root``: what git would commit, or, outside git, every
-    one but those in caches and virtualenvs."""
-    files = _git_files(root)
+def iter_files(root: Path, pattern: str) -> list[Path]:
+    """Files matching ``pattern`` under ``root``: what git would commit, or,
+    outside git, every one but those in caches and virtualenvs."""
+    files = _git_files(root, pattern)
     if files is None:
-        files = sorted(root.rglob("*.py"))
+        files = sorted(root.rglob(pattern))
     return [p for p in files if not SKIPPED.intersection(p.relative_to(root).parts)]
+
+
+def iter_python_files(root: Path) -> list[Path]:
+    """Python files under ``root``, as ``iter_files`` finds them."""
+    return iter_files(root, "*.py")
 
 
 def scan(root: Path) -> list[str]:
@@ -278,6 +372,12 @@ def scan(root: Path) -> list[str]:
             )
             continue
         violations.extend(check_source(path, source, in_tree=name / path.relative_to(root)))
+    # `*ty.toml`: a bare name would match only at the root, for git and for rglob alike.
+    elsewhere = [p for p in iter_files(root, "*ty.toml") if p.name == "ty.toml"]
+    violations += [f"{path}: {TY_TOML_ADVICE}" for path in elsewhere]
+    settings = root / "pyproject.toml"
+    if settings.is_file():
+        violations.extend(check_ty_settings(settings, settings.read_text(encoding="utf-8")))
     return violations
 
 

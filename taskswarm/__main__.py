@@ -108,12 +108,17 @@ def cmd_run(args: argparse.Namespace) -> int:
 def cmd_resume(args: argparse.Namespace) -> int:
     from . import llm
     from . import run as runmod
+    from .db import DB
 
     cfg = config.RunConfig(run_id=args.run_id)
     if not (cfg.run_dir / "run.db").exists():
         raise SystemExit(f"no run {args.run_id} under {config.RUNS_ROOT}")
-    probe = runmod.open_run(cfg, client=None)  # type: ignore[arg-type]
-    cfg = probe.cfg
+    # The run's own settings, read and changed before it opens: no model is called yet.
+    db = DB(cfg.run_dir / "run.db")
+    stored = db.get_meta("config")
+    if stored is None:
+        raise SystemExit(f"no run {args.run_id}")
+    cfg = config.RunConfig.from_dict(stored)
     if args.budget is not None or args.set:
         if args.budget is not None:
             cfg.scale_caps(max(1.0, args.budget / cfg.run_budget))
@@ -121,8 +126,8 @@ def cmd_resume(args: argparse.Namespace) -> int:
         _apply(cfg, args.set)
         if problems := cfg.problems():
             raise SystemExit("This run can't continue:\n" + "\n".join(f"- {p}" for p in problems))
-        probe.db.set_meta("config", cfg.to_dict())
-    probe.db.conn.close()
+        db.set_meta("config", cfg.to_dict())
+    db.conn.close()
     run = runmod.open_run(cfg, llm.AnthropicLLM(config.read_api_key()))
     return _execute(run)
 

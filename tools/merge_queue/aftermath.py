@@ -151,6 +151,7 @@ class Aftermath:
 
     def settled(self, number: int) -> bool:
         """Whether GitHub's record says merged, asked for up to half a minute."""
+        assert self.hub is not None  # None only in tests of the local steps, which never ask
         for _ in range(SETTLE_TRIES):
             if self.hub.merged(number):
                 return True

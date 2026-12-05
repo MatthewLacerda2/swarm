@@ -42,7 +42,7 @@ class PreCommit(unittest.TestCase):
     def test_the_docs_lint_runs_before_the_lint_gate(self) -> None:
         # A prerequisite runs before the recipe, whose first branch is the gate.
         rule = re.search(r"^pre-commit:(.*)$", MAKEFILE.read_text(), flags=re.MULTILINE)
-        self.assertIsNotNone(rule, "the Makefile has no pre-commit rule")
+        assert rule is not None, "the Makefile has no pre-commit rule"
         self.assertEqual(rule.group(1).split()[:1], ["docs-lint"])
         lines = planned("skip")
         docs = next(i for i, line in enumerate(lines) if DOCS_LINT in line)
