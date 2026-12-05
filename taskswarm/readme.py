@@ -91,7 +91,8 @@ def render(run: Run) -> str:
     where += [
         "| `work/<agent>/` | Each agent's own files: downloads, scripts, notes |",
         "| `outputs/<agent>/NNNN.txt` | The full output of every command an agent ran |",
-        "| `run.db` | SQLite: the plan (`tasks`), every conversation (`messages`), costs (`usage`), commands |",
+        "| `run.db` | SQLite: the plan (`tasks`), every conversation (`messages`), costs (`usage`), commands, "
+        "what happened when, web searches included (`events`) |",
     ]
     out.append("## Where things are\n\n| Path | What it holds |\n|---|---|\n" + "\n".join(where))
 
@@ -156,32 +157,48 @@ def render(run: Run) -> str:
     return "\n\n".join(out) + "\n"
 
 
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _searches(run: Run) -> str:
-    """Every web search, in order, and which ones the engines did not answer: so "searched
-    and found nothing", "never searched" and "the engines were blocked" read differently."""
+    """Every web search the gate logged, and which ones were not answered: so "searched and
+    found nothing", "never searched" and "the engines were blocked" read differently. The
+    same search not answered several times in a row (an agent retrying blocked engines) is
+    one line."""
     rows = run.db.all(
         "SELECT kind, detail FROM events WHERE kind IN ('search', 'search_unanswered') ORDER BY id"
     )
     if not rows:
-        return "## Web searches\n\nNo agent searched the web."
-    lines, unanswered = [], 0
-    for n, r in enumerate(rows, 1):
+        return "## Web searches\n\nNo web search was logged."
+    lines: list[tuple[str, int]] = []  # (the line, how many times in a row)
+    unanswered = 0
+    for r in rows:
         d = json.loads(r["detail"])
-        q = " ".join(d["q"].replace("`", "'").split())  # one line, and a code span can't break
-        line = f"{n}. `{q}`" if q else f"{n}. (an empty query)"
+        q = _one_line(d["q"]).replace("`", "'")  # a code span can't break
+        text = f"`{q}`" if q else "(an empty query)"
+        if "page" in d:
+            text += f", page {_one_line(str(d['page']))}"
         if r["kind"] == "search_unanswered":
             unanswered += 1
-            line += f": **not answered**, {d['why']}"
-        lines.append(line)
+            text += f": **not answered**, {_one_line(d['why'])}"
+        if lines and r["kind"] == "search_unanswered" and lines[-1][0] == text:
+            lines[-1] = (text, lines[-1][1] + 1)
+        else:
+            lines.append((text, 1))
     limit = run.cfg.max_searches
     counted = (
         f"counted against the run's limit of {limit}" if limit else "counted (no limit was set)"
     )
+    listed = "\n".join(
+        f"{n}. {text}" + (f" ({times} times in a row)" if times > 1 else "")
+        for n, (text, times) in enumerate(lines, 1)
+    )
     return (
-        f"## Web searches\n\nIn the order they were made, from the `search` and `search_unanswered` "
-        f"events in `run.db`. {len(rows) - unanswered} answered, {counted}; {unanswered} not "
-        "answered and not counted. A search not answered says nothing about what is published."
-        "\n\n" + "\n".join(lines)
+        "## Web searches\n\nIn the order their answers came back, from the `search` and "
+        f"`search_unanswered` events in `run.db`. {len(rows) - unanswered} answered, {counted}; "
+        f"{unanswered} not answered and not counted. A search not answered says nothing about "
+        "what is published.\n\n" + listed
     )
 
 
