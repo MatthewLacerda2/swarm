@@ -273,8 +273,10 @@ async def test_cannot_see_or_signal_host_processes(sb):
     assert res.exit_code != 0
     res = await sh(sb, "ls /proc | grep -cE '^[0-9]+$'")
     assert int(res.output.strip()) < 20
+    # PID 1 is the sandbox's own bwrap, not the host's init (its arguments may name
+    # /run/systemd/..., the DNS file it binds on a host with systemd-resolved).
     res = await sh(sb, "cat /proc/1/cmdline | tr '\\0' ' '")
-    assert "systemd" not in res.output
+    assert res.output.split()[0].endswith("bwrap"), res.output[:200]
 
 
 async def test_no_controlling_tty(sb):
