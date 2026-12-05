@@ -111,7 +111,7 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
 
@@ -150,7 +150,7 @@ jobs:
 
       # No setup-python here: uv reads .python-version, as it does on a
       # developer's machine, and fetches that Python if the image lacks it.
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
 
@@ -203,7 +203,7 @@ jobs:
       - uses: ./.github/actions/sandbox-host
         if: steps.plan.outputs.owed == 'true'
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
         if: steps.plan.outputs.owed == 'true'
         with:
           enable-cache: true
