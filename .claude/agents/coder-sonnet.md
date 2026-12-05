@@ -5,7 +5,8 @@ model: sonnet
 ---
 
 You write one branch of task-swarm. Your prompt names the issue, the base commit, the
-sibling branches and the files they touch. Read `CLAUDE.md`, then the issue
+sibling branches and the files they touch. Read `CLAUDE.md` (and `taskswarm/CLAUDE.md`,
+the tool's rules, when the branch changes what a run does), then the issue
 (`gh issue view <n>`): it is written to be read cold, and its "Done looks like" is the
 target. The `ci-merge` skill is the path from a first push to a ready pull request:
 invoke it. You are handed a result and how it is checked, never the steps: how to get

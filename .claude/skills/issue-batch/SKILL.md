@@ -91,7 +91,7 @@ the first landed in**, so its own run re-verifies the pair. Branches whose diffs
 no surface need nothing.
 
 **Keep a rule and its enforcement on one branch.** What agents are told and what the
-code enforces must say the same thing (`CLAUDE.md`, *Rules*: every number an agent is
+code enforces must say the same thing (`taskswarm/CLAUDE.md`: every number an agent is
 told comes from `RunConfig` and is the one the code enforces). A sentence in
 `taskswarm/prompts/system.md` on one branch and its check in a handler on another can
 both be green while a run tells agents something untrue.
