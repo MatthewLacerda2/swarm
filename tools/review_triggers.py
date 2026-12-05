@@ -13,8 +13,14 @@ into several (a module that becomes a package, or a part moved into a file of
 its own) adds its new paths to the group of the file it came from, so what the
 review guarded stays guarded. `*` stops at a `/`, `**` does not.
 
-Beside the paths, **refactor** is the `refactor` label (on the pull request or
-an issue it closes), or more than [`REFACTOR_LINES`] lines added.
+Beside the paths, two triggers look at more than a file's name:
+
+- **CI and the gates** counts `pyproject.toml` only when something the gates
+  read changes ([`gated`]): a dependency's new version, or a new dependency of
+  the tool, is not a CI change. Workflows count whatever changes: a new
+  version of an action is new code running in CI;
+- **refactor** is the `refactor` label (on the pull request or an issue it
+  closes), or more than [`REFACTOR_LINES`] lines added.
 
 What it cannot see (code moved between files in a small diff, a gate that
 starts reading a file not listed here) is still for the session that labels
@@ -29,15 +35,18 @@ Run on a branch it names the triggers and the effort the review runs at
     python3.14 -m tools.review_triggers <head>   # any commit, e.g. `FETCH_HEAD`
 
 For paths not written yet (an issue's plan), it answers by path alone, with no
-level:
+level, so `pyproject.toml` is a trigger there:
 
     python3.14 -m tools.review_triggers --paths <path>...
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
+import tomllib
+from collections.abc import Callable
 from pathlib import PurePosixPath
 
 TRIGGERS: dict[str, tuple[str, ...]] = {
@@ -120,10 +129,84 @@ def matches(patterns: tuple[str, ...], path: str) -> bool:
     return any(PurePosixPath(path).full_match(pattern) for pattern in patterns)
 
 
+# `pyproject.toml` holds the gates' settings beside what the tool depends on.
+# What the tool runs on (`[project]`'s `dependencies` and
+# `optional-dependencies`) is judged by the gates like any code, so it is left
+# out whole; the dependency groups are the gates' own tools, so which ones they
+# name counts, but not the versions they pin. Everything else counts.
+PYPROJECT = "pyproject.toml"
+RUN_TIME = ("dependencies", "optional-dependencies")
+# A requirement as PEP 508 writes it: a name, its extras, the versions it
+# asks for, then a marker (`; python_version < "3.15"`) or an `@ url`.
+REQUIREMENT = re.compile(r"\s*([A-Za-z0-9][\w.-]*)\s*(\[[^\]]*\])?\s*[^;@]*(.*)", re.DOTALL)
+
+
+def unversioned(requirement: object) -> object:
+    """A requirement without the versions it asks for; anything else (an
+    `include-group` table) as it is."""
+    found = REQUIREMENT.fullmatch(requirement) if isinstance(requirement, str) else None
+    if found is None:
+        return requirement
+    name, extras, rest = found.groups()
+    return (name, (extras or "").replace(" ", ""), rest.strip())
+
+
+def gate_part(pyproject: str) -> dict:
+    """What the gates read of a `pyproject.toml`: all of it but the tool's own
+    dependencies, with the dependency groups' versions taken out."""
+    data = tomllib.loads(pyproject)
+    project, groups = data.get("project"), data.get("dependency-groups")
+    if isinstance(project, dict):
+        data["project"] = {key: v for key, v in project.items() if key not in RUN_TIME}
+    if isinstance(groups, dict):
+        data["dependency-groups"] = {
+            name: [unversioned(r) for r in group] if isinstance(group, list) else group
+            for name, group in groups.items()
+        }
+    return data
+
+
+def gated(before: str | None, after: str | None) -> bool:
+    """Whether a `pyproject.toml` change touches something the gates read.
+
+    `before` and `after` are the file at the merge base and at the head, `None`
+    where git has no such file. A side that is missing or does not parse counts
+    as a change: failing safe sends a pull request to review, never past it.
+    """
+    if before is None or after is None:
+        return True
+    try:
+        return gate_part(before) != gate_part(after)
+    except tomllib.TOMLDecodeError:
+        return True
+
+
+# The files on a trigger's list whose change counts only when their gate part
+# moves, each with the judge that reads both sides.
+GATED: dict[str, Callable[[str | None, str | None], bool]] = {PYPROJECT: gated}
+
+
+def ungated(paths: list[str], sides: Callable[[str], tuple[str | None, str | None]]) -> list[str]:
+    """The [`GATED`] files among `paths` whose gate part did not move.
+
+    `sides(path)` is the file at the merge base and at the head; it is asked
+    only for a [`GATED`] file the change holds.
+    """
+    return [path for path, moved in GATED.items() if path in paths and not moved(*sides(path))]
+
+
 def hits(
-    paths: list[str], additions: int = 0, labels: list[str] | tuple[str, ...] = ()
+    paths: list[str],
+    additions: int = 0,
+    labels: list[str] | tuple[str, ...] = (),
+    quiet: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
-    """The triggers a change hits, each with what tripped it; empty when none."""
+    """The triggers a change hits, each with what tripped it; empty when none.
+
+    `quiet` are the files [`ungated`] found: they count for no trigger. Left
+    out, a [`GATED`] file counts by its path alone.
+    """
+    paths = [path for path in paths if path not in quiet]
     found = []
     for trigger, patterns in TRIGGERS.items():
         touched = sorted(p for p in paths if matches(patterns, p))
@@ -171,9 +254,11 @@ UPSTREAM = "origin/main"
 NO_TRIGGER = "no trigger: the review is not required, unless a `refactor` label asks for it."
 
 
-def report(paths: list[str], added: int, removed: int) -> str:
+def report(
+    paths: list[str], added: int, removed: int, quiet: list[str] | tuple[str, ...] = ()
+) -> str:
     """The triggers hit, one per line, then the level; or that there is none."""
-    found = hits(paths, added)
+    found = hits(paths, added, (), quiet)
     if not found:
         return NO_TRIGGER
     return "\n".join([*found, f"level: {level(found, added + removed)}"])
@@ -182,24 +267,38 @@ def report(paths: list[str], added: int, removed: int) -> str:
 def main(head: str = "HEAD", cwd: str = ".") -> str:
     """[`report`] for `head` against its merge base with `origin/main`.
 
-    Only what is committed counts. The paths are the ones the merge queue
-    reads (`tools/merge_queue/judge.py`). The lines are `git diff --numstat`'s,
+    Only what is committed counts. It gathers what the merge queue gathers
+    (`tools/merge_queue/judge.py`): the paths, and both sides of each
+    [`GATED`] file the change holds. The lines are `git diff --numstat`'s,
     which match GitHub's `additions`, the queue's count, except for a renamed
     file: with `--no-renames` it counts as all its lines removed and added,
     where GitHub counts only its edits, so a large move may be a `refactor`
     here and not to the queue.
     """
-    command = ["git", "-c", "core.quotePath=false", "diff", *PLAIN_DIFF, "--numstat"]
-    done = subprocess.run(
-        [*command, f"{UPSTREAM}...{head}"], cwd=cwd, capture_output=True, text=True, check=False
-    )
-    if done.returncode != 0:
-        raise SystemExit(f"review-triggers: git diff failed: {done.stderr.strip()}")
-    rows = [line.split("\t", 2) for line in done.stdout.splitlines()]
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        command = ["git", "-c", "core.quotePath=false", *args]
+        return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
+
+    def ask(*args: str) -> str:
+        done = git(*args)
+        if done.returncode != 0:
+            raise SystemExit(f"review-triggers: git {args[0]} failed: {done.stderr.strip()}")
+        return done.stdout
+
+    def show(rev: str, path: str) -> str | None:
+        done = git("show", f"{rev}:{path}")
+        return done.stdout if done.returncode == 0 else None
+
+    def sides(path: str) -> tuple[str | None, str | None]:
+        return show(ask("merge-base", UPSTREAM, head).strip(), path), show(head, path)
+
+    out = ask("diff", *PLAIN_DIFF, "--numstat", f"{UPSTREAM}...{head}")
+    rows = [line.split("\t", 2) for line in out.splitlines()]
     paths = [path for _, _, path in rows]
     added = sum(int(row[0]) for row in rows if row[0].isdigit())
     removed = sum(int(row[1]) for row in rows if row[1].isdigit())
-    return report(paths, added, removed)
+    return report(paths, added, removed, ungated(paths, sides))
 
 
 def planned(paths: list[str]) -> str:

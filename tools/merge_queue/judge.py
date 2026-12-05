@@ -90,9 +90,15 @@ class Judge:
         return self.commits[pull["head"]]
 
     def triggers(self, pull: dict) -> list[str]:
-        paths = self.clone.changed(pull["head"])
+        head = pull["head"]
+        paths = self.clone.changed(head)
         labels = self.labels.get(pull["number"], pull.get("labels", []))
-        return review_triggers.hits(paths, pull.get("additions", 0), labels)
+        quiet = review_triggers.ungated(paths, lambda path: self.sides(head, path))
+        return review_triggers.hits(paths, pull.get("additions", 0), labels, quiet)
+
+    def sides(self, head: str, path: str) -> tuple[str | None, str | None]:
+        """`path` at `head`'s merge base with `main` and at `head`."""
+        return self.clone.file(self.clone.base(head), path), self.clone.file(head, path)
 
     def review(self, pull: dict) -> list[str]:
         """Why its review lane is not satisfied; empty when it is (or it has none)."""
