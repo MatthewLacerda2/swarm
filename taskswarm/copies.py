@@ -7,8 +7,9 @@ holds the value and occurs in it once: that is where in the copy the value is.
 
 The orchestrator reads the file through safeio (the handler's `open`: inside the
 agent's folder, no link followed, a regular file only), at most `copy_max_mb`, and
-refuses anything that is not text. Text is read as UTF-8, else in the charset the file
-declares, else as Windows-1252. It hashes the bytes it read and keeps exactly those
+refuses anything that is not text. Text is read as UTF-8, else as Windows-1252 (bytes
+that has no letter for, as Latin-1): nothing inside the file chooses how it is read, so
+`copy_at` matches only what is literally in it. It hashes the bytes it read and keeps exactly those
 bytes in <run>/store/copies/, named by their SHA-256, and stamps the record `_copy` with
 that name. The agent's own file may change or go afterwards; the kept copy is read-only
 to agents, and its name shows that it did not change. The hash does not show that the
@@ -16,10 +17,9 @@ URL served the copy: the reviewer's live fetch stays the check on that while the
 exists.
 
 The run's copies take at most `copies_max_mb` in all; the same bytes are kept once,
-whatever the file was called. A write holds one copy in memory at a time (`Copies`),
-however many records and files it names, so what it holds is bounded by
-`copy_max_mb`. A
-kept copy that no record points at any more is deleted (`_sweep`), so a record removed
+whatever the file was called. A write holds at most `HELD` copies in memory (`Copies`),
+however many records and files it names, so what it holds is bounded by `copy_max_mb`.
+A kept copy that no record points at any more is deleted (`_sweep`), so a record removed
 with `store_delete` takes its copy with it unless another record points at the same one.
 
 A record stored before copies were kept (December 2026) has no `_copy`. It reads as
@@ -35,16 +35,18 @@ import hashlib
 import os
 import re
 import threading
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .derivations import DATA
 
 FOLDER = "copies"  # under the store
 NAME_RE = re.compile(rf"{FOLDER}/[0-9a-f]{{64}}")
-# A charset a page or a file declares near its top: <meta charset>, Content-Type, <?xml encoding?>.
-DECLARED_RE = re.compile(rb"""(?:charset|encoding)\s*=\s*["']?([A-Za-z0-9_.:-]{1,40})""", re.I)
+HELD = 2  # copies a write holds at once: records alternating between two files read each once
+REFUSALS_HELD = 1_000  # files a write remembers it refused (a line each, no bytes)
+SHOWN = "\0"  # where a refusal names the path, filled in with the path each record gives
 MB = 1024 * 1024
 # Formats that are not text, though their first bytes may hold no NUL.
 BINARY = (b"%PDF-", b"PK\x03\x04", b"\x1f\x8b", b"\x89PNG", b"GIF8", b"\xff\xd8\xff", b"PAR1")
@@ -73,13 +75,12 @@ def text_of(data: bytes) -> str | None:
     """The bytes as text, or None when they are not text."""
     if b"\0" in data or data.startswith(BINARY):
         return None
-    declared = DECLARED_RE.search(data[:4096])
-    for encoding in ("utf-8-sig", *([declared.group(1).decode()] if declared else []), "cp1252"):
+    for encoding in ("utf-8-sig", "cp1252"):
         try:
             return data.decode(encoding)
-        except UnicodeDecodeError, LookupError:
+        except UnicodeDecodeError:
             continue
-    return data.decode("latin-1")
+    return data.decode("latin-1")  # never raises: every byte is a letter
 
 
 def made(data: bytes, shown: str) -> Copy | str:
@@ -101,20 +102,39 @@ class Copies:
     path the agent gave into an open file in its folder, or raises Refused; the handler
     gives it, reading through safeio.
 
-    A write holds one copy at a time (`_held`), with what it was read from: the file's
-    identity, so that a file named again under any spelling is not read again, or the
-    name a kept copy is stored under. Records that name one file mostly come together;
-    one that names another file replaces the copy held, so a write never holds more than
-    one copy, at most `max_bytes`, however many files it names."""
+    A write holds at most HELD copies (`_held`, the most recently used), each under what
+    it was read from: the file's identity, so that a file named again under any spelling
+    is not read again, or the name a kept copy is stored under. It remembers the files it
+    refused by identity (`_refused`), without their bytes. So records alternating between
+    two files read each once, and a write holds at most HELD copies and the one it is
+    reading, each at most `max_bytes`, however many files it names."""
 
     open: Callable[[str], int]
     max_bytes: int  # one copy
     room: int  # the run's copies in all
-    _held: tuple[object, Copy | str] | None = None
+    _held: OrderedDict[object, Copy] = field(default_factory=OrderedDict)
+    _refused: OrderedDict[object, str] = field(default_factory=OrderedDict)
 
-    def _hold(self, origin: object, copy: Copy | str) -> Copy | str:
-        self._held = (origin, copy)
-        return copy
+    def _got(self, origin: object, path: str) -> Copy | str | None:
+        """What a write already has from this origin: its copy, or why it was refused."""
+        if origin in self._held:
+            self._held.move_to_end(origin)
+            return self._held[origin]
+        if origin in self._refused:
+            return self._refused[origin].replace(SHOWN, path)
+        return None
+
+    def _hold(self, origin: object, got: Copy | str, path: str) -> Copy | str:
+        if isinstance(got, Copy):
+            while len(self._held) >= HELD:  # the least recently used goes
+                self._held.popitem(last=False)
+            self._held[origin] = got
+        else:
+            self._refused[origin] = got
+            while len(self._refused) > REFUSALS_HELD:
+                self._refused.popitem(last=False)
+            return got.replace(SHOWN, path)
+        return got
 
     def read(self, path: object) -> Copy | str:
         """The copy of the file the agent named, or what is wrong with it."""
@@ -127,29 +147,27 @@ class Copies:
         with os.fdopen(fd, "rb") as f:
             st = os.fstat(f.fileno())
             origin = ("file", st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
-            if self._held and self._held[0] == origin and isinstance(self._held[1], Copy):
-                return self._held[1]
+            if (got := self._got(origin, path)) is not None:
+                return got
             if st.st_size > self.max_bytes:
                 return self._too_large(path)
-            self._held = None  # let the copy held go before the next is read
             data = f.read(self.max_bytes + 1)  # never more, however the file grows meanwhile
         if len(data) > self.max_bytes:
             return self._too_large(path)
-        return self._hold(origin, made(data, path))
+        return self._hold(origin, made(data, SHOWN), path)
 
     def kept(self, root: Path, name: object) -> Copy | str:
         """A copy the store keeps, read again to check a corrected `copy_at` against it."""
-        if self._held and self._held[0] == ("kept", name):
-            return self._held[1]
         lost = f"the copy the record points at, {name}, is not in the store: give `copy` again"
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             return lost
-        self._held = None
+        if (got := self._got(("kept", name), name)) is not None:
+            return got
         try:
             data = (root / name).read_bytes()
         except OSError:
             return lost
-        return self._hold(("kept", name), made(data, name))
+        return self._hold(("kept", name), made(data, SHOWN), name)
 
     def _too_large(self, path: str) -> str:
         return (
@@ -172,9 +190,8 @@ def at_problem(copy: Copy, at: object) -> str | None:
     if n == 0:
         return (
             "`copy_at` is not in the copy: copy it from the file as it is (in an HTML page, from its source, "
-            "tags and entities included); only the spacing may differ. The copy is read as UTF-8, else in the "
-            "charset it declares, else as Windows-1252: if it is in another encoding, save it as UTF-8 and give "
-            "that"
+            "tags and entities included); only the spacing may differ. The copy is read as UTF-8, else as "
+            "Windows-1252: if it is in another encoding, save it as UTF-8 and give that"
         )
     if n > 1:
         return f"`copy_at` occurs {n} times in the copy: give a longer piece, so that it points at one place"

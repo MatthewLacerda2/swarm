@@ -22,9 +22,9 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, handlers, orchestrator, prompts, readme
+from taskswarm import config, copies, handlers, orchestrator, prompts, readme
 from taskswarm import run as runmod
-from taskswarm.copies import MB
+from taskswarm.copies import HELD, MB, text_of
 from taskswarm.run import work_dir
 from taskswarm.schema import UNIVERSAL
 
@@ -255,9 +255,9 @@ async def test_the_reviewer_the_agents_and_the_run_folder_are_told(make_run):
     )
 
 
-async def test_one_write_holds_one_copy_however_many_files_and_spellings_it_names(make_run):
+async def test_one_write_holds_a_few_copies_however_many_files_and_spellings_it_names(make_run):
     """Seen in review: copies were held by the path as spelled, so forty spellings of one
-    9 MB page held forty copies in memory. A write holds one copy at a time."""
+    9 MB page held forty copies in memory. A write holds at most HELD."""
     run = lead_run(make_run, copy_max_mb=3)
     size = 2 * MB
     save(run, "<li>Acme</li>" + "x" * size)
@@ -270,7 +270,7 @@ async def test_one_write_holds_one_copy_however_many_files_and_spellings_it_name
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert "34 accepted" in text and len(kept(run)) == 5
-    assert peak < 6 * size, peak  # one copy's bytes and text, and the next one's while read
+    assert peak < 2 * (HELD + 2) * size, peak  # bytes and text of those held, and the one read
 
 
 async def test_a_correction_reads_a_shared_copy_once(make_run, monkeypatch):
@@ -301,20 +301,40 @@ async def test_a_later_reading_with_no_room_for_its_copy_is_refused(make_run):
     text, error = await tool(run, "store_write", records=[later])
     assert error and "1 rejected, 0 already there" in text
     assert "the run's copies have reached their limit of 1 MB" in text
-    assert stored(run) == [first]
+    assert stored(run) == [first] and '  e.g. {"name": "Acme"' in text
 
 
-async def test_a_page_in_another_encoding_reads_as_it_declares(make_run):
+async def test_a_page_in_another_encoding_is_refused_until_saved_as_utf8(make_run):
+    """Nothing inside a file chooses how it is read: UTF-8, else Windows-1252."""
     run = lead_run(make_run)
     cyrillic = "<td>Газпром</td>"
-    save(run, cyrillic.encode("cp1251"), "plain.html")
-    save(run, ('<meta charset="windows-1251">' + cyrillic).encode("cp1251"), "declared.html")
+    save(run, ('<meta charset="windows-1251">' + cyrillic).encode("cp1251"), "cp1251.html")
+    save(run, cyrillic, "utf8.html")
     text, error = await tool(
-        run, "store_write", records=[read("Acme", "plain.html", copy_at=cyrillic)]
+        run, "store_write", records=[read("Acme", "cp1251.html", copy_at=cyrillic)]
     )
-    assert error and "if it is in another encoding, save it as UTF-8 and give that" in text
-    rec = read("Acme", "declared.html", copy_at=cyrillic)
+    said = "The copy is read as UTF-8, else as Windows-1252: if it is in another encoding, save it as UTF-8"
+    assert error and said in text
+    rec = read("Acme", "utf8.html", copy_at=cyrillic)
     assert "1 accepted" in (await tool(run, "store_write", records=[rec]))[0]
+
+
+def test_what_a_file_declares_never_chooses_how_it_is_read():
+    """Seen in review: a declared charset could raise out of the write, turn Windows-1252
+    letters into control characters, or be taken from a link's query string."""
+    hostile = [
+        b'<meta charset="undefined"><li>Acme</li> caf\xe9',
+        b'<meta charset="unicode_escape">\\u0041cme',
+        b"<?xml encoding='utf_7'?>+AEE-cme",
+        bytes(range(1, 256)),
+    ]
+    for data in hostile:
+        assert isinstance(text_of(data), str)
+    latin = "<p>café €</p><meta charset=iso-8859-1>".encode("cp1252")
+    assert "café €" in (text_of(latin) or "")
+    linked = '<a href="x?encoding=utf-16">café</a>'.encode("cp1252")
+    assert text_of(linked) == '<a href="x?encoding=utf-16">café</a>'
+    assert "+AEE-cme" in (text_of(hostile[2]) or "")
 
 
 async def test_a_new_copy_is_logged_as_stored_and_copy_is_no_field_to_pick_by(make_run):
@@ -322,13 +342,20 @@ async def test_a_new_copy_is_logged_as_stored_and_copy_is_no_field_to_pick_by(ma
     save(run, HTML)
     await tool(run, "store_write", records=[read("Acme")])
     why = "the page was saved again"
+
+    async def logged(**inp) -> list[str]:
+        text, error = await tool(run, "store_update", reason=why, **inp)
+        assert not error, text
+        return json.loads((run.store.root / "changes.jsonl").read_text().splitlines()[-1])["fields"]
+
     text, error = await tool(
         run, "store_update", where={"copy": PAGE}, set={"kind": "maker"}, reason=why
     )
     assert error and "`where` names fields the collection doesn't have: copy" in text
-    await tool(run, "store_update", ids=[1], set={"copy": PAGE, "kind": "maker"}, reason=why)
-    log = json.loads((run.store.root / "changes.jsonl").read_text().splitlines()[-1])
-    assert log["fields"] == ["_copy", "kind"]
+    assert await logged(ids=[1], set={"copy": PAGE, "kind": "maker"}) == ["kind"]  # the same bytes
+    assert await logged(ids=[1], set={"copy": None, "employees": 3}) == ["employees"]
+    save(run, "<p><li>Acme</li> again</p>", "new.html")
+    assert await logged(ids=[1], set={"copy": "new.html", "kind": "reseller"}) == ["_copy", "kind"]
 
 
 def test_the_lengths_agents_are_told_are_the_ones_enforced():
@@ -338,3 +365,37 @@ def test_the_lengths_agents_are_told_are_the_ones_enforced():
         ("copy_at", "tags and entities included)"),
     ):
         assert f"{said}, up to {UNIVERSAL[field]['max_length']} characters" in told, field
+
+
+async def test_a_later_reading_is_indexed_and_told_like_a_first_write(make_run):
+    """Seen in review: a later reading's `copy_at` was stored without being looked at for
+    personal data, so the reviewer and the README missed it until a resume."""
+    run = lead_run(make_run)
+    save(run, "<li>Acme</li>", "a.html")
+    save(run, "<li>Acme</li> contato@acme.com.br", "b.html")
+    await tool(run, "store_write", records=[read("Acme", "a.html", retrieved="2026-12-01")])
+    later = read(
+        "Acme", "b.html", retrieved="2026-12-03", copy_at="<li>Acme</li> contato@acme.com.br"
+    )
+    text, _ = await tool(run, "store_write", records=[later])
+    assert "1 of those already there, read again later, hold what looks like personal data" in text
+    assert "`copy_at`: an e-mail address, in record 1" in text
+    assert list(run.store.personal["companies"]) == [1]
+
+
+async def test_records_alternating_between_files_read_each_once(make_run, monkeypatch):
+    run = lead_run(make_run)
+    save(run, "<li>Acme</li><li>Bolt</li>", "a.html")
+    save(run, "<li>Acme</li><li>Bolt</li> b", "b.html")
+    save(run, b"%PDF-1.7", "doc.pdf")
+    made: list[bytes] = []
+    real = copies.made
+    monkeypatch.setattr(copies, "made", lambda data, shown: made.append(data) or real(data, shown))
+    records = [
+        read(name, page, source=f"https://example.com/{page}/{i}")
+        for i in range(20)
+        for name, page in (("Acme", "a.html"), ("Bolt", "b.html"), ("Coil", "doc.pdf"))
+    ]
+    text, _ = await tool(run, "store_write", records=records)
+    assert "40 accepted, 20 rejected" in text and "`copy` doc.pdf is not text" in text
+    assert len(made) == 3  # each file read once, the refused one too

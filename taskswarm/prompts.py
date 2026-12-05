@@ -9,6 +9,7 @@ from pathlib import Path
 from . import config
 from .derivations import SENTENCE_CHARS
 from .run import Run
+from .schema import UNIVERSAL
 
 # What each conclusion of the deliverable carries, said wherever the lead is told to write it
 # (the system prompt, *If you are the lead*, says what both mean).
@@ -77,6 +78,8 @@ def system_prompt(cfg: config.RunConfig) -> str:
         if cfg.data_dir
         else "",
         "searches_line": _searches_line(cfg),
+        "quote_chars": UNIVERSAL["quote"]["max_length"],
+        "copy_at_chars": UNIVERSAL["copy_at"]["max_length"],
         "sentence_chars": SENTENCE_CHARS,
         "worker_name": config.short(cfg.worker_model),
         "lead_name": config.short(cfg.lead_model),

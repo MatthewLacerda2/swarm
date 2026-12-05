@@ -51,6 +51,15 @@ class WriteResult:
     # of the duplicates, derived ones: the `_id` of the stored record that holds the key
     kept: list[int] = field(default_factory=list)
     flagged: list = field(default_factory=list)  # (`_id`, flags) of the accepted that look personal
+    flagged_again: list = field(
+        default_factory=list
+    )  # and of those read again, after the later reading
+
+    def refuse(self, problem: str, rec: object) -> None:
+        self.rejected += 1
+        self.reasons[problem] += 1
+        if len(self.examples) < 3:
+            self.examples.append(json.dumps(rec, ensure_ascii=False)[:300])
 
     def text(self, collection: str) -> str:
         lines = [
@@ -95,6 +104,12 @@ class WriteResult:
         if self.flagged:
             head = f"{len(self.flagged)} of the accepted hold what looks like personal data, and were stored:"
             lines.append(told(self.flagged, head))
+        if self.flagged_again:
+            head = (
+                f"{len(self.flagged_again)} of those already there, read again later, hold what looks like "
+                "personal data, and were kept:"
+            )
+            lines.append(told(self.flagged_again, head))
         return "\n".join(lines)
 
 
@@ -215,10 +230,7 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                     if not problem and copies and isinstance(rec, dict):
                         problem, copy = self._copy_problem(rec, spec, given, None, copies)
                     if problem:
-                        res.rejected += 1
-                        res.reasons[problem] += 1
-                        if len(res.examples) < 3:
-                            res.examples.append(json.dumps(rec, ensure_ascii=False)[:300])
+                        res.refuse(problem, rec)
                         continue
                     assert isinstance(rec, dict)  # record_problem refuses anything else
                     k = key(spec, rec)
@@ -254,8 +266,7 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                                 copy and copies
                             ):  # the date goes with the copy read then, or not at all
                                 if problem := self._keep(copy, copies):
-                                    res.rejected += 1
-                                    res.reasons[problem] += 1
+                                    res.refuse(problem, rec)
                                     continue
                                 reading |= {"_copy": copy.name, "copy_at": rec["copy_at"]}
                         res.duplicates += 1
@@ -267,8 +278,7 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                         continue
                     if copy and copies:
                         if problem := self._keep(copy, copies):
-                            res.rejected += 1
-                            res.reasons[problem] += 1
+                            res.refuse(problem, rec)
                             continue
                         stamped["_copy"] = copy.name
                     out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
@@ -309,6 +319,10 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                     log.write(json.dumps(entry, ensure_ascii=False) + "\n")
                 self.changes += 1
                 self._sweep()  # the copies of the earlier readings
+                # The later reading's `copy_at` is new content: indexed as a reload would, and told.
+                self._load(collection)
+                flags = self.personal.get(collection, {})
+                res.flagged_again = [(i, flags[i][1]) for i in sorted(later) if i in flags]
         return res
 
     # --- reads -----------------------------------------------------------------------

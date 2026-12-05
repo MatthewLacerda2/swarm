@@ -189,6 +189,7 @@ class StoreCorrections:
                 )
             new: dict[int, dict] = {}
             taken: dict[str, Copy] = {}  # new copies, kept once everything else passed
+            recopied = False  # whether a record's `_copy` changes
             if new_values is not None and not res.problems:
                 for r in hits:
                     body = {k: v for k, v in r.items() if k not in STAMPS} | new_values
@@ -203,9 +204,10 @@ class StoreCorrections:
                         res.problems.append(f"record {r['_id']}: {problem}")
                         continue
                     stamps = {s: r[s] for s in STAMPS if s in r}
-                    if copy and given is not None:
+                    if copy and given is not None and copy.name != r.get("_copy"):
                         taken[copy.name] = copy
                         stamps["_copy"] = copy.name
+                        recopied = True
                     new[r["_id"]] = body | stamps | {"_edited_by": agent, "_edited_at": stamp}
                 if not res.problems:
                     after = (new.get(r["_id"], r) for r in self._records(collection))
@@ -238,7 +240,10 @@ class StoreCorrections:
                 }
                 if new_values is not None:
                     # the fields stored: a new `copy` is stored as its `_copy`
-                    entry["fields"] = sorted({"_copy" if f == "copy" else f for f in new_values})
+                    # the fields stored: `copy` is given, and stored as `_copy` when a record's changed
+                    entry["fields"] = sorted(
+                        (set(new_values) - {"copy"}) | ({"_copy"} if recopied else set())
+                    )
                 # A derived record changed in this same change is its own, not resting on it.
                 res.rested_on = [
                     (name, r)

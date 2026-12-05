@@ -92,7 +92,8 @@ async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp
             "confirmed": res.confirmed,
             "duplicates": res.duplicates,
             "conflicts": res.conflicts,
-            "flagged": len(res.flagged),  # how many: what was recognised is never logged
+            "flagged": len(res.flagged)
+            + len(res.flagged_again),  # how many: what was recognised is never logged
         },
     )
     return text, res.accepted == 0 and res.rejected > 0, None
