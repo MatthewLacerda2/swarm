@@ -114,7 +114,11 @@ is a change here.
    answers. It runs on the **draft**, before step 3: findings are part of being
    finished, and ready means finished. A pull request that hits no trigger skips this
    step.
-3. **Mark it ready** (`gh pr ready <n>`). That is what starts CI.
+3. **Mark it ready** (`gh pr ready <n>`). That is what starts CI. Wait first until the
+   run the last push started has ended (on a draft it ends at once, every job skipped,
+   `gh pr checks <n>`): readied while it is still starting, the pull request can be left
+   with that skipped run as its last and no real one, and the queue waits for a `CI ok`
+   that never comes. `gh pr ready <n> --undo`, then `gh pr ready <n>`, starts one.
 4. **Label it `queue`, once merging is approved.** `CLAUDE.md`, *Pull Requests*, says
    when: in a batch, starting the batch was the approval; in a conversation, the user's
    word; an update of dependencies alone needs neither, short of a change of the

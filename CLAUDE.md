@@ -15,7 +15,8 @@ what it does and how to run it.
 - `taskswarm/plan.py`: the gates on the plan. `taskswarm/store.py`, `schema.py`: the
   store, and the gates a record passes. `observations.py`: the records of one key.
   `corrections.py`: `Store.change`. `derivations.py`: what a derived record was
-  computed from.
+  computed from. `copies.py`: the copy of what a record was read from. `personal.py`:
+  what the store flags as personal data.
 - `taskswarm/channels.py`: channels, where agents post tips for each other.
 - `taskswarm/tools.py`: the tools every agent has. `handlers.py`, `hand_in.py`,
   `store_tools.py`: what each does, and who may do it.
@@ -24,7 +25,8 @@ what it does and how to run it.
 - `taskswarm/sandbox.py`, `confinement.py`, `safeio.py`: what keeps agents inside their
   folder.
 - `taskswarm/library.py`: the convention of a `--data` library and its check.
-  `library_write.py`: writing its lists, held while a run not yet finished still reads one.
+  `library_write.py`: writing its lists, held while a run not yet finished still reads
+  one. `library_draft.py`: a table's card drafted from its Parquet files.
 - `connectors/`: scripts that turn regulators' open files into the tables a run gets
   with `--data`, and a description of each table. Not part of the tool; no data here.
 - `Makefile`: every gate. `tools/`: the checks and the merge queue behind its targets.

@@ -183,6 +183,13 @@ unless the worktree is locked or holds work `main` lacks: a commit, a change, or
 git ignores and cannot give back (a `smoke-log.local.md` copied in, a run folder). What
 `uv sync` or a gate writes again (`.venv` and the caches) does not keep it.
 
+**A reviewer's worktree is nobody's to remove but the session's.** Each reviewer gets
+one under `.claude/worktrees/agent-*`, detached at the head it read and often locked,
+and the queue never touches them: a batch leaves one per review round. A reviewer
+writes nothing, so they hold nothing to keep. When the batch ends, list them
+(`git worktree list`), and for each one whose agent has reported: `git worktree unlock`
+where it is locked, then `git worktree remove --force`.
+
 ## Starting
 
 - Assign the user the moment work actually begins, and tell them. No assignee means
