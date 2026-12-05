@@ -3,6 +3,7 @@ rule and says why the checker is wrong."""
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -35,11 +36,21 @@ class Silences(unittest.TestCase):
             f"{CALL}# ty: ignore[invalid-argument-type]\n",
             f"{CALL}# ty: ignore[invalid-argument-type] --\n",
             f"x = 1\n{CALL}# ty: ignore[invalid-argument-type]\n",
+            f"{CALL}# ty: ignore[invalid-argument-type]  # noqa: E501\n",
+            f"{CALL}# ty: ignore[invalid-argument-type]  # lint: allow(marker) other\n",
         ):
             with self.subTest(source=source):
                 (only,) = silences(source)
                 self.assertIn("a silence without a reason", only)
                 self.assertIn("fix the code instead", only)
+
+    def test_a_comment_trailing_code_above_is_that_codes_not_a_reason(self) -> None:
+        (only,) = silences(f"foo()  # retry once\n{CALL}# ty: ignore[invalid-argument-type]\n")
+        self.assertIn("a silence without a reason", only)
+
+    def test_a_reason_before_another_tools_pragma_passes(self) -> None:
+        source = f"{CALL}# ty: ignore[invalid-argument-type]  a fake stands in  # noqa: E501\n"
+        self.assertEqual(silences(source), [])
 
     def test_a_silence_above_is_not_a_reason_for_the_next(self) -> None:
         source = f"{CALL}# ty: ignore[invalid-argument-type]  a reason\n{CALL}# ty: ignore[x]\n"
@@ -64,6 +75,38 @@ class Silences(unittest.TestCase):
     def test_tests_are_held_to_it_too(self) -> None:
         found = house_lint.check_source(Path("tests/test_x.py"), f"{CALL}# type: ignore\n")
         self.assertEqual(len(found), 1)
+
+
+class SilencesInSettings(unittest.TestCase):
+    SETTINGS = Path("pyproject.toml")
+
+    def test_a_rule_turned_off_fails_wherever_it_is_set(self) -> None:
+        text = (
+            '[tool.ty.rules]\ninvalid-argument-type = "ignore"\n'
+            '[[tool.ty.overrides]]\ninclude = ["tests/**"]\n'
+            '[tool.ty.overrides.rules]\nmissing-attribute = "ignore"\n'
+        )
+        found = house_lint.check_ty_settings(self.SETTINGS, text)
+        self.assertEqual(len(found), 2, found)
+        self.assertIn("`invalid-argument-type` to ignore", found[0])
+        self.assertIn("override 1 of [[tool.ty.overrides]]", found[1])
+        self.assertIn(house_lint.SILENCE_CONFIG, found[1])
+
+    def test_rules_raised_or_left_alone_pass(self) -> None:
+        text = '[tool.ruff]\nline-length = 100\n[tool.ty.rules]\nunused-ignore-comment = "error"\n'
+        self.assertEqual(house_lint.check_ty_settings(self.SETTINGS, text), [])
+
+    def test_a_scan_reads_the_folders_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "x.py").write_text("x = 1\n")
+            (root / "pyproject.toml").write_text('[tool.ty.rules]\ndeprecated = "ignore"\n')
+            (only,) = house_lint.scan(root)
+        self.assertIn("`deprecated` to ignore", only)
+
+    def test_the_repositorys_settings_pass(self) -> None:
+        settings = house_lint.REPO / "pyproject.toml"
+        self.assertEqual(house_lint.check_ty_settings(settings, settings.read_text()), [])
 
 
 if __name__ == "__main__":

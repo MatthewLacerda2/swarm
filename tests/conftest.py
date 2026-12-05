@@ -91,8 +91,12 @@ class FakeLLM:
         thinking = {"type": "thinking", "thinking": f"{agent} thinks", "signature": "sig"}
         if isinstance(step, list):
             content, stop = [thinking, *step], "tool_use"
-        else:
+        elif isinstance(step, str):
             content, stop = [thinking, {"type": "text", "text": step}], "end_turn"
+        else:
+            raise AssertionError(
+                f"{agent}'s script gave {step!r}: a step is a list of tool calls or a string"
+            )
         return llm.LLMResponse(
             content, stop, llm.usage_from_dict(usage, config.prices(model)), usage
         )

@@ -91,9 +91,9 @@ setup:
 	@echo "setup: hooks in .git/hooks no longer run, and a branch without .githooks/ runs none."
 	@echo "setup: to commit work in progress anyway, use 'git commit --no-verify'."
 
-# What `make lint` reads, as git pathspecs: every Python file, ruff's
-# settings, the lock `uv run --locked` holds them to, the Python they run on,
-# and the recipe itself.
+# What `make lint` reads, as git pathspecs: every Python file, the settings of
+# ruff and ty, the lock `uv run --locked` holds them to (and the packages ty
+# reads the types of), the Python they run on, and the recipe itself.
 LINT_READS := '*.py' pyproject.toml uv.lock .python-version Makefile
 
 # The hook runs this while git's environment still points at the index being

@@ -28,7 +28,9 @@ over. Any other string still counts, every line it spans.
      directly above. A silence is for where the checker is wrong, and the
      reason says how. ``type: ignore`` in any form is refused: bare, it
      silences every error on its line, and ty does not read the rule names in
-     its brackets, which are mypy's.
+     its brackets, which are mypy's. In the scanned folder's ``pyproject.toml``,
+     no rule of ty's is set to ``ignore``, in ``[tool.ty.rules]`` or in an
+     override: that silences it everywhere, with nowhere for a reason to stand.
 
 Every finding says what is wrong and what to do about it, and the run ends with
 the count. Run as ``python3.14 tools/house_lint.py`` to scan the repository, or
@@ -47,6 +49,7 @@ import re
 import subprocess
 import sys
 import tokenize
+import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -76,6 +79,12 @@ MARKER_ADVICE = (
 # A type-checker silence: which checker's form, the rules it names, and the rest
 # of the comment, where its reason may stand.
 _SILENCE = re.compile(r"\b(ty|type):\s*ignore\b(\[[^\]]*\])?(.*)")
+# Another tool's instruction after a silence, which is not a reason.
+_PRAGMA = re.compile(r"#\s*(?:noqa\b|lint:)")
+SILENCE_CONFIG = (
+    "silence the lines where the checker is wrong, each with 'ty: ignore[<rule>]' and a reason, "
+    "and fix the rest"
+)
 SILENCE_FORM = "write 'ty: ignore[<rule>]', which names the rule ty reports"
 SILENCE_REASON = (
     "say why the checker is wrong, after the silence in the same comment or in the comment "
@@ -213,14 +222,22 @@ def check_markers(path: Path, comments: dict[int, str]) -> list[str]:
     return violations
 
 
-def _reason_above(comments: dict[int, str], line: int) -> bool:
-    """Whether the comment directly above ``line`` gives a reason: text that is
-    not itself a silence."""
+def _is_reason(text: str) -> bool:
+    """Whether ``text`` says something: words before any other tool's pragma."""
+    return bool(_MARKER_REASON.search(_PRAGMA.split(text, maxsplit=1)[0]))
+
+
+def _reason_above(comments: dict[int, str], code: set[int], line: int) -> bool:
+    """Whether the line directly above ``line`` holds only a comment, and that
+    comment gives a reason and is not itself a silence. A comment trailing code
+    there belongs to that code."""
     above = comments.get(line - 1, "")
-    return not _SILENCE.search(above) and bool(_MARKER_REASON.search(above.lstrip("#")))
+    if line - 1 in code or _SILENCE.search(above):
+        return False
+    return _is_reason(above.lstrip("#"))
 
 
-def check_silences(path: Path, comments: dict[int, str]) -> list[str]:
+def check_silences(path: Path, comments: dict[int, str], code: set[int]) -> list[str]:
     """Rule 4: a type-checker silence names its rule and says why."""
     violations: list[str] = []
     for line, comment in comments.items():
@@ -230,9 +247,27 @@ def check_silences(path: Path, comments: dict[int, str]) -> list[str]:
         form, rules, rest = found.groups()
         if form == "type" or not (rules or "").strip("[] "):
             violations.append(f"{path}:{line}: '{form}: ignore{rules or ''}': {SILENCE_FORM}")
-        elif not (_MARKER_REASON.search(rest) or _reason_above(comments, line)):
+        elif not (_is_reason(rest) or _reason_above(comments, code, line)):
             violations.append(f"{path}:{line}: a silence without a reason: {SILENCE_REASON}")
     return violations
+
+
+def check_ty_settings(path: Path, text: str) -> list[str]:
+    """Rule 4 in ``pyproject.toml``: no rule of ty's turned off."""
+    try:
+        ty = tomllib.loads(text).get("tool", {}).get("ty", {})
+    except tomllib.TOMLDecodeError as exc:
+        return [f"{path}: not valid TOML ({exc}): fix it, the silence rule cannot read it"]
+    tables = [("[tool.ty.rules]", ty.get("rules", {}))] + [
+        (f"override {n} of [[tool.ty.overrides]]", over.get("rules", {}))
+        for n, over in enumerate(ty.get("overrides", []), 1)
+    ]
+    return [
+        f"{path}: {where} sets `{rule}` to ignore: {SILENCE_CONFIG}"
+        for where, rules in tables
+        for rule, level in rules.items()
+        if level == "ignore"
+    ]
 
 
 def check_source(path: Path, source: str, *, in_tree: Path | None = None) -> list[str]:
@@ -253,7 +288,7 @@ def check_source(path: Path, source: str, *, in_tree: Path | None = None) -> lis
         check_file_length(path, comments, code, under_tests=under_tests)
         + check_test_lengths(path, tree, code, under_tests=under_tests)
         + check_markers(path, comments)
-        + check_silences(path, comments)
+        + check_silences(path, comments, code)
     )
 
 
@@ -317,6 +352,9 @@ def scan(root: Path) -> list[str]:
             )
             continue
         violations.extend(check_source(path, source, in_tree=name / path.relative_to(root)))
+    settings = root / "pyproject.toml"
+    if settings.is_file():
+        violations.extend(check_ty_settings(settings, settings.read_text(encoding="utf-8")))
     return violations
 
 
