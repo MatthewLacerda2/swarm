@@ -117,10 +117,19 @@ class GitHub:
         `pull_request` key."""
         return single(talk.api(self.path(f"issues/{number}")))
 
-    def comments(self, number: int) -> list[tuple[str, str]]:
-        """Every comment on the pull request's conversation, as `(login, body)`."""
+    def comments(self, number: int) -> list[tuple[str, str, str]]:
+        """Every comment on the pull request's conversation, as `(login, body,
+        association)`: the last is GitHub's `author_association` (`OWNER`,
+        `COLLABORATOR`, `NONE`...), what the writer is to the repository."""
         found = joined(talk.api(self.path(f"issues/{number}/comments?per_page=100")))
-        return [((c.get("user") or {}).get("login") or "", c.get("body") or "") for c in found]
+        return [
+            (
+                (c.get("user") or {}).get("login") or "",
+                c.get("body") or "",
+                c.get("author_association") or "",
+            )
+            for c in found
+        ]
 
     def commit_messages(self, number: int) -> list[str]:
         """The messages of the pull request's commits (GitHub lists up to 250)."""

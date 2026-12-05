@@ -59,7 +59,8 @@ class FakeHub:
         self.repo = "o/r"
         self.pulls: dict[int, dict] = {}
         self.issues: dict[int, dict] = {}
-        self.notes: dict[int, list[tuple[str, str]]] = {}
+        # Each PR's comments: (login, body), or (login, body, author_association).
+        self.notes: dict[int, list[tuple[str, ...]]] = {}
         self.messages: dict[int, list[str]] = {}
         self.settings = ("MERGE_MESSAGE", "PR_TITLE")
         self.runs: dict[str, list[dict]] = {}
@@ -142,6 +143,8 @@ class FakeClone:
         self.history: list[str] = [self.main]  # `main`'s first parents, newest first
         self.pushed: list[str] = []
         self.files: dict[str, str] = {}  # what `main` has at a path
+        self.at: dict[tuple[str, str], str] = {}  # (commit, path): what that commit has there
+        self.bases: dict[str, str] = {}  # head -> its merge base, `main` when not named
 
     def fetch(self, heads):
         pass
@@ -149,8 +152,11 @@ class FakeClone:
     def changed(self, head):
         return self.paths.get(head, ["taskswarm/status.py"])
 
+    def base(self, head):
+        return self.bases.get(head, self.main)
+
     def file(self, rev, path):
-        return self.files.get(path)
+        return self.at.get((rev, path), self.files.get(path))
 
     def covers(self, reviewed, head):
         return reviewed == head or frozenset((reviewed, head)) in self.same

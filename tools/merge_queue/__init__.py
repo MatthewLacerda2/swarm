@@ -23,6 +23,11 @@ What it guarantees, and where each guarantee lives:
   `independent-review` trigger (`tools/review_triggers.py`) merges only with an
   `Independent review` comment naming its head, or a head it is exactly a
   clean rebase of (`review.py`).
+- **A new `anthropic` SDK was tried against the real API**: a pull request
+  that changes the version `uv.lock` resolves merges only with a `Live check`
+  comment by a person of the repository naming its head, or a head it is a
+  clean rebase of with the same `uv.lock`; it is asked for once CI is green,
+  and the hand-back gives the `make live-check` command (`live.py`).
 - **What it closes may be closed** (`closing.py`), by its description or by a
   commit message the merge commit keeps: no issue labelled `planning` or
   `human`, no closing keyword aimed at a pull request or at a closed issue,
