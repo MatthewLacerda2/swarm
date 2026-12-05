@@ -8,10 +8,15 @@ written YYYY-MM or YYYY-MM-DD), the `period` placeholder holds their span and th
 name, for a person to confirm: the first such column may not be the one that says what
 period the rows cover. Below the card, a line says how many rows and files it read.
 
-  task-swarm library draft TABLE_FOLDER          print the card
-  task-swarm library draft --write TABLE_FOLDER  write it as the folder's README.md; the
-                                                 folder is data/<source>/<table>/ of a library
-  task-swarm library draft --all LIBRARY         every data/<source>/<table>/ without a card
+  task-swarm library draft FOLDER                  print the card of any folder
+  task-swarm library draft --write LIBRARY TABLE   write it as LIBRARY/TABLE/README.md,
+                                                   TABLE being data/<source>/<table>
+  task-swarm library draft --all [--write] LIBRARY every data/<source>/<table>/ without
+                                                   a card
+
+A card is written only where `library check LIBRARY` reads it as one, so writing names
+the library: a library's README.md and data/<source>/README.md hold its lists of tables,
+which agents read, and which folder is the library no name on the disk can tell.
 
 `--write` writes a README.md only where there is none, not even a symlink: one that
 exists is never written over, card or not. Each is written whole or not at all, and none
@@ -28,7 +33,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from . import library
@@ -264,26 +269,47 @@ def _tables(root: Path) -> list[Path]:
     return [t for s in sources for t in library._entries(s) if t.is_dir()]
 
 
-def main(folder: str, write: bool, every: bool) -> int:
+def _table(root: Path, table: str) -> Path:
+    """LIBRARY/TABLE, where TABLE is data/<source>/<table> within it."""
+    parts = PurePosixPath(table).parts
+    if len(parts) != 3 or parts[0] != "data" or {".", ".."} & set(parts):
+        raise SystemExit(
+            f"{table}: a table is named in its library as data/<source>/<table>, the one place "
+            "`library check` reads a card: a library's README.md and data/<source>/README.md "
+            "hold its lists of tables, which agents read"
+        )
+    if not (root / "data").is_dir() or not (root / table).is_dir():
+        raise SystemExit(f"{root / table} is not a folder of a library's data/")
+    return root / table
+
+
+def main(folder: str, table: str | None, write: bool, every: bool) -> int:
     try:
         import pyarrow.parquet  # noqa: F401  (only to know it is there)
     except ImportError:
         raise SystemExit(INSTALL) from None
     from . import library_write
 
-    root = Path(os.path.abspath(folder))  # a table folder that is a link keeps its place
+    # Kept as given, not resolved: a table folder that is a link keeps its place, as it
+    # does for `library check`.
+    root = Path(os.path.abspath(folder))
     if not root.is_dir():
         raise SystemExit(f"{folder} is not a folder")
-    if write and not every and root.parent.parent.name != "data":
+    if every and table:
+        raise SystemExit("--all drafts every table of the library: name no table with it")
+    if write and not every and not table:
+        # Where a card is read depends on where the library's root is, which only the
+        # user can say: a folder's place on the disk, or the names above it, can't.
         raise SystemExit(
-            f"{folder}: not a table's folder, data/<source>/<table>/ in a library, so no card is "
-            "written in it: `library check` reads a card only there, and a library's README.md "
-            "and data/<source>/README.md hold its lists of tables, which agents read. Without "
-            "--write the draft is printed."
+            "--write names the library and the table, so the card goes where `library check "
+            "LIBRARY` reads it: `task-swarm library draft --write LIBRARY data/<source>/<table>`, "
+            "or every table without a card with `--all --write LIBRARY`. Without --write the "
+            "draft of any folder is printed."
         )
     waiting = library_write.waiting_runs() if write else None
     if not every:
-        ok, text = _one(root, folder.rstrip("/") or "/", waiting)
+        label = table.rstrip("/") if table else folder.rstrip("/") or "/"
+        ok, text = _one(_table(root, table) if table else root, label, waiting)
         print(text, end="" if ok and not write else "\n")
         return 0 if ok else 1
     if not (root / "data").is_dir():
@@ -291,12 +317,12 @@ def main(folder: str, write: bool, every: bool) -> int:
             f"{folder}: no data/ folder; --all drafts each data/<source>/<table>/ of a library"
         )
     done, carded, problems = 0, 0, 0
-    for table in _tables(root):
-        label = table.relative_to(root).as_posix()
-        if _has_card(table):
+    for each in _tables(root):
+        label = each.relative_to(root).as_posix()
+        if _has_card(each):
             carded += 1
             continue
-        ok, text = _one(table, label, waiting)
+        ok, text = _one(each, label, waiting)
         done, problems = done + ok, problems + (not ok)
         print(text if write or not ok else f"==> {label}/README.md <==\n{text}")
     print(

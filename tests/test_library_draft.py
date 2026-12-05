@@ -57,6 +57,12 @@ def draft(capsys: pytest.CaptureFixture[str], *args: str | Path) -> tuple[int, s
     return code, capsys.readouterr().out
 
 
+def write_one(capsys: pytest.CaptureFixture[str], folder: Path) -> tuple[int, str]:
+    """`library draft --write LIBRARY data/<source>/<table>`, for a table's folder."""
+    root = folder.parents[2]
+    return draft(capsys, "--write", root, folder.relative_to(root))
+
+
 def test_a_draft_reads_files_columns_and_period_and_leaves_the_rest_to_fill(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
@@ -79,8 +85,8 @@ def test_a_written_draft_once_filled_in_passes_the_check(
     root = tmp_path / "library"
     folder = root / "data/novo-caged/monthly"
     caged(folder)
-    code, out = draft(capsys, "--write", folder)
-    assert code == 0 and out == f"wrote {folder}/README.md\n"
+    code, out = write_one(capsys, folder)
+    assert code == 0 and out == "wrote data/novo-caged/monthly/README.md\n"
     readme = folder / "README.md"
     assert "the card has no" not in "\n".join(library.check(root))
     assert any("still the draft's" in p for p in library.check(root))
@@ -93,13 +99,13 @@ def test_a_draft_never_writes_over_a_readme(tmp_path: Path, capsys: pytest.Captu
     folder = tmp_path / "data/novo-caged/monthly"
     caged(folder)
     (folder / "README.md").write_text("Notes of mine, no card.\n")
-    code, out = draft(capsys, "--write", folder)
+    code, out = write_one(capsys, folder)
     assert code == 1 and "already there, and a draft never writes over one" in out
     assert (folder / "README.md").read_text() == "Notes of mine, no card.\n"
     (folder / "README.md").unlink()
     elsewhere = tmp_path / "elsewhere.md"
     (folder / "README.md").symlink_to(elsewhere)  # dangling: writing through it would create it
-    assert draft(capsys, "--write", folder)[0] == 1
+    assert write_one(capsys, folder)[0] == 1
     assert not elsewhere.exists() and (folder / "README.md").is_symlink()
     assert sorted(p.name for p in folder.iterdir()) == ["README.md", "caged.parquet"]
 
@@ -175,7 +181,7 @@ def test_a_file_that_is_not_parquet_is_named_and_nothing_written(
     folder = tmp_path / "data/novo-caged/monthly"
     folder.mkdir(parents=True)
     (folder / "bad.parquet").write_bytes(b"PAR1 not really")
-    code, out = draft(capsys, "--write", folder)
+    code, out = write_one(capsys, folder)
     assert code == 1 and "a Parquet file in it can't be read" in out
     assert not (folder / "README.md").exists()
 
@@ -210,28 +216,38 @@ def test_no_card_is_written_in_a_folder_a_run_that_can_resume_was_given(
     db.set_meta("config", {"run_id": "paused", "data_dir": str(folder)})
     db.set_meta("status", "interrupted")
     db.conn.close()
-    code, out = draft(capsys, "--write", folder)
+    code, out = write_one(capsys, folder)
     assert code == 1 and "not written: paused (interrupted) can still resume" in out
     assert not (folder / "README.md").exists()
     assert draft(capsys, folder)[0] == 0  # printing it changes nothing
     caged(tmp_path / "data/novo-caged/other")
-    assert draft(capsys, "--write", tmp_path / "data/novo-caged/other")[0] == 0
+    assert write_one(capsys, tmp_path / "data/novo-caged/other")[0] == 0
 
 
-def test_a_card_is_written_only_in_a_table_folder_where_the_check_reads_it(
+def test_a_card_is_written_only_where_the_check_of_the_library_named_reads_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    root = tmp_path / "library"
-    caged(root / "data/novo-caged/monthly")
-    deeper = root / "data/novo-caged/monthly/part"
-    for folder in (root, root / "data", root / "data/novo-caged", deeper):
-        folder.mkdir(exist_ok=True)
-        with pytest.raises(SystemExit) as e:
-            main(["library", "draft", "--write", str(folder)])
-        assert "not a table's folder, data/<source>/<table>/ in a library" in str(e.value)
-    assert not list(root.rglob("README.md"))
-    code, out = draft(capsys, root / "data/novo-caged")  # printing it writes nothing
-    assert code == 0 and out.startswith("---\n") and not list(root.rglob("README.md"))
+    # Folders called `data` above a library are common: no name outside it decides.
+    for root in (tmp_path / "mnt/data/work/library", tmp_path / "srv/data/library"):
+        caged(root / "data/novo-caged/monthly")
+        for folder in (root, root / "data", root / "data/novo-caged"):
+            with pytest.raises(SystemExit) as e:
+                main(["library", "draft", "--write", str(folder)])
+            assert "--write names the library and the table" in str(e.value)
+        tables = ("data", "data/novo-caged", "data/novo-caged/monthly/part", "data/../data/x/y")
+        for table in tables:
+            (root / table).mkdir(parents=True, exist_ok=True)
+            with pytest.raises(SystemExit) as e:
+                main(["library", "draft", "--write", str(root), table])
+            assert "a table is named in its library as data/<source>/<table>" in str(e.value)
+        assert not list(root.rglob("README.md"))
+        assert write_one(capsys, root / "data/novo-caged/monthly")[0] == 0
+        assert [p.relative_to(root).as_posix() for p in root.rglob("README.md")] == [
+            "data/novo-caged/monthly/README.md"
+        ]
+        assert "monthly/README.md: `row` is still the draft's" in "\n".join(library.check(root))
+    code, out = draft(capsys, tmp_path / "srv/data/library")  # printing writes nothing
+    assert code == 0 and out.startswith("---\n") and len(list(tmp_path.rglob("README.md"))) == 2
 
 
 @pytest.mark.parametrize(
@@ -300,14 +316,14 @@ def test_names_a_card_cannot_hold_are_not_written_as_they_are(
     folder = root / "data/novo-caged/odd"
     for name in ("a,b.parquet", "x[1].parquet"):
         parquet(folder / name, period=[date(2021, 1, 1)])
-    assert draft(capsys, "--write", folder)[0] == 0
+    assert write_one(capsys, folder)[0] == 0
     card = (folder / "README.md").read_text()
     assert "files: *.parquet" in card
     assert library._files(folder, ["*.parquet"]) == []
     (folder / "README.md").unlink()
     parquet(folder / "a,b.parquet", **{"a,b": [1]})
     (folder / "x[1].parquet").unlink()
-    assert draft(capsys, "--write", folder)[0] == 0
+    assert write_one(capsys, folder)[0] == 0
     columns = library.parse_card((folder / "README.md").read_text())[0]["columns"]
     assert "<fill in: the columns: a name in the files is empty or holds a comma" in columns[0]
 
@@ -318,7 +334,7 @@ def test_a_period_found_is_a_suggestion_the_check_refuses_until_confirmed(
     root = tmp_path / "library"
     folder = root / "data/novo-caged/one"
     parquet(folder / "t.parquet", born=[date(1900, 1, 1)])  # a birth date, or "unknown"
-    assert draft(capsys, "--write", folder) == (0, f"wrote {folder}/README.md\n")
+    assert write_one(capsys, folder) == (0, "wrote data/novo-caged/one/README.md\n")
     card = (folder / "README.md").read_text()
     assert "period: <fill in: confirm 1900-01-01, from the column `born`>\n" in card
     assert "from its files: 1 row.\n" in card

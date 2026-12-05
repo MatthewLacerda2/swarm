@@ -243,6 +243,7 @@ uv run task-swarm library check --write ~/library   # and write the lists, once 
 uv run task-swarm library check --help              # the convention: layout, names, the card's fields
 
 uv run task-swarm library draft ~/library/data/rais/jobs          # a card drafted from the table's Parquet files
+uv run task-swarm library draft --write ~/library data/rais/jobs  # written as that table's README.md
 uv run task-swarm library draft --all --write ~/library           # one for each table without a README.md
 ```
 

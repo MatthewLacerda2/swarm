@@ -292,10 +292,11 @@ def main(argv: list[str] | None = None) -> int:
         description=library_draft.__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("folder", help="the table's folder, or with --all the library")
+    p.add_argument("folder", help="a table's folder; with a TABLE or --all, the library")
+    p.add_argument("table", nargs="?", help="data/<source>/<table>, in the library")
     p.add_argument("--write", action="store_true", help="write it as README.md, where none is")
     p.add_argument("--all", action="store_true", help="every table of the library without a card")
-    p.set_defaults(func=lambda a: library_draft.main(a.folder, a.write, a.all))
+    p.set_defaults(func=lambda a: library_draft.main(a.folder, a.table, a.write, a.all))
 
     args = ap.parse_args(argv)
     return args.func(args)
