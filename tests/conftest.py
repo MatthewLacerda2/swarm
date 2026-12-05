@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import re
+import shlex
 
 import pytest
 
@@ -263,10 +264,29 @@ def lead_script(plan_input: dict | None, deliver: str = DELIVER, react=None):
     return step
 
 
+PAGE = "page.html"
+
+
+def at(rec: dict) -> str:
+    """Where a record's value is in the page `stores` saves for it."""
+    return f"<li>{rec.get('name') or json.dumps(rec, sort_keys=True)}</li>"
+
+
+def stores(*records_, collection: str = "companies") -> list[dict]:
+    """A step that stores records as a worker that read them at their pages does: it saves
+    a page holding each (PAGE), and gives it as their `copy`. A record read in /task/data,
+    or one that already names its copy, is given as it is."""
+    read = [r for r in records_ if str(r.get("source", "")).startswith("http") and "copy" not in r]
+    page = "<ul>" + "".join(dict.fromkeys(map(at, read))) + "</ul>"
+    given = [r | {"copy": PAGE, "copy_at": at(r)} if r in read else r for r in records_]
+    save = [bash(f"printf '%s' {shlex.quote(page)} > {PAGE}")] if read else []
+    return [*save, call("store_write", collection=collection, records=given)]
+
+
 def worker(*records_, summary="Stored the makers I found."):
     steps = []
     if records_:
-        steps.append([call("store_write", collection="companies", records=list(records_))])
+        steps.append(stores(*records_))
     steps.append([call("report", summary=summary, how="Searched and read each site.")])
     return steps
 

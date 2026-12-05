@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-from conftest import COLLECTIONS, GOAL, FakeLLM, call, lead_script, record, task
+from conftest import COLLECTIONS, GOAL, FakeLLM, call, lead_script, record, stores, task
 
 from taskswarm import config, handlers, orchestrator, plan, prompts, readme
 from taskswarm import run as runmod
@@ -178,13 +178,7 @@ async def test_a_reviewer_is_shown_each_derived_record_beside_its_inputs(make_ru
     scripts = {
         "lead": lead_script(plan_input),
         "a": [
-            [
-                call(
-                    "store_write",
-                    collection="companies",
-                    records=[record("Acme", employees=3), record("Bolt")],
-                )
-            ],
+            stores(record("Acme", employees=3), record("Bolt")),
             [call("report", summary="Stored two.", how="Read each site.")],
         ],
         "b": steps,

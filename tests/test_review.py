@@ -11,6 +11,7 @@ from conftest import (
     call,
     lead_script,
     record,
+    stores,
     task,
     texts_of,
     tool_calls,
@@ -32,7 +33,7 @@ PARTIAL = [
     ]
 ]
 SHORT = (
-    [call("store_write", collection="companies", records=[record("Acme")])],
+    stores(record("Acme")),
     [
         call(
             "report",

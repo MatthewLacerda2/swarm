@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import json
 
-from conftest import COLLECTIONS, GOAL, FakeLLM, lead_script, record, task, worker
+from conftest import COLLECTIONS, GOAL, PAGE, FakeLLM, at, lead_script, record, task, worker
 
 from taskswarm import config, handlers, orchestrator, prompts, readme
 from taskswarm import run as runmod
+from taskswarm.run import work_dir
 from taskswarm.store import Store
 
 A, B, C = "https://register.example/acme", "https://news.example/acme", "https://blog.example/acme"
@@ -161,8 +162,10 @@ async def test_a_reviewer_is_shown_every_source_behind_a_value(make_run):
     assert "Bolt" not in section
     # `a` was reviewed before `b` confirmed its record: there was nothing to show
     assert "more than one source" not in fake.seen["a.review1"][0]
+    (work_dir(run, "lead") / PAGE).write_text(at(acme(C)))
+    given = acme(C) | {"copy": PAGE, "copy_at": at(acme(C))}
     text, _, _ = await handlers.handle(
-        run, "lead", False, "store_write", {"collection": "companies", "records": [acme(C)]}
+        run, "lead", False, "store_write", {"collection": "companies", "records": [given]}
     )
     assert "confirm a stored record" in text
 

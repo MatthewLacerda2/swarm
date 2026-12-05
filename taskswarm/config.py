@@ -180,6 +180,9 @@ class RunConfig:
     data_dir: str = ""  # a folder of yours every agent can read at /task/data (big downloads, once)
     # Store
     import_max_mb: int = 2_000
+    # The copies of what was read, kept with the records (copies.py): one copy, and the run's in all
+    copy_max_mb: int = 10
+    copies_max_mb: int = 500
 
     @property
     def hard_stop(self) -> float:

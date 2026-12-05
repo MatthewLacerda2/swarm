@@ -6,6 +6,10 @@ itself, which applies a change whole or not at all, in store.py.
 
 When a change touches records that derived records were computed from, the derived
 records stay, and whoever owns the task that wrote each is told (`_flag_derived`).
+
+A record read at a web page names the copy of what was read, a file in the writing
+agent's folder (`copy`), which is read through safeio for the store to keep (`_copies`,
+copies.py).
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from collections.abc import Iterator
 
 from . import safeio
 from .config import MESSAGE_CHARS
+from .copies import MB, Copies, Refused
 from .corrections import derived_list
 from .db import Json
 from .outcome import Handler, Result
@@ -71,7 +76,9 @@ async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp
         source = iter(records)
     else:
         return "`records` must be a list of objects.", True, None
-    res = await asyncio.to_thread(run.store.write, collection, source, agent, task)
+    res = await asyncio.to_thread(
+        run.store.write, collection, source, agent, task, _copies(run, agent)
+    )
     text = res.text(collection)
     if bad_lines:
         text += f"\n{len(bad_lines)} of the rejected lines are not valid JSON (first: line {bad_lines[0]})."
@@ -152,6 +159,7 @@ def _store_change(action: str) -> Handler:
             ids,
             where,
             new_values if action == "update" else None,
+            _copies(run, agent),
         )
         run.db.event(
             agent,
@@ -218,3 +226,20 @@ def _owner(run: Run, task: str | None) -> str:
             return parent
         parent = up["parent"]
     return "lead"
+
+
+def _copies(run: Run, agent: str) -> Copies:
+    """Where `agent`'s copies are read from: its own folder, through safeio, so a link that
+    leads out of it, or anything but a regular file, is refused, not followed."""
+
+    def open_copy(path: str) -> tuple[int, str]:
+        try:
+            root, rel = _own_file(run, agent, path)
+            return safeio.open_beneath(root, rel), rel
+        except safeio.UnsafePath as e:
+            raise Refused(
+                f"`copy` {path} can't be read ({e}): give the path of a file you saved in your folder, "
+                "not a link"
+            ) from e
+
+    return Copies(open_copy, run.cfg.copy_max_mb * MB, run.cfg.copies_max_mb * MB)

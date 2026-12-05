@@ -7,13 +7,15 @@ changes.jsonl. The old content is not kept there, so a record removed for holdin
 something it should not hold is really gone. The derived records that named a changed or
 deleted record among their inputs stay as they are: the result and the log name them
 (`rested_on`), so whoever owns them can check that they still hold (derivations.py).
+A correction may give a record a new copy of what was read (`copy`), and the kept copies
+no record points at any more after a change are deleted (copies.py).
 
 The result names the updated records that hold what looks like personal data
 (personal.py), as a write's does.
 
 `StoreCorrections` is the part of Store that does it: it uses the Store's `schema`,
-`lock`, `data`, `root`, `ids`, `changes`, `personal`, `_records`, `_rewrite`, `_load`
-and `_resting_on`.
+`lock`, `data`, `root`, `ids`, `changes`, `personal`, `_records`, `_rewrite`, `_load`,
+`_resting_on`, `_copy_problem`, `_keep` and `_sweep`.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .copies import Copies, Copy
 from .derivations import DERIVATION
 from .observations import STAMPS, disagreements, norm, now
 from .personal import Flags, told
@@ -42,6 +45,7 @@ class ChangeResult:
     rested_on: list[tuple[str, dict]] = field(default_factory=list)
     yours: list[tuple[str, dict]] = field(default_factory=list)  # of those, the caller may change
     flagged: list[tuple[int, Flags]] = field(default_factory=list)  # updated, and look personal
+    copies_gone: int = 0  # kept copies no record points at any more, deleted
 
     def text(self, collection: str, action: str) -> str:
         if self.problems:
@@ -63,6 +67,11 @@ class ChangeResult:
         if self.flagged:
             head = f"{len(self.flagged)} of the updated records hold what looks like personal data:"
             text += "\n" + told(self.flagged, head)
+        if self.copies_gone:
+            text += (
+                f"\n{self.copies_gone} kept copies that no record points at any more were deleted from "
+                "/task/store/copies. A file saved in an agent's own folder is not touched."
+            )
         return text
 
 
@@ -100,6 +109,17 @@ class StoreCorrections:
     def _resting_on(self, collection: str, ids: set[int]) -> list[tuple[str, dict]]:
         raise NotImplementedError
 
+    def _copy_problem(
+        self, rec: dict, spec: dict, given: object, kept: object, copies: Copies
+    ) -> tuple[str | None, Copy | None]:
+        raise NotImplementedError
+
+    def _keep(self, copy: Copy, copies: Copies) -> str | None:
+        raise NotImplementedError
+
+    def _sweep(self) -> int:
+        raise NotImplementedError
+
     def change(
         self,
         collection: str,
@@ -109,6 +129,7 @@ class StoreCorrections:
         ids: list | None = None,
         where: dict | None = None,
         new_values: dict | None = None,
+        copies: Copies | None = None,
     ) -> ChangeResult:
         """Update (`new_values` given) or delete the records picked by `ids` or by `where`.
 
@@ -116,6 +137,7 @@ class StoreCorrections:
         whether the caller may touch a record. Everything is checked first: if any picked
         record may not be changed, any updated record would fail a gate, or the records of
         one key would no longer agree or come from different sources, nothing changes.
+        `copies`: where a new copy (`copy` in `new_values`) is taken from (copies.py).
         """
         spec = self.schema[collection]
         res = ChangeResult()
@@ -124,6 +146,7 @@ class StoreCorrections:
             set(spec["fields"])
             | set(UNIVERSAL)
             | (set(DERIVATION) if spec.get("derived") else set())
+            | {"copy"}
         )
         if where is not None:
             if unknown := sorted(set(where) - known - set(STAMPS)):
@@ -164,18 +187,34 @@ class StoreCorrections:
                     "you own; `lead` can change any. Ask with `send_message`."
                 )
             new: dict[int, dict] = {}
+            taken: list[Copy] = []  # new copies, kept once everything else passed
             if new_values is not None and not res.problems:
                 for r in hits:
                     body = {k: v for k, v in r.items() if k not in STAMPS} | new_values
                     body = {k: v for k, v in body.items() if v is not None}
-                    if problem := record_problem(body, spec, today, self.data, self.ids):
+                    given, copy = body.pop("copy", None), None
+                    problem = record_problem(body, spec, today, self.data, self.ids)
+                    if not problem and copies:
+                        problem, copy = self._copy_problem(
+                            body, spec, given, r.get("_copy"), copies
+                        )
+                    if problem:
                         res.problems.append(f"record {r['_id']}: {problem}")
                         continue
                     stamps = {s: r[s] for s in STAMPS if s in r}
+                    if copy and given is not None:
+                        taken.append(copy)
+                        stamps["_copy"] = copy.name
                     new[r["_id"]] = body | stamps | {"_edited_by": agent, "_edited_at": stamp}
                 if not res.problems:
                     after = (new.get(r["_id"], r) for r in self._records(collection))
                     res.problems += disagreements(spec, after, set(new))
+            for copy in taken if not res.problems else ():
+                assert copies is not None  # a copy is only taken with them
+                if problem := self._keep(copy, copies):
+                    res.problems.append(problem)
+                    self._sweep()  # what this change kept before it ran out of room
+                    break
             if res.problems:
                 return res
             gone = {r["_id"] for r in hits}
@@ -212,6 +251,7 @@ class StoreCorrections:
                     }
                 log.write(json.dumps(entry, ensure_ascii=False) + "\n")
             self.changes += 1
+            res.copies_gone = self._sweep()
             self._load(collection)
             res.changed = len(hits)
             flags = self.personal[collection]

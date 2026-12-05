@@ -10,12 +10,15 @@ from conftest import (
     COLLECTIONS,
     DELIVER,
     GOAL,
+    PAGE,
     FakeLLM,
+    at,
     bash,
     call,
     lead_script,
     record,
     stored,
+    stores,
     task,
     texts_of,
     tool_calls,
@@ -100,7 +103,7 @@ async def test_failed_review_goes_back_to_the_worker(make_run):
             "lead": lead_script(GOAL | {"collections": COLLECTIONS, "tasks": [task("find")]}),
             "find": [
                 [call("report", summary="Done, I think.")],
-                [call("store_write", collection="companies", records=[record("Acme")])],
+                stores(record("Acme")),
                 [call("report", summary="Now stored Acme.")],
             ],
             "find.review1": [
@@ -227,10 +230,8 @@ async def test_deliverable_and_imports_only_from_own_folder(make_run):
     secret = config.RUNS_ROOT.parent / "secret.txt"
     secret.parent.mkdir(parents=True, exist_ok=True)
     secret.write_text('{"name": "leaked"}\n')
-    lines = (
-        "\n".join(json.dumps(r) for r in [record("Acme"), record("Bolt"), {"name": "x"}])
-        + "\nnot json\n"
-    )
+    read = [r | {"copy": PAGE, "copy_at": at(r)} for r in [record("Acme"), record("Bolt")]]
+    lines = "\n".join(json.dumps(r) for r in [*read, {"name": "x"}]) + "\nnot json\n"
     run, fake = make_run(
         {
             "lead": lead_script(
@@ -240,7 +241,8 @@ async def test_deliverable_and_imports_only_from_own_folder(make_run):
             "find": [
                 [
                     bash(
-                        f"cat > data.jsonl <<'EOF'\n{lines}EOF\nln -s {secret} link.jsonl; ln -s / root"
+                        f"cat > data.jsonl <<'EOF'\n{lines}EOF\nln -s {secret} link.jsonl; ln -s / root; "
+                        f"printf '%s' '{at(read[0])}{at(read[1])}' > {PAGE}"
                     )
                 ],
                 [call("store_write", collection="companies", path="link.jsonl")],
@@ -313,7 +315,7 @@ async def test_hard_stop_pauses_and_resume_continues(make_run):
         "a": [
             [bash("echo step1 > notes.txt")],
             [bash("echo step2 >> notes.txt")],
-            [call("store_write", collection="companies", records=[record("Acme")])],
+            stores(record("Acme")),
             [call("report", summary="a is done")],
         ],
         "b": worker(summary="b is done"),
@@ -445,13 +447,7 @@ def stores_two_then_corrects_them() -> list:
     """`find`: stores Acme with 12 employees and Bolt, hands in, and after the failed review
     deletes Bolt and updates Acme to 15 employees."""
     return [
-        [
-            call(
-                "store_write",
-                collection="companies",
-                records=[record("Acme", employees=12), record("Bolt")],
-            )
-        ],
+        stores(record("Acme", employees=12), record("Bolt")),
         [call("report", summary="Stored two makers.")],
         [
             call(
@@ -476,7 +472,7 @@ def stores_coil_and_tries_bad_changes() -> list:
     """`other`: stores Coil, then tries to delete `find`'s Acme, to update Coil without a reason
     and by both `ids` and `where`, and last updates it the right way."""
     return [
-        [call("store_write", collection="companies", records=[record("Coil")])],
+        stores(record("Coil")),
         [
             call(
                 "store_delete",
@@ -587,7 +583,7 @@ async def test_who_may_change_which_records(make_run):
                 ),
             ),
             "find": [
-                [call("store_write", collection="companies", records=[record("Acme")])],
+                stores(record("Acme")),
                 [call("report", summary="Stored Acme.")],
                 # woken after handing in: its records are no longer its to change
                 [

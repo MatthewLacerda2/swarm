@@ -29,13 +29,14 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .copies import Copies, StoreCopies
 from .corrections import MAX_REASONS, StoreCorrections
 from .derivations import StoreDerivations
 from .observations import STAMPS, Group, digest, key, now, source
 from .personal import StorePersonal, told
 from .schema import StoreSchema, record_problem
 
-REREAD = "read again at its source, later: the record keeps the later `retrieved`"
+REREAD = "read again at its source, later: the record keeps the later `retrieved`, and the copy read then"
 
 
 @dataclass
@@ -78,7 +79,8 @@ class WriteResult:
         if self.duplicates > len(self.kept):
             lines.append(
                 "Already there: the same key and values from the same source. One source read twice is one "
-                "record, which keeps the later `retrieved` (a change, logged in /task/store/changes.jsonl)."
+                "record, which keeps the later `retrieved` and the copy read then (a change, logged in "
+                "/task/store/changes.jsonl)."
             )
         if self.conflicts:
             lines.append(
@@ -96,7 +98,7 @@ class WriteResult:
         return "\n".join(lines)
 
 
-class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
+class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StorePersonal):
     def __init__(self, root: Path, data: Path | None = None) -> None:
         self.root, self.data = root, data  # data: the run's --data folder, for `data:` sources
         root.mkdir(parents=True, exist_ok=True)
@@ -129,6 +131,7 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                     )
                 except ValueError, KeyError, TypeError:
                     continue
+        self._sweep()  # a copy kept by a write that a crash cut short
 
     def _path(self, collection: str) -> Path:
         return self.root / f"{collection}.jsonl"
@@ -184,23 +187,34 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
     # --- writes ----------------------------------------------------------------------
 
     def write(
-        self, collection: str, records: Iterable[object], agent: str, task: str | None
+        self,
+        collection: str,
+        records: Iterable[object],
+        agent: str,
+        task: str | None,
+        copies: Copies | None = None,
     ) -> WriteResult:
-        """Append the records that pass the gates. Raises KeyError for an unknown collection."""
+        """Append the records that pass the gates. Raises KeyError for an unknown collection.
+        `copies`: where the agent's copies of what it read are taken from (copies.py)."""
         spec = self.schema[collection]
         res = WriteResult()
         today = dt.datetime.now(dt.UTC).date()
         stamp = now()
-        later: dict[int, str] = {}  # a record read again at its source -> the later `retrieved`
+        later: dict[int, dict] = {}  # a record read again at its source -> the later reading
         with self.lock:
             with (
                 self._path(collection).open("a") as out,
                 (self.root / "signals.jsonl").open("a") as sig,
             ):
                 for rec in records:
+                    given = copy = None
                     if isinstance(rec, dict):
                         rec = {k: v for k, v in rec.items() if k not in STAMPS}
-                    if problem := record_problem(rec, spec, today, self.data, self.ids):
+                        given = rec.pop("copy", None)
+                    problem = record_problem(rec, spec, today, self.data, self.ids)
+                    if not problem and copies and isinstance(rec, dict):
+                        problem, copy = self._copy_problem(rec, spec, given, None, copies)
+                    if problem:
                         res.rejected += 1
                         res.reasons[problem] += 1
                         if len(res.examples) < 3:
@@ -237,9 +251,17 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                         if spec.get("derived"):
                             res.kept.append(sid)
                         if rec.get("retrieved") and (was is None or rec["retrieved"] > was):
-                            later[sid] = rec["retrieved"]
+                            later[sid] = {"retrieved": rec["retrieved"]}
+                            if copy and copies and not self._keep(copy, copies):
+                                later[sid] |= {"_copy": copy.name, "copy_at": rec["copy_at"]}
                             group.sources[source(rec)] = (sid, rec["retrieved"])
                         continue
+                    if copy and copies:
+                        if problem := self._keep(copy, copies):
+                            res.rejected += 1
+                            res.reasons[problem] += 1
+                            continue
+                        stamped["_copy"] = copy.name
                     out.write(json.dumps(stamped, ensure_ascii=False) + "\n")
                     if flags := self._index(collection, stamped):
                         res.flagged.append((stamped["_id"], flags))
@@ -260,7 +282,7 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                 self._rewrite(
                     collection,
                     (
-                        r | {"retrieved": later[r["_id"]]} | edited if r.get("_id") in later else r
+                        r | later[r["_id"]] | edited if r.get("_id") in later else r
                         for r in self._records(collection)
                     ),
                 )
@@ -273,10 +295,11 @@ class Store(StoreSchema, StoreDerivations, StoreCorrections, StorePersonal):
                         "action": "update",
                         "ids": sorted(later),
                         "reason": REREAD,
-                        "fields": ["retrieved"],
+                        "fields": sorted({f for v in later.values() for f in v}),
                     }
                     log.write(json.dumps(entry, ensure_ascii=False) + "\n")
                 self.changes += 1
+                self._sweep()  # the copies of the earlier readings
         return res
 
     # --- reads -----------------------------------------------------------------------

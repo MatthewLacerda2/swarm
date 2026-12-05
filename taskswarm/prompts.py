@@ -147,6 +147,17 @@ AGREEING = (
     "counts sources as agreeing that are not independent, say so."
 )
 
+# To a task's reviewer, when records of the task point at a copy of what was read (copies.py).
+COPIES = (
+    "# Copies of what was read\n\n{have} records of the task point at a copy of what its worker read at their "
+    "source, kept in /task/store/copies/ and named by its SHA-256 (`_copy`), and say where in it the value is "
+    "(`copy_at`). Check records against their copies: that `copy_at` holds the value, whether the value was read "
+    "from the page as a reader sees it or from data hidden in it (a script, structured data, an attribute), and "
+    "whether that is what the brief asks for. A copy shows what the worker saved, not that the page served it: "
+    "while the page exists, fetch it too."
+)
+COPIES_MISSING = " {without} records of the task read at a web page have no copy: they were stored before copies were kept."
+
 # To a task's reviewer, above the derived records the task stored, each beside its inputs.
 DERIVED = (
     "# Values the task computed\n\nThese records of the task were computed from other records, not read at a "

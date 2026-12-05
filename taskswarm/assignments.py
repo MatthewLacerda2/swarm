@@ -13,7 +13,16 @@ from . import config
 from .derivations import listed_derived
 from .observations import listed
 from .personal import listed as listed_personal
-from .prompts import AGREEING, DERIVED, PERSONAL, WORTH_MOST, _budget, identity
+from .prompts import (
+    AGREEING,
+    COPIES,
+    COPIES_MISSING,
+    DERIVED,
+    PERSONAL,
+    WORTH_MOST,
+    _budget,
+    identity,
+)
 from .run import Run
 
 
@@ -189,6 +198,14 @@ def _agreeing(run: Run, task: sqlite3.Row) -> list[str]:
     return [f"{AGREEING}\n\n{listed(found)}"] if found else []
 
 
+def _copies(run: Run, task: sqlite3.Row) -> list[str]:
+    """How many records of the task point at a copy of what was read, and how many have none."""
+    have, without = run.store.copied(task["id"])
+    if not have:
+        return []
+    return [COPIES.format(have=have) + (COPIES_MISSING.format(without=without) if without else "")]
+
+
 def _derived(run: Run, task: sqlite3.Row) -> list[str]:
     """The derived records of the task, each beside the inputs it names."""
     found = run.store.derived_of(task["id"])
@@ -215,6 +232,7 @@ def review_again(run: Run, task: sqlite3.Row) -> str:
             f"The worker of `{task['id']}` handed in again. {_review_count(run, task)}",
             *_handed_in(task),
             *_agreeing(run, task),
+            *_copies(run, task),
             *_derived(run, task),
             *_personal(run, task),
             "Check that each problem in your findings is fixed, and that the fixes are right: re-read what changed and "
@@ -264,6 +282,7 @@ def reviewer_first(run: Run, reviewer: str, task: sqlite3.Row, previous: str | N
             else []
         ),
         *_agreeing(run, task),
+        *_copies(run, task),
         *_derived(run, task),
         *_personal(run, task),
         f"The worker's files are in /task/work/{task['id']}/. The records it stored have "

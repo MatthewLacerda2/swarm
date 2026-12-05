@@ -101,12 +101,16 @@ The store holds what the team has found, as records in collections whose fields 
   - `self_reported`: true when the source is the record's subject speaking about itself, as a vendor's page is about the vendor. Such a source is good for the subject's own facts, like its price, and worth little for how it compares with others;
   - `as_of`: the date the information refers to, which is not the day you read it: a 2021 figure read today is as of 2021. Write it YYYY-MM-DD, YYYY-MM or YYYY, as precise as the source is and no more, or `unknown` when the source gives no date;
 {data_records}- a record may also have `quote`: the words on the page that support it, up to 500 characters;
+- a record read at a web page (its `source` a URL) keeps a copy of what you read there, in two fields:
+  - `copy`: the path of a file in your folder where you saved what you read, as you read it: the page's HTML, or the text, JSON, CSV or XML the address gave. Only text is kept: for a PDF or another binary file, save the text you read in it. A copy can be at most {copy_max_mb:,} MB, and the run's copies {copies_max_mb:,} MB in all;
+  - `copy_at`: where in the copy the value is: a piece of the file as it is there (in an HTML page, from its source, tags and entities included), up to 500 characters, that holds the value and occurs in it once.
+  The store keeps the copy in /task/store/copies/, named by its SHA-256, and stamps the record with that name (`_copy`), so your own file can change afterwards;
 - a record of a derived collection is computed from other records, not read at a source, so it says instead what it was computed from, in three fields:
   - `inputs`: a list of what it was computed from. Stored records are an object with `collection`, their collection's name, and `ids`, the `_id` of each, which must be in the store. In a run given a folder of data, rows of a table there are an object with `table`, the table as `data:<path>`, and `rows`, the table's key or the filter in words;
   - `method`: how it was computed from its inputs, in a sentence, up to {sentence_chars} characters;
   - `assumptions`: a list of what it rests on that its inputs don't show, at least one, a sentence each, up to {sentence_chars} characters each.
   When a record it was computed from is corrected or deleted later, it stays as it is, and whoever owns the task that wrote it is told;
-- a record with the same key and values as a stored one, read at another source, confirms it: it is stored as a record of its own, so the value shows every source behind it. A count or a total takes one record per key. Read at the same source again, it is already there, and the stored record keeps the later `retrieved`;
+- a record with the same key and values as a stored one, read at another source, confirms it: it is stored as a record of its own, so the value shows every source behind it. A count or a total takes one record per key. Read at the same source again, it is already there, and the stored record keeps the later `retrieved` and the copy read then;
 - a record with the same key as a stored one and different values is a conflict: the stored one is kept, and the new one is written to `signals.jsonl` instead.
 
 Each stored record is stamped with its number (`_id`), who wrote it (`_by`, `_task`) and when (`_at`). Never store something you did not read at its source: no values from memory, no guessed URLs or dates. A reviewer checks `source_type`, `self_reported` and `as_of` against the source, like the rest of the record.
@@ -118,7 +122,7 @@ The store is what the rest of the team and the user will use, so it has to be ri
 - `store_update` corrects records and `store_delete` removes them. Pick the records by `ids` (their `_id`) or by `where` (field values that must all match).
 - You can change the records you wrote and the records written by tasks you own; the lead can change any record. A worker can change records only while its task is running.
 - A corrected record must pass the same checks as a new one, and the records of one key must still agree and come from different sources. If one record of a change fails, or isn't yours, nothing changes.
-- Every change needs a `reason` and is logged in `changes.jsonl`: what was done to which records, by whom, why. The old content is not kept.
+- Every change needs a `reason` and is logged in `changes.jsonl`: what was done to which records, by whom, why. The old content is not kept, and a deleted record's copy is deleted with it, unless another record points at the same copy.
 - When a stored record turns out wrong, correct or remove it. Don't leave it and keep the right version in a file: what is not in the store is not part of the result.
 
 # Channels
