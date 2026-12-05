@@ -378,26 +378,32 @@ async def test_internet_works(sb):
 # 127.0.0.53 in /etc/resolv.conf, a link into /run. A host without it gets one made up.
 
 
-def _host_has_the_stub() -> bool:
-    named = confinement.resolv_nameservers(confinement.HOST_RESOLV)
-    on_host = any(confinement._on_this_host(s) for s in named)
-    return on_host and confinement.dns_file() == confinement.RESOLVED_UPSTREAM
+RESOLVED_UPSTREAM = Path("/run/systemd/resolve/resolv.conf")
+
+
+def _servers(resolv: Path) -> list[str]:
+    lines = (line.split() for line in resolv.read_text().splitlines())
+    return [w[1].split("%")[0] for w in lines if len(w) >= 2 and w[0] == "nameserver"]
 
 
 @pytest.fixture
-def stub_host(tmp_path, monkeypatch):
-    """The servers a sandbox should be given: this host's, behind a stub, real or made up."""
-    if not _host_has_the_stub():
-        upstream = tmp_path / "upstream-resolv.conf"
-        made_up = "# what systemd-resolved forwards to, made up by the test\n"
-        upstream.write_text(made_up + confinement.HOST_RESOLV.read_text())
-        stub = tmp_path / "stub-resolv.conf"
-        stub.write_text("nameserver 127.0.0.53\noptions edns0 trust-ad\n")
-        monkeypatch.setattr(confinement, "HOST_RESOLV", stub)
-        monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", upstream)
-    servers = confinement.resolv_nameservers(confinement.RESOLVED_UPSTREAM)
-    assert servers and confinement.dns_file() == confinement.RESOLVED_UPSTREAM
-    return servers
+def stub_host(tmp_path, monkeypatch) -> Path:
+    """The file a sandbox should read as its resolv.conf: what this host's stub forwards
+    to, real or made up. Only plain files are read here, so the test runs on code from
+    before the fix too, and fails there for the bug's own reason."""
+    named = _servers(Path("/etc/resolv.conf"))
+    if any(ipaddress.ip_address(s).is_loopback for s in named) and RESOLVED_UPSTREAM.exists():
+        return RESOLVED_UPSTREAM
+    upstream = tmp_path / "upstream-resolv.conf"
+    made_up = "# what systemd-resolved forwards to, made up by the test\n"
+    upstream.write_text(made_up + Path("/etc/resolv.conf").read_text())
+    stub = tmp_path / "stub-resolv.conf"
+    stub.write_text("nameserver 127.0.0.53\noptions edns0 trust-ad\n")
+    # raising=False: before the fix these names did not exist, and the test must still
+    # run there. Renamed, they would leave the host's file in place and the test failing.
+    monkeypatch.setattr(confinement, "HOST_RESOLV", stub, raising=False)
+    monkeypatch.setattr(confinement, "RESOLVED_UPSTREAM", upstream, raising=False)
+    return upstream
 
 
 async def test_names_resolve_behind_the_stub(stub_host, run_cfg):
@@ -405,7 +411,7 @@ async def test_names_resolve_behind_the_stub(stub_host, run_cfg):
     await box.start()
     try:
         told = await sh(box, "cat /etc/resolv.conf")
-        assert told.output == confinement.RESOLVED_UPSTREAM.read_text()
+        assert told.output == stub_host.read_text(), "the sandbox is not told the stub's servers"
         if _internet():
             res = await sh(box, "getent ahosts example.com")
             assert res.exit_code == 0 and res.output, "no name resolves in the sandbox"
@@ -419,8 +425,9 @@ async def test_only_the_dns_servers_port_53_is_let_through(stub_host, run_cfg):
     try:
         rules = (run_cfg.run_dir / "sys" / "egress.nft").read_text()
         allowed = [line.split()[2] for line in rules.splitlines() if "dport 53 accept" in line]
-        assert allowed == stub_host and "127.0.0.53" not in rules
-        for ip in (s for s in stub_host if ipaddress.ip_address(s).is_private):
+        servers = _servers(stub_host)
+        assert allowed == servers and "127.0.0.53" not in rules
+        for ip in (s for s in servers if ipaddress.ip_address(s).is_private):
             res = await sh(box, f"timeout 5 bash -c 'echo > /dev/tcp/{ip}/80' 2>&1")
             assert res.exit_code != 0, f"reached the DNS server {ip} on port 80"
     finally:
