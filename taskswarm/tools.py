@@ -76,9 +76,9 @@ TOOLS = [
                         "The store's structure: collection name -> {description, fields, key, derived}. `fields` "
                         "maps a field name to {type, required, enum, min, max, description}; type is one of string, "
                         "integer, number, boolean, date, url. `key` lists the fields that identify a record (they "
-                        "must be required). Every record also carries `source` (URL), `retrieved` (date) and "
-                        "optionally `quote`; set `derived: true` for a collection computed from other records, "
-                        "which doesn't need them."
+                        "must be required). Every record also carries `source`, `retrieved`, `source_type`, "
+                        "`self_reported`, `as_of` and optionally `quote`; don't declare them. Set `derived: true` "
+                        "for a collection computed from other records, which doesn't need them."
                     ),
                 },
                 "tasks": {"type": "array", "items": _TASK},
@@ -133,8 +133,9 @@ TOOLS = [
         "description": (
             "Add records to a store collection. Give `records` (a list of objects) for a few, or `path` to a JSON "
             "Lines file in your folder (one record per line) for many. Each record is checked against the "
-            "collection's fields and must carry `source` and `retrieved` unless the collection is derived. You are "
-            "told how many were accepted and why the others were refused."
+            "collection's fields and, unless the collection is derived, must carry `source`, `retrieved`, "
+            "`source_type`, `self_reported` and `as_of`. You are told how many were accepted and why the others "
+            "were refused."
         ),
         "input_schema": {
             "type": "object",

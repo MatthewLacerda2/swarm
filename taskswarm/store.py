@@ -82,8 +82,8 @@ def _now() -> str:
 
 
 class Store(StoreSchema):
-    def __init__(self, root: Path) -> None:
-        self.root = root
+    def __init__(self, root: Path, data: Path | None = None) -> None:
+        self.root, self.data = root, data  # data: the run's --data folder, for `data:` sources
         root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.schema: dict = {}
@@ -190,7 +190,7 @@ class Store(StoreSchema):
             for rec in records:
                 if isinstance(rec, dict):
                     rec = {k: v for k, v in rec.items() if k not in STAMPS}
-                if problem := record_problem(rec, spec, today):
+                if problem := record_problem(rec, spec, today, self.data):
                     res.rejected += 1
                     res.reasons[problem] += 1
                     if len(res.examples) < 3:
@@ -302,7 +302,7 @@ class Store(StoreSchema):
                 for r in hits:
                     body = {k: v for k, v in r.items() if k not in STAMPS} | new_values
                     body = {k: v for k, v in body.items() if v is not None}
-                    if problem := record_problem(body, spec, today):
+                    if problem := record_problem(body, spec, today, self.data):
                         res.problems.append(f"record {r['_id']}: {problem}")
                         continue
                     key = self._key(collection, body)

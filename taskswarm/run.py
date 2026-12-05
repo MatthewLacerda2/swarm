@@ -88,7 +88,7 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
         budget=llm.Budget(db, cfg),
         llm=client,
         system=llm.system_blocks(prompts.system_prompt(cfg)),
-        store=Store(cfg.run_dir / "store"),
+        store=Store(cfg.run_dir / "store", Path(cfg.data_dir) if cfg.data_dir else None),
         semaphore=asyncio.Semaphore(cfg.concurrency),
     )
     channels.sync(run)

@@ -12,6 +12,7 @@ import datetime as dt
 import json
 
 from .run import Run
+from .schema import UNIVERSAL
 
 STATUS = {
     "done": "done: the final review passed",
@@ -97,10 +98,15 @@ def render(run: Run) -> str:
     out.append("## Where things are\n\n| Path | What it holds |\n|---|---|\n" + "\n".join(where))
 
     if run.store.schema:
+        universal = "\n".join(
+            f"- `{name}`{'' if spec.get('required') else ' (optional)'}: {spec['about']}"
+            for name, spec in UNIVERSAL.items()
+        )
         out.append(
             "## The store\n\nOne JSON object per line. Unless a collection is derived, every record carries "
-            "`source` (the URL it was read from), `retrieved` (the date) and optionally `quote` (the words on the "
-            "page). The tool adds `_id` (the record's number), `_by` (the agent), `_task` and `_at` (when it was stored), "
+            f"these fields beside its collection's own:\n\n{universal}\n\nA record stored before task-swarm "
+            "asked for `source_type`, `self_reported` and `as_of` (December 2026) has none of the three. The tool "
+            "adds `_id` (the record's number), `_by` (the agent), `_task` and `_at` (when it was stored), "
             "and `_edited_by` and `_edited_at` on a record that was corrected.\n\n"
             + run.store.describe()
         )

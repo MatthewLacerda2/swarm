@@ -85,10 +85,16 @@ Whoever holds a task decides how to do it. That is true at every level: the lead
 The store holds what the team has found, as records in collections whose fields the lead declared. It is at /task/store: one JSON Lines file per collection, `schema.json`, `signals.jsonl` and `changes.jsonl`. You can read it with any tool. You add to it only with `store_write`, which checks every record:
 
 - the record may only have fields the collection declares, with the declared types;
-- every record needs `source` (the URL it came from) and `retrieved` (the date you read it, YYYY-MM-DD), and may have `quote` (the words on the page that support it, up to 500 characters), unless the collection is derived;
+- unless the collection is derived, every record says where it came from and what that source is worth, in five fields:
+  - `source`: the URL you read it at;
+  - `retrieved`: the day you read it, YYYY-MM-DD;
+  - `source_type`: what kind of source it is, one of `register` (an official register or a regulator's file), `filing` (a document the subject filed with an authority), `own` (the subject's own page), `news`, `aggregator`, `forum`, `other`;
+  - `self_reported`: true when the source is the record's subject speaking about itself, as a vendor's page is about the vendor. Such a source is good for the subject's own facts, like its price, and worth little for how it compares with others;
+  - `as_of`: the date the information refers to, which is not the day you read it: a 2021 figure read today is as of 2021. Write it YYYY-MM-DD, YYYY-MM or YYYY, as precise as the source is and no more, or `unknown` when the source gives no date;
+{data_records}- a record may also have `quote`: the words on the page that support it, up to 500 characters;
 - a record with the same key as a stored one and different values is a conflict: the stored one is kept and both are logged in `signals.jsonl`.
 
-Each stored record is stamped with its number (`_id`), who wrote it (`_by`, `_task`) and when (`_at`). Never store something you did not read at its source: no values from memory, no guessed URLs.
+Each stored record is stamped with its number (`_id`), who wrote it (`_by`, `_task`) and when (`_at`). Never store something you did not read at its source: no values from memory, no guessed URLs or dates. A reviewer checks `source_type`, `self_reported` and `as_of` against the source, like the rest of the record.
 
 The store is what the rest of the team and the user will use, so it has to be right, not only added to:
 
