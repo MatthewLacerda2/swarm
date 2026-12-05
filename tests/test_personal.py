@@ -47,6 +47,8 @@ def person(company: str, **over) -> dict:
         (EMAIL, {"email"}),
         ("write to contato@acme.com", {"email"}),
         ("https://medium.com/@acme/post", set()),
+        ("https://x.example/logo@2x.png", set()),  # an image for a denser screen
+        ("https://x.example/logo@1.5x.jpg", set()),
         (PHONE, {"phone"}),
         ("+55 11 3456-7890", {"phone"}),
         ("tel:+5511987654321", {"phone"}),
@@ -94,6 +96,7 @@ def test_a_record_is_stored_all_the_same_and_its_writer_is_asked(tmp_path):
     assert "- `doc`: a CPF, in record 1" in text
     assert "- `contact`: a Brazilian phone number, in record 2" in text
     assert "Keep these only if your task needs them, and say why when you hand in" in text
+    assert "(the lead: in `finish`'s summary)" in text
     assert (
         "`store_update`" in text
         and "When it is not clear whether the task needs it, keep it." in text
@@ -148,6 +151,7 @@ async def test_the_reviewer_is_shown_what_was_kept_and_nothing_is_copied(make_ru
         "## Personal data" in text
         and "- `people`: 1 of its 1 records (an e-mail address in 1)" in text
     )
+    assert "a record the lead stored belongs to no task, and no reviewer was shown it" in text
     assert EMAIL not in text
     text, _, _ = await handlers.handle(
         run,
@@ -189,3 +193,4 @@ def test_agents_are_told_a_flag_is_a_question():
     text = prompts.system_prompt(config.RunConfig(run_id="x"))
     assert "The store is for what the task needs to know, not for everything a page shows." in text
     assert "That is a question, not a refusal: the record is stored." in text
+    assert "every record kept, the lead's included, is counted in the run's README" in text

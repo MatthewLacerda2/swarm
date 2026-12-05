@@ -30,11 +30,19 @@ from .observations import STAMPS
 KINDS = {"cpf": "a CPF", "email": "an e-mail address", "phone": "a Brazilian phone number"}
 
 # 123.456.789-09, or the same digits without the dots and the dash, not inside a longer
-# number (a CNPJ, a FISTEL, a sum with thousands separators).
+# number (a CNPJ, a sum with thousands separators). Any other 11-digit number passes the
+# check digits about 1 time in 100, a FISTEL number among them, and is flagged as a CPF.
+# A bare CPF with only a comma before the next number (`52998224725,12`) is missed: that
+# is how a sum is written.
 CPF_RE = re.compile(r"(?<!\d)(?<!\d[.,/-])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?![.,/-]?\d)")
-EMAIL_RE = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+# Not an image's name for a denser screen (`logo@2x.png`).
+EMAIL_RE = re.compile(
+    r"(?<![\w.%+-])[\w.%+-]+@(?!\d+(?:\.\d+)?x\.)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+)
 # An area code (11 to 99) and a landline's 8 digits or a mobile's 9, with +55 or not.
 # Only written as a phone number: digits alone are a CPF, a code or a count as often.
+# Figures written the same way (`12 3456 7890` in a table) match too: telling them apart
+# would lose `11 3456 7890` and `11 3456.7890`, which is how pages write phone numbers.
 PHONE_RE = re.compile(
     r"(?<![\w+])(?:\+\s?55[\s.-]?)?(?:\(\s?[1-9]{2}\s?\)|[1-9]{2})[\s-]?"
     r"(?:9\s?\d{4}|[2-9]\d{3})[\s.-]?\d{4}(?!\d)"
@@ -115,7 +123,7 @@ def told(flagged: list[tuple[int, Flags]], head: str) -> str:
         lines.append(f"- and {len(by) - MAX_LINES} more fields")
     lines.append(
         "The store is for what the task needs. Keep these only if your task needs them, and say why when you "
-        "hand in your work. Otherwise correct each record without them with `store_update` (null removes an "
+        "hand in your work (the lead: in `finish`'s summary). Otherwise correct each record without them with `store_update` (null removes an "
         "optional field), or remove the record with `store_delete`. When it is not clear whether the task needs "
         "it, keep it."
     )

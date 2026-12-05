@@ -187,8 +187,9 @@ def _personal(run: Run) -> str:
         "## Personal data\n\nWhen a record is written or changed, the store looks in every field for what a "
         "pattern can recognise as personal data: a CPF whose check digits are right, an e-mail address, a "
         "Brazilian phone number. A person's name is not looked for. The store flags and never refuses: the agent "
-        "that stored the record was asked to keep it only if its task needed it, and the task's reviewer was shown "
-        "the records kept. A match is not proof: a company's own phone number or address matches too. A record "
+        "that stored the record was asked to keep it only if its task needed it, and the reviewer of the task that "
+        "stored it was shown it; a record the lead stored belongs to no task, and no reviewer was shown it. A match is not proof: a company's own phone number or address matches too, and about 1 in 100 "
+        "other 11-digit numbers passes a CPF's check digits. A record "
         "stored before task-swarm looked (December 2026) is counted the same way, though nobody was asked about "
         "it. The records that hold some now:\n\n" + ("\n".join(lines) or "- none")
     )
