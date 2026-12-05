@@ -16,13 +16,15 @@ work.
   moving. It writes no large change itself: a session holding the whole batch in its
   context is the most expensive place to write code.
 - **Coders are subagents**, one per branch, each in its own worktree: the `coder` agent
-  (`subagent_type: "coder"` on the Agent tool).
+  (`subagent_type: "coder"` on the Agent tool), or `coder-sonnet` for an issue labelled
+  `sonnet` (*Which coder*).
 - **Independent reviewers are subagents** too: the `reviewer` agent
   (`independent-review`).
 - **Each kind of work has its model**, and the agent definitions in `.claude/agents/`
-  hold it, unless the user says otherwise: `coder` and `reviewer` run on Opus;
-  `merge-fixer`, which repairs a branch the queue handed back for a mechanical reason
-  (a conflict where both sides are kept, a one-line red), runs on Sonnet, and so does
+  hold it, unless the user says otherwise: `coder` and `reviewer` run on Opus,
+  `coder-sonnet` on Sonnet, and `merge-fixer`, which repairs a branch the queue handed
+  back for a mechanical reason (a conflict where both sides are kept, a one-line red),
+  runs on Sonnet, and so does
   any agent given steps with nothing to decide. The batch's session keeps what needs
   the whole picture: the plan, the briefs, the issues it files, the answer to a
   finding, and the prose of `CLAUDE.md` and the skills. A coder whose change makes
@@ -36,7 +38,8 @@ work.
 - **At most five agents write code at once**, cloud and local together. More buy
   conflicts and rebases, and the queue drains them no faster.
 - Independent reviewers do not count, and neither do agents that only read and
-  think (research, review, planning): they need no worktree.
+  think (research, review, planning): they write no branch. A reviewer that runs
+  `make test` still shares the machine (below).
 - A coder answering its review's findings is writing code, and counts. Review rounds
   stack on top of new work, so start the next coder only once the answering ones are
   back under five.
@@ -205,7 +208,9 @@ changes:
 - **The batch's session reviews and labels; the queue merges; the coder does
   neither.** The session dispatches `independent-review` when a trigger hits, sends the
   findings back to the coder to answer, and labels the pull request `queue` once it is
-  ready. A hand-back goes to the coder that wrote the branch.
+  ready. A hand-back goes to the coder that wrote the branch, or to the `coder` that
+  took it over after two rounds (*Which coder*), or to the `merge-fixer` when it is
+  mechanical (*Briefing a subagent*).
 
 ## Re-read the board after every merge
 
@@ -222,52 +227,92 @@ gets started.
 no amount of the issue looking ready overrides that. Everything else is startable the
 moment it exists, including an issue filed a minute ago.
 
+## Which coder: the `sonnet` label
+
+Opus does the better job, so Sonnet takes only what does not need it. The `sonnet`
+label is the whole decision: nobody picks a model at launch. An issue gets it only when
+all four hold, and **in doubt it does not**:
+
+1. **Nothing to decide**: it names the change, where it goes (the symbols and paths)
+   and the test that proves it.
+2. **Nothing to find out**: no diagnosis, measurement or real run shapes the work.
+3. **Nothing delicate**: the paths it names hit no review trigger
+   (`python3.14 -m tools.review_triggers --paths <paths>` says `no trigger`). The
+   sandbox, the gates, the schedule and the money, and what agents are told are the
+   code that holds or judges everything else, so they stay on Opus.
+4. **Not big**: one surface of *The files where everything collides* at most, and not
+   `refactor`.
+
+Whoever files an issue applies the test, and the batch's session again before the
+brief: a `sonnet` label that no longer holds comes off.
+
+- **Dispatch by the agent, never by `model`.** A `sonnet` issue goes to `coder-sonnet`
+  (`.claude/agents/coder-sonnet.md`, the `coder` definition pinned to Sonnet), any
+  other to `coder`. A `model` argument to the Agent tool overrides the pin.
+- **Back to Opus after two rounds.** A `coder-sonnet` branch that went back to its
+  coder twice (a review's findings, a red CI, a hand-back from the queue) is taken
+  over by a `coder`, briefed with the pull request and what is still open.
+- **A small `sonnet` issue rides in a branch in flight** when it edits files that
+  branch already edits: that branch's brief takes it, and its pull request closes both,
+  a `Closes #N` line each. No second coder, conflict or CI round is paid.
+- **The reviewer stays on Opus** whatever the coder ran on.
+
 ## Briefing a subagent
 
-**The standing rules are in `coder-brief.md`**, beside this file: what a coder reads
-first, its worktree, the gates, what it never does (spend money, mark ready, label,
-merge, review itself, rewrite the docs), the shape of its pull request and of its
-report. The `coder` agent reads it before anything else, so a brief does not repeat it,
-and a lesson that changes how coders work is a change to that file.
+A branch's coder is the `coder` agent (`.claude/agents/coder.md`), or `coder-sonnet`
+for a `sonnet` issue. Its definition holds what every coder is told: what to read
+first, the blockers, its worktree, the gates, never spending money, the draft and when
+it goes ready, never merging, labelling or reviewing its own pull request, the docs it
+lists and does not rewrite, the issue number in scratch filenames, the shape of its
+report. A lesson that changes how every coder works is a change to that file (and to
+its Sonnet copy, which a test holds to it), never a line in the next brief.
 
-A brief carries only what is specific to its issue. Brief the result to reach and how
-it is checked, never the steps: whoever holds a task decides how to do it.
+The brief carries only what this branch adds. Brief the result to reach and how it is
+checked, never the steps: whoever holds a task decides how to do it.
 
-- Start it with a **description that names its issue** (`#<n> <what it does>`):
-  `make claude-usage` ties an agent's tokens to a pull request by that number.
-- Name the **base commit** and what has landed recently that it must respect, and have
-  it `git fetch origin` right before it reports that `origin/main` has not moved: in a
-  busy batch, it has.
-- Name the **siblings** and which files they are touching.
-- Name the **decisions already made** that are not in the issue yet.
+- **The issue**, and the branch's name.
+- The **base commit**, and what has landed recently that it must respect.
+- The **siblings**, and which files they are touching.
+- A **shape you already decided**, when the issue leaves one open and another branch
+  or session depends on it.
+- A **description that names its issue** (`#<n> <what it does>`): `make claude-usage`
+  ties an agent's tokens to a pull request by that number.
+
+A review's findings go back to the same coder (`SendMessage` resumes it with its
+context), short of *Which coder*'s two rounds. A hand-back the queue gives for a
+mechanical reason, a conflict where both sides are kept or a one-line red, goes to the
+`merge-fixer` agent instead (`.claude/agents/merge-fixer.md`): it runs on a cheaper
+model and stops when the fix is not mechanical. **Take `queue` off first**
+(`gh api -X DELETE repos/{owner}/{repo}/issues/N/labels/queue`): a hand-back is not a
+removal, and the queue would merge the fixer's push the moment CI is green (the price:
+the queue forgets how long an unlabelled pull request waited, and takes it as new).
+After it pushes, read what it resolved, then put the label back. On a pull request
+that hit a review trigger, a conflict resolved by hand moved the head its record
+names, and the queue holds it for a record naming the new one: post it when both
+sides were kept and nothing else, and send what did more to a reviewer first
+(`independent-review`, *Answering the findings*).
 
 ## When to hand back to the user
 
-- About three attempts at the same failure.
-- **A decision that is genuinely theirs.** The reader is a developer, so hand back the
-  engineering call rather than a simplified version of it: name the options and what
-  each costs. The ones that are always theirs (`CLAUDE.md`, *Take the initiative*):
-  what agents are told (the system prompt, a tool's description, a message), what a
-  gate refuses, the format of the store or of a run folder, how the folder of a
-  finished run is read, what the sandbox allows, a default in `RunConfig`, and a rule
-  in `CLAUDE.md`. A check for a rule already written down is not on this list, and
-  neither is making a description true.
+- **A decision that waits for the user** (`CLAUDE.md`, *Take the initiative*, says
+  which). A check for a rule already written down is not one, and neither is making a
+  description true.
 - **Anything that spends their money**: a real run, asked every time.
 - The mechanics, per `CLAUDE.md`: push what you have, leave the pull request **draft**,
   comment the bottleneck, tag the user, and stop. Do not thrash.
 
-Working unattended, a question that only blocks one issue is a comment on that issue
-and a move to the next, not a night spent idling. A question that blocks the batch is a
-hand-back.
+Working unattended, the question goes in the box (`CLAUDE.md`, *Issues*, the stage
+labels), with its recommendation, and the batch moves to the next issue; only a
+question that blocks the whole batch stops it. Two sessions may each open a box: the
+later moves its questions to the earlier and closes its own.
 
-**Everything else is decided, written down, and not waited on.** A call the issue left
-open, and that is not on the list above, takes the default that the issue, `CLAUDE.md`
-or the code's own conventions point to; the pull request says what was chosen and why.
-**A human check is never a hold either.** Some proof only a person can give: a real run
-against the API, which spends money, or reading what a run left in its folder. Agents
-do not start real runs, so put the check in the pull request as a `- [ ]` item under
-`## For a human` for the user to run later, and carry on. If it turns out broken, that
-is a bug to file and fix, not a reason the batch waited.
+**Everything else is decided, written down, and not waited on** (`CLAUDE.md`,
+*Decisions are written down*). **A human check is never a hold either.** Some proof
+only a person can give: a real run against the API, which spends money, or reading
+what a run left in its folder. Agents do not start real runs, so put the check in the
+pull request as a `- [ ]` item under `## For a human` for the user to run later, and
+carry on. If it turns out broken, that is a bug to file and fix, not a reason the batch
+waited.
 
 ## Learn from the batch: every lesson ends as a change
 
@@ -286,20 +331,21 @@ exactly one of:
 - **tracked**: an issue with the evidence (run ids, pull request numbers, the failing
   output) and a proposed fix, never just the symptom.
 
-A note with no signal (it has not bitten, will not, and costs nothing left alone) is not
-a lesson, and is dropped (`CLAUDE.md`, *Issues*: file an issue only on a signal).
+A note that does not pass the filing bar (`CLAUDE.md`, *Issues*: only a problem
+someone hit) is not a lesson: a line in the pull request, or dropped. A lesson that
+cost the running batch time was hit, so it passes.
 
 **Mid-batch, fix what blocks or bites twice.** When a lesson costs the running batch
 time (a gate that misleads, a brief that makes every agent re-solve the same trap), fix
 it now. It is infrastructure, so it outranks whatever was next. Correcting a stale
 description (a skill, `CLAUDE.md`, a README) is part of that and needs no one's
-approval; changing a **rule** is changing a decision, which needs the user's approval,
-so it is filed with `planning` and raised at the next check-in.
+approval; changing a **rule** is changing a decision, which waits for the user, so it
+is a question in the box (`CLAUDE.md`, *Issues*, the stage labels).
 
 **Otherwise, file it and keep going.** File an agent's "follow-up, not in this pull
 request" notes and a pull request's open decisions the moment you read them, not at the
-end: each one that carries a signal; the rest are dropped. Every issue you file on your
-own carries `agent`.
+end: each one that passes the filing bar; the rest are dropped. Every issue you file on
+your own carries `agent`.
 
 **At the end, run a retro before reporting back:**
 
@@ -308,7 +354,7 @@ own carries `agent`.
    the user would otherwise have to: what would have made this batch faster, or less
    work? Each answer is a lesson like the rest.
 2. Map each one to fixed, enforced, documented or tracked. Anything unmapped that
-   carries a signal gets an issue now.
+   passes the filing bar gets an issue now.
 3. **Refresh the unstarted issues whose ground moved.** Add a short *Context update*
    comment to the issues next in line: what merged that they build on, and what changed
    under them. Re-scope or close any the batch made moot. Never touch a `planning`
@@ -324,7 +370,10 @@ usually overnight, and the transcript is, if anything, notes for Claude itself.
 **The report opens with what is left for the user to do.** `make checks SINCE=<start>`
 (the batch's start, in UTC) prints every human check still unticked in what merged,
 ready to paste, then the open issues carrying both `planning` and `human`, put to the
-user as a question: which label stays. Then the real runs the batch asked for, if any.
+user as a question: which label stays. The open box's unticked questions come next,
+read from the box itself (`gh issue list --label human --search "Decisions for the
+user in:title"`, then its comments): `make checks` does not print them. Then the real
+runs the batch asked for, if any.
 
 **When things go well, say what the result was.** When things did not go as one would
 expect, say what the surprise was. That does not mean things went badly; it is written

@@ -198,6 +198,24 @@ class Settings(unittest.TestCase):
         )
 
 
+def definition(name: str) -> str:
+    """The text of the agent definition `name`."""
+    return (CLAUDE / f"agents/{name}.md").read_text(encoding="utf-8")
+
+
+# What a copy of an agent definition may change: what it is called and what runs it.
+OWN_FIELDS = ("name", "description", "model")
+
+
+def drift(base: str, copy: str) -> list[str]:
+    """The fields, and the body, that `copy` changes of `base` beyond [`OWN_FIELDS`]."""
+    old, new = fields(base), fields(copy)
+    keys = sorted((old.keys() | new.keys()) - set(OWN_FIELDS))
+    changed = [key for key in keys if old.get(key) != new.get(key)]
+    body = base.split("---\n", 2)[2] != copy.split("---\n", 2)[2]
+    return changed + (["the body"] if body else [])
+
+
 class Agents(unittest.TestCase):
     def test_each_agent_is_named_for_its_file(self) -> None:
         for path in sorted((CLAUDE / "agents").glob("*.md")):
@@ -212,6 +230,21 @@ class Agents(unittest.TestCase):
         self.assertLessEqual({"Edit", "Write", "NotebookEdit"}, set(line.split(", ")))
         self.assertRegex(front, r"(?m)^isolation: worktree$")
 
+    def test_the_sonnet_coder_is_the_coder_on_sonnet(self) -> None:
+        coder, sonnet = (definition(name) for name in ("coder", "coder-sonnet"))
+        self.assertEqual(fields(sonnet)["model"], "sonnet")
+        self.assertEqual(fields(coder)["model"], "opus")
+        why = "coder-sonnet.md is coder.md but for name, description and model: edit both alike"
+        self.assertEqual(drift(coder, sonnet), [], why)
+
+    def test_drift_is_what_a_copy_changes_beyond_its_own_three_fields(self) -> None:
+        coder = definition("coder")
+        renamed = coder.replace("name: coder\n", "name: other\n").replace("model: opus", "model: x")
+        self.assertEqual(drift(coder, renamed), [])
+        self.assertEqual(drift(coder, coder.replace("Never merge", "Merge")), ["the body"])
+        isolated = coder.replace("model: opus\n", "model: opus\nisolation: worktree\n")
+        self.assertEqual(drift(coder, isolated), ["isolation"])
+
     def test_the_reviewer_stays_on_opus(self) -> None:
         # Whatever model the coder ran on, the review of its branch does not.
         text = (CLAUDE / "agents/reviewer.md").read_text(encoding="utf-8")
@@ -225,6 +258,8 @@ class Agents(unittest.TestCase):
             dispatched |= named
             self.assertLessEqual(named - {"fork"}, defined, skill)
         self.assertLessEqual({"coder", "reviewer"}, dispatched, "is a dispatch still read?")
+        for named in ("coder-sonnet", "merge-fixer"):
+            self.assertIn(named, defined, "the skills send work to it by name")
 
 
 if __name__ == "__main__":

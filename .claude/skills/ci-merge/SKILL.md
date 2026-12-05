@@ -116,8 +116,10 @@ is a change here.
 3. **Mark it ready** (`gh pr ready <n>`). That is what starts CI.
 4. **Label it `queue`, once merging is approved.** `CLAUDE.md`, *Pull Requests*, says
    when: in a batch, starting the batch was the approval; in a conversation, the user's
-   word. Nobody waits to read the code. A pull request the user said to leave alone is
-   not labelled.
+   word; an update of dependencies alone needs neither, short of a change of the
+   `anthropic` version. Its review is still owed where it touches a trigger's path
+   (`pyproject.toml`, a workflow). Nobody waits to read the code. A pull request the
+   user said to leave alone is not labelled.
 5. **The queue does the rest** (*Feeding the merge queue*, below): it waits for `CI ok`
    on the head, rebases a conflict, merges as soon as everything is green, deletes the
    branch and frees the worktree, and hands back what needs somebody. If CI fails, the
@@ -170,12 +172,13 @@ spends no tokens.
   start it again with its `resume:` line. A second queue on the same clone exits at
   once (a lock). `make queue PRS="12 14"` takes named pull requests, label or not,
   until each merged or was handed back.
-- **A running queue keeps the code its checkout started with.** After the queue merges
-  a change to `tools/`, pull the checkout it runs from and start the watch again with
-  its `resume:` line; until then it runs the old code (GoldStandard's issue 135 tracks
-  the repair).
+- **The queue stops when `main` changed the queue's own code** since the commit it was
+  loaded from, instead of judging with the old: its `stopped:` line says so. Bring the
+  checkout it runs from up to `origin/main`, then start the watch again with its
+  `resume:` line.
 - **Ask without acting**: `make mergeable PR=<n>` asks every question the queue asks
-  before it merges, read-only (a coder can ask it before readying);
+  before it merges, read-only (a coder can ask it before readying; from a worktree
+  whose `tools/` is behind `main`'s it stops like the queue does, so rebase first);
   `make queue ARGS="--watch --dry-run"` runs one read-only pass. Never merge by hand
   beside a running queue: a pull request that must go now is labelled.
 
@@ -186,8 +189,9 @@ pass (a push, an edited description, a review record) merges on its own.
 
 - **A red `CI ok`, or a conflict its rebase stopped on** (the paths are named): a
   mechanical one (both sides kept, a one-line red) goes to the `merge-fixer` agent,
-  which stops and reports when it is not mechanical after all; anything else goes back
-  to the coder that wrote the branch. The fix is a push; the queue takes the new head.
+  once `queue` is off the pull request (`issue-batch`, *Briefing a subagent*); it
+  stops and reports when it is not mechanical after all. Anything else goes back to
+  the coder that wrote the branch. The fix is a push; the queue takes the new head.
 - **No `CI ok` on the head**, or a skipped one: absent is not green. Mark it draft and
   ready again, or push, to get a run.
 - **The review lane**: no `Independent review` record, or one naming another head. Run
@@ -214,7 +218,8 @@ pass (a push, an edited description, a review record) merges on its own.
   from the current `main`, labelled `queue`, and the line moves once it merges.
 
 The exit status is the most urgent thing to read: 0 nothing to read, 1 something was
-handed back, 3 GitHub, the network or the machine failed (run it again), 4 another
+handed back, 3 GitHub, the network or the machine failed (run it again, once what its
+`stopped:` line names is fixed), 4 another
 queue holds this clone's lock, 5 the credentials were refused or missing (no
 `gh auth login`). `make` turns any failure into its own status 2, which is why the
 status is also said in words.
@@ -262,7 +267,8 @@ merge accident.
 - **Mechanical resolutions** are fine to do directly: an import list, a path in
   `tools/ci_paths.py`, a column in both the schema and the upgrade in
   `taskswarm/db.py`, a field in `RunConfig`. Never hand-merge `uv.lock`: take one side
-  whole and run `uv lock`.
+  whole and run `uv lock`. In a batch they are the `merge-fixer` agent's
+  (`.claude/agents/merge-fixer.md`), so the branch's coder is not resumed for them.
 - **Hand one back** when resolving it needs to know why the code is shaped as it is:
   two sentences agents are told (their wording and their order are what agents read,
   and what agents are told is the user's decision), a gate's refusal and its message,
