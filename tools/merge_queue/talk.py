@@ -75,7 +75,8 @@ class Unreachable(Exception):
 
 
 class MachineDown(Exception):
-    """This machine failed (disk, memory): nothing was decided about any branch."""
+    """This machine failed (disk, memory), or its checkout holds older queue code
+    than `main` (`repo.Clone.hold_code`): nothing was decided about any branch."""
 
 
 class Refused(Exception):

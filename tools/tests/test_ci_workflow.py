@@ -60,6 +60,12 @@ class CiOk(unittest.TestCase):
         self.assertEqual(name.group(1), "CI ok")
         self.assertIn(name.group(1), contexts)
 
+    def test_the_ruleset_blocks_a_force_push_onto_main_and_its_deletion(self) -> None:
+        # The lock `.claude/settings.json`'s deny rules cannot be: a pattern
+        # does not see which branch a bare `git push --force-with-lease` moves.
+        rules = json.loads(RULESET.read_text(encoding="utf-8"))["rules"]
+        self.assertLessEqual({"non_fast_forward", "deletion"}, {rule["type"] for rule in rules})
+
     def test_ci_ok_reports_when_a_job_fails(self) -> None:
         # Without always() it is skipped after a failure, and GitHub reads a
         # skipped required check as a satisfied one.

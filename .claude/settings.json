@@ -1,4 +1,5 @@
 {
+  "attribution": { "commit": "", "pr": "", "sessionUrl": false },
   "permissions": {
     "allow": [
       "Bash(git push --force-with-lease *)"
@@ -9,7 +10,9 @@
       "Bash(git push *:main)",
       "Bash(git push *:main *)",
       "Bash(git push *+main*)",
-      "Bash(git push *refs/heads/main*)"
+      "Bash(git push *refs/heads/main*)",
+      "Bash(git push --force-with-lease*--all*)",
+      "Bash(git push --force-with-lease*--mirror*)"
     ]
   },
   "hooks": {

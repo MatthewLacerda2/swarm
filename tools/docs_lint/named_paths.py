@@ -5,12 +5,13 @@ as true, and sends the next agent to nothing. So what an agent reads as
 description is scanned for what it names, and each name is looked up:
 
 - **What is read** (`reads`): every line outside a code fence of the Markdown
-  under `docs/` or `.claude/` and of every `CLAUDE.md` and `README.md`; and
-  only the comments, never the strings, of `.py`, `.ts`/`.tsx` and `.sh`
-  files, of the `.yml` under `.github/`, of the git hooks under `.githooks/`
-  (shell scripts with no extension), and of the `Makefile` (its `#` comments,
-  its `## ` help text among them). A test's made-up fixture lives in a string,
-  so it is never read.
+  in the top-level `docs` folder or under `.claude/`, and of every `CLAUDE.md`
+  and `README.md`; the comments of `.py`, `.ts`/`.tsx` and `.sh` files, of
+  the `.yml` under `.github/`, of the git hooks under `.githooks/` (shell
+  scripts with no extension), and of the `Makefile` (its `#` comments, its
+  `## ` help text among them); and the module, class and function docstrings
+  of `.py` files, where the tools describe themselves. Every other string is
+  skipped: a test's made-up fixture lives in one, so it is never read.
 - **What is a path** (`named_in`): a token that starts with one of the `ROOTS`
   and ends in a file extension or a `/`. What wraps it is trimmed, again and
   again until nothing more comes off: Markdown's emphasis and brackets
@@ -32,9 +33,12 @@ description is scanned for what it names, and each name is looked up:
   target of the root `Makefile`.
 
 A path named on purpose though absent from the tree (a file a command creates,
-a file a sibling branch adds) is excused where it is named, with the reason: an HTML comment `<!-- lint: allow(named-path) <why> -->` on the
-line or in the run of them just above it in Markdown, and a comment
+a file a sibling branch adds) is excused where it is named, with the reason:
+an HTML comment `<!-- lint: allow(named-path) <why> -->` on the line or in the
+run of them just above it in Markdown, and a comment
 `lint: allow(named-path) <why>` on the line or the one just above it in code.
+In a docstring, where no comment fits, the allow is written in the docstring
+itself, on the line or the one just above it.
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
-from tools.docs_lint.core import Doc, Violation, allowed_line, violation
+from tools.docs_lint.core import Doc, Violation, allowed_line, grants, violation
 
 RULE = "named-path"
 
@@ -94,7 +98,8 @@ def _texts(doc: Doc) -> list[tuple[int, str]]:
     """The text the rule reads for paths in `doc`, as `(0-based line, text)`."""
     if doc.is_markdown:
         return [(i, line) for i, line in enumerate(doc.lines) if i not in doc.fenced]
-    return [(i, text) for i, texts in sorted(doc.comments.items()) for text in texts]
+    comments = [(i, text) for i, texts in doc.comments.items() for text in texts]
+    return sorted(comments + list(doc.docstrings.items()))
 
 
 def _trimmed(token: str) -> str:
@@ -176,11 +181,20 @@ def _missing(doc: Doc) -> list[tuple[int, str]]:
     return wrong
 
 
+def _allowed(doc: Doc, index: int) -> bool:
+    """Whether line `index` is excused: by an allow in a comment, or, on a
+    docstring's line, by one written in a docstring on it or just above it."""
+    if allowed_line(doc, index, RULE):
+        return True
+    near = (doc.docstrings.get(at, "") for at in (index, index - 1))
+    return index in doc.docstrings and any(grants(text, RULE) for text in near)
+
+
 def check(doc: Doc) -> list[Violation]:
     if not reads(str(doc.path)):
         return []
     return [
         violation(doc, RULE, message, line=index + 1)
         for index, message in _missing(doc)
-        if not allowed_line(doc, index, RULE)
+        if not _allowed(doc, index)
     ]

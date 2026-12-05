@@ -1,14 +1,19 @@
-"""`tools/review_triggers.py`: which changes owe an independent review, and that
-the skill's *When* names no path the list misses."""
+"""`tools/review_triggers.py`: which changes owe an independent review, at
+what level, and that the skill's *When* names no path the list misses."""
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import review_triggers
+from tools.merge_queue import repo
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / ".claude/skills/independent-review/SKILL.md"
@@ -140,10 +145,102 @@ class SkillPaths(unittest.TestCase):
         self.assertEqual(found, ["taskswarm/status.py"])
 
 
+class Level(unittest.TestCase):
+    def level(self, changed: int, *paths: str) -> str:
+        return review_triggers.level(review_triggers.hits(list(paths)), changed)
+
+    def test_a_small_change_is_medium_and_a_large_one_high(self) -> None:
+        for path in ("Makefile", "taskswarm/store.py", "taskswarm/prompts/system.md"):
+            with self.subTest(path):
+                self.assertEqual(self.level(449, path), "medium")
+                self.assertEqual(self.level(450, path), "high")
+
+    def test_the_sandbox_and_the_money_are_high_however_small(self) -> None:
+        self.assertEqual(self.level(1, "taskswarm/safeio.py"), "high")
+        self.assertEqual(self.level(1, "taskswarm/config.py"), "high")
+        self.assertEqual(self.level(1, "tools/x.py", "deploy/x.slice"), "high")
+
+
+class Report(unittest.TestCase):
+    def test_it_prints_the_triggers_and_the_level_or_says_none(self) -> None:
+        self.assertEqual(
+            review_triggers.report(["Makefile"], 1, 0), "CI and the gates: Makefile\nlevel: medium"
+        )
+        self.assertIn("no trigger", review_triggers.report(["README.md"], 1, 0))
+        self.assertIn("no trigger", review_triggers.report([], 0, 0))
+
+    def test_the_lines_added_and_removed_both_count(self) -> None:
+        self.assertTrue(review_triggers.report(["Makefile"], 300, 150).endswith("level: high"))
+
+    def test_a_large_change_is_a_refactor_and_high(self) -> None:
+        said = review_triggers.report(["README.md"], 1001, 0)
+        self.assertEqual(said, "refactor: 1001 lines added (over 1000)\nlevel: high")
+
+    def test_planned_paths_are_judged_by_path_alone(self) -> None:
+        said = review_triggers.planned(["taskswarm/sandbox.py"])
+        self.assertEqual(said, "the sandbox and file safety: taskswarm/sandbox.py")
+        self.assertIn("no trigger", review_triggers.planned(["README.md"]))
+
+    def test_the_command_line_takes_planned_paths(self) -> None:
+        command = [sys.executable, "-m", "tools.review_triggers", "--paths", "Makefile", "x.md"]
+        done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout, "CI and the gates: Makefile\n")
+
+
+def git(cwd: Path, *args: str) -> str:
+    who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+    done = subprocess.run(["git", *who, *args], cwd=cwd, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
 class CommandLine(unittest.TestCase):
-    def test_it_prints_the_triggers_or_says_none(self) -> None:
-        self.assertEqual(review_triggers.main(["Makefile\n"]), "CI and the gates: Makefile")
-        self.assertIn("no trigger", review_triggers.main(["README.md\n"]))
+    """`main` on a scratch repository: it asks git what the merge queue asks."""
+
+    def setUp(self) -> None:
+        hermetic = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        self.enterContext(mock.patch.dict(os.environ, hermetic))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git(self.root, "init", "-q", "-b", "main")
+        self.write("README.md", "# x\n")
+        self.commit("base")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def write(self, path: str, text: str) -> None:
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text, encoding="utf-8")
+
+    def commit(self, message: str) -> str:
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", message)
+        return git(self.root, "rev-parse", "HEAD")
+
+    def main(self, head: str = "HEAD") -> str:
+        return review_triggers.main(head, cwd=str(self.root))
+
+    def test_a_branch_is_named_its_triggers_and_level_with_nothing_piped_in(self) -> None:
+        self.write("tools/x.py", "x = 1\n" * 400)
+        self.write("README.md", "# y\n" * 60)
+        self.commit("tools")
+        self.assertEqual(self.main(), "CI and the gates: tools/x.py\nlevel: high")
+
+    def test_only_what_is_committed_counts(self) -> None:
+        self.write("taskswarm/sandbox.py", "x = 1\n")
+        self.assertIn("no trigger", self.main())
+
+    def test_it_agrees_with_the_queue_for_the_same_head(self) -> None:
+        self.write("taskswarm/sandbox.py", "x = 1\n")
+        self.write("tools/x.py", "y = 2\n" * 1200)
+        head = self.commit("both")
+        git(self.root, "checkout", "-q", "--detach", "origin/main")
+        queue = review_triggers.hits(repo.Clone(str(self.root)).changed(head), 1201)
+        said = self.main(head).splitlines()
+        self.assertEqual(said, [*queue, "level: high"])
+        self.assertIn("refactor: 1201 lines added (over 1000)", said)
+
+    def test_it_says_when_git_cannot_answer(self) -> None:
+        with self.assertRaises(SystemExit) as failed:
+            self.main("no-such-commit")
+        self.assertIn("review-triggers: git diff failed", str(failed.exception))
 
 
 if __name__ == "__main__":

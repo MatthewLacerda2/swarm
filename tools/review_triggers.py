@@ -21,11 +21,22 @@ starts reading a file not listed here) is still for the session that labels
 the pull request to catch, reading the diff: this is the floor under that
 judgement, not the whole of it.
 
-    git diff --name-only origin/main...HEAD | python3.14 -m tools.review_triggers
+Run on a branch it names the triggers and the effort the review runs at
+([`level`]), asking git what the queue asks, so the two agree. Only a
+`refactor` label is the queue's alone to know:
+
+    python3.14 -m tools.review_triggers          # the commits of `HEAD`
+    python3.14 -m tools.review_triggers <head>   # any commit, e.g. `FETCH_HEAD`
+
+For paths not written yet (an issue's plan), it answers by path alone, with no
+level:
+
+    python3.14 -m tools.review_triggers --paths <path>...
 """
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import PurePosixPath
 
@@ -117,11 +128,76 @@ def hits(
     return found
 
 
-def main(lines: list[str]) -> str:
-    """The triggers the changed paths in `lines` hit, one per line."""
-    paths = [line.strip() for line in lines if line.strip()]
-    return "\n".join(hits(paths)) or "no trigger: the review is not required."
+# A review is cheaper at `medium`, and loses little there when the change is
+# small and keeps clear of the two places where a missed bug does the most
+# harm: an agent let out of its folder, or the user's money spent.
+MEDIUM_UNDER_LINES = 450
+ALWAYS_HIGH = ("the sandbox and file safety", "the schedule and the money")
+
+
+def level(found: list[str], changed: int) -> str:
+    """The effort the review runs at: `high`, or `medium` for a lighter change.
+
+    `found` is what [`hits`] returned; `changed` the lines added and removed.
+    """
+    hit = {line.split(":")[0] for line in found}
+    if hit & set(ALWAYS_HIGH):
+        return "high"
+    return "medium" if changed < MEDIUM_UNDER_LINES else "high"
+
+
+# A diff this file or the queue parses is git's own, whatever this machine's
+# config says: no external or text-converting diff, no colour, no renames, and
+# the `a/` and `b/` prefixes git prints by default (`diff.noprefix` and
+# `diff.mnemonicPrefix` would change them).
+PLAIN_DIFF = (
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+)
+UPSTREAM = "origin/main"
+NO_TRIGGER = "no trigger: the review is not required, unless a `refactor` label asks for it."
+
+
+def report(paths: list[str], added: int, removed: int) -> str:
+    """The triggers hit, one per line, then the level; or that there is none."""
+    found = hits(paths, added)
+    if not found:
+        return NO_TRIGGER
+    return "\n".join([*found, f"level: {level(found, added + removed)}"])
+
+
+def main(head: str = "HEAD", cwd: str = ".") -> str:
+    """[`report`] for `head` against its merge base with `origin/main`.
+
+    Only what is committed counts. The paths are the ones the merge queue
+    reads (`tools/merge_queue/judge.py`). The lines are `git diff --numstat`'s,
+    which match GitHub's `additions`, the queue's count, except for a renamed
+    file: with `--no-renames` it counts as all its lines removed and added,
+    where GitHub counts only its edits, so a large move may be a `refactor`
+    here and not to the queue.
+    """
+    command = ["git", "-c", "core.quotePath=false", "diff", *PLAIN_DIFF, "--numstat"]
+    done = subprocess.run(
+        [*command, f"{UPSTREAM}...{head}"], cwd=cwd, capture_output=True, text=True, check=False
+    )
+    if done.returncode != 0:
+        raise SystemExit(f"review-triggers: git diff failed: {done.stderr.strip()}")
+    rows = [line.split("\t", 2) for line in done.stdout.splitlines()]
+    paths = [path for _, _, path in rows]
+    added = sum(int(row[0]) for row in rows if row[0].isdigit())
+    removed = sum(int(row[1]) for row in rows if row[1].isdigit())
+    return report(paths, added, removed)
+
+
+def planned(paths: list[str]) -> str:
+    """The triggers paths not yet written would hit, by path alone."""
+    return "\n".join(hits(paths)) or NO_TRIGGER
 
 
 if __name__ == "__main__":
-    print(main(sys.stdin.readlines()))
+    asked = sys.argv[1:]
+    print(planned(asked[1:]) if asked[:1] == ["--paths"] else main(*asked[:1]))

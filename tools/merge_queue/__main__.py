@@ -10,7 +10,8 @@ Exit status, the most urgent thing to read about the run:
 - **0** nothing to read: merged, or still in line (the `resume:` line restarts it);
 - **1** something was handed back (`grep 'HANDED BACK'` the output);
 - **3** GitHub, the network or this machine failed: nothing was decided, so run
-  the same command again;
+  the same command again, once what the `stopped:` line names is fixed (when
+  `main` changed the queue's own code: the checkout brought up to `main`);
 - **4** another queue holds this clone's lock: nothing was attempted;
 - **5** GitHub or the remote refused the credentials (an expired token, a
   revoked key): renew them, then run it again; retrying would not help.
@@ -40,7 +41,7 @@ HANDED_STATUS, DOWN_STATUS, LOCKED_STATUS, AUTH_STATUS = 1, 3, 4, 5
 MEANING = {
     0: "nothing to read",
     HANDED_STATUS: "something was handed back",
-    DOWN_STATUS: "GitHub, the network or this machine failed; run it again",
+    DOWN_STATUS: "GitHub, the network or this machine failed; see `stopped:`, then run it again",
     LOCKED_STATUS: "another queue holds the lock; nothing was attempted",
     AUTH_STATUS: "the credentials were refused; renew them, then run it again",
 }
@@ -133,6 +134,7 @@ def run(opts: argparse.Namespace) -> tuple[int, str]:
         return LOCKED_STATUS, ""
     queue = None
     try:
+        clone.code = repo.Code.loaded()
         hub = github.GitHub(clone.repository())
         clone.fetch([])
         required = checks.required(clone.ruleset())
@@ -145,6 +147,9 @@ def run(opts: argparse.Namespace) -> tuple[int, str]:
     except talk.AuthFailed as refused:
         talk.say(f"stopped: {refused}", "The credentials were refused; renew them first.")
         return AUTH_STATUS, stopped(opts, queue)
+    except repo.OldCode as old:
+        talk.say(f"stopped: {old}", "Nothing was decided; run it again only once that is done.")
+        return DOWN_STATUS, stopped(opts, queue)
     except (talk.Unreachable, talk.MachineDown) as down:
         talk.say(f"stopped: {down}", "Nothing was decided past this point; run it again.")
         return DOWN_STATUS, stopped(opts, queue)
