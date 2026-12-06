@@ -1,7 +1,8 @@
 # Connectors
 
 Scripts that turn files published by Brazilian regulators into Parquet tables with one
-row per company or establishment, keyed by CNPJ. The tables go into the data library, the
+row per company or establishment, keyed by CNPJ, and IBGE's figures per municipality
+into tables keyed by municipality and year. The tables go into the data library, the
 folder a run receives with `--data`, so agents start from official figures (beds of a
 hospital, subscribers of an internet provider, rooms of a hotel) and not from a web search.
 
@@ -14,7 +15,7 @@ tables stay out of the repository.
 | `download_ans_benef.sh` | ANS beneficiaries, one zip per state, for a month given as `2026_09`. Resumable |
 | `convert.py` | Raw files to Parquet, one step per source: `anp`, `anatel`, `cadastur`, `ans`, `cnes`. A file that exists is skipped, and a file only gets its final name once it is whole, so it is safe to run again after an interruption |
 | `build_chaves.py` | A slim copy of the CNPJ register (key columns only) that makes the joins fast |
-| `ibge.py` | IBGE's aggregates through its API, no key: [`municipal-gdp`](tables/ibge/municipal-gdp.md), [`census-population-and-area`](tables/ibge/census-population-and-area.md) and [`population-estimates`](tables/ibge/population-estimates.md), one row per municipality and year, never per company. Minutes, no raw files: `uv run --with pyarrow python -I ibge.py`. Its list of aggregates says why each is there. A table that exists is skipped |
+| `ibge.py` | IBGE's aggregates through its API, no key: [`municipal-gdp`](tables/ibge/municipal-gdp.md), [`census-population-and-area`](tables/ibge/census-population-and-area.md) and [`population-estimates`](tables/ibge/population-estimates.md), one row per municipality and year, never per company. A minute or two, no raw files. Its list of aggregates says why each is there. A table that exists is skipped |
 
 The small files (ANP's CSV, Cadastur's XLSX, ANS's operator list and statements) are
 fetched with one `curl` each; the address is in each source's description.
@@ -26,8 +27,8 @@ convention in full: `task-swarm library check --help`). Its description is
 `tables/<source>/<table>.md`, which opens with the table's card; once a table's files are
 written, the scripts copy it into the table's folder as its README.md. What is true of
 every table of a source is its lesson, `lessons/<source>.md`: facts about the source, never
-what a study concluded from it, which the library does not hold. `convert.py` copies it to
-the library's `lessons/` at the same time. A README.md or a lesson the library already
+what a study concluded from it, which the library does not hold. `convert.py` and
+`ibge.py` copy it to the library's `lessons/` at the same time. A README.md or a lesson the library already
 has is never overwritten, since it may have been edited: when it differs from the one
 here, the script prints a `kept` line naming both. `tests/test_connectors.py` holds every card and lesson here to the library's
 check.
@@ -47,10 +48,14 @@ check.
 | [`data/receita-cnpj/establishment-keys/`](tables/receita-cnpj/establishment-keys.md) | Receita Federal | an establishment | none: keys for joining |
 | [`data/receita-cnpj/company-keys/`](tables/receita-cnpj/company-keys.md) | Receita Federal | a company | establishments |
 | [`data/receita-cnpj/active-by-activity-and-state/`](tables/receita-cnpj/active-by-activity-and-state.md) | Receita Federal | an activity in a state | active establishments and companies |
+| [`data/ibge/municipal-gdp/`](tables/ibge/municipal-gdp.md) | IBGE | a municipality in a year | GDP, and value added by sector |
+| [`data/ibge/census-population-and-area/`](tables/ibge/census-population-and-area.md) | IBGE | a municipality, 2022 census | population, area, density |
+| [`data/ibge/population-estimates/`](tables/ibge/population-estimates.md) | IBGE | a municipality in a year | estimated population |
 
 Lessons: [`anatel`](lessons/anatel.md), [`ans`](lessons/ans.md), [`cnes`](lessons/cnes.md), [`ibge`](lessons/ibge.md).
 Each description gives the source address, the date of the file, the columns, what was
-checked against the CNPJ register and what to know before trusting a number from it.
+checked (against the CNPJ register, or the source's own totals) and what to know before
+trusting a number from it.
 
 ## Running
 
@@ -64,6 +69,7 @@ included), beside the old copies, and `library check` refuses the old folders.
     ./download_ans_benef.sh 2026_09
     uv run --with duckdb --with openpyxl --with pyarrow python -I convert.py
     uv run --with duckdb python -I build_chaves.py
+    uv run --with pyarrow python -I ibge.py        # from IBGE's API: needs only LIBRARY
     task-swarm library check --write "$LIBRARY"
 
 `LIBRARY` replaces `LIBRARY_DATA`, which named the library's `data/` folder; both scripts
