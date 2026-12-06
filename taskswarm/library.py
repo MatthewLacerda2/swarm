@@ -1,5 +1,10 @@
-"""The data library: a folder of earlier work given to runs with `--data`, laid out so
-that an agent can say "if we have it, it is right here", check one place, and be right.
+"""The data library: a folder of data given to runs with `--data`, laid out so that an
+agent can say "if we have it, it is right here", check one place, and be right.
+
+A library holds data and what is true of its sources, never what a study concluded from
+them: a conclusion can be wrong, it biases the next team, and a team handed an answer
+stops looking. Earlier runs' folders, their reports and the lessons of a subject are kept
+outside the library, in a folder no run is given.
 
 `task-swarm library check DIR` lists every way DIR breaks the convention below, and
 fails if there is one. With `--write` it also writes the lists of tables, once every card
@@ -16,10 +21,12 @@ Layout (paths are relative to the library, which a run sees at /task/data):
   data/<source>/<table>/    one table: its files, and a README.md that opens with a card
   data/derived/<table>/     a table built from several sources
   data/<source>/README.md   generated: the list of that source's tables
-  lessons/<source>.md       what is true of a source; lessons/<subject>.md, what studies
-                            found
+  lessons/<source>.md       what is true of the source in data/<source>/: its fields, its
+                            traps, where it blocks
 
-Anything else at the top of the library (runs/, for one) is not checked.
+Nothing else is in a library. Anything else at its top (runs/, for one) is a problem, and
+so is a lesson named for no source folder in data/: the lesson of a subject, or what a
+study found, goes outside the library.
 
 Names of sources, tables and lessons are lower-case letters, digits and hyphens, in
 English; a source keeps the name people know it by (`receita-cnpj`, `novo-caged`). Place
@@ -51,8 +58,8 @@ The card is the first lines of a table's README.md, between two `---` lines, one
   file, and together they are one format: Parquet, or CSV for a small table people open
   by hand.
 - `columns`: the table's columns.
-- `lesson`: `lessons/<source>.md` with the table's own source folder name (any lesson
-  for a derived table), or `none`. A lesson it names exists.
+- `lesson`: `lessons/<source>.md` with the table's own source folder name (the lesson
+  of any source for a derived table), or `none`. A lesson it names exists.
 - No value holds `<fill in: ...>`, what `task-swarm library draft` leaves for a person.
   It drafts a card from a table's Parquet files (`files` and `columns`, and a `period` to
   confirm when a column holds dates); see `task-swarm library draft --help`.
@@ -90,6 +97,7 @@ DATE = re.compile(r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?")
 FORMATS = (".parquet", ".csv")
 DERIVED = "derived"
 NO_LESSON = "none"
+TOP = ("README.md", "data", "lessons")  # all a library holds, hidden files aside
 BEGIN = "<!-- library: generated from the cards by `task-swarm library check --write` -->"
 END = "<!-- library: end of the generated list -->"
 COMMAND = "task-swarm library check --write"
@@ -314,13 +322,39 @@ def survey(root: Path) -> tuple[list[Table], list[str]]:
             table, found = _table(root, source.name, folder)
             tables += [table] if table else []
             problems += found
+    return tables, problems + _lessons(root) + _top(root)
+
+
+def _lessons(root: Path) -> list[str]:
+    """What is wrong with lessons/: each lesson is one source's, named for its folder."""
     lessons = root / "lessons"
-    for lesson in _entries(lessons) if lessons.is_dir() else []:
+    if not lessons.is_dir():
+        return [] if not lessons.exists() else ["lessons: a folder, of lessons/<source>.md"]
+    sources = {p.name for p in _entries(root / "data") if p.is_dir() and p.name != DERIVED}
+    problems = []
+    for lesson in _entries(lessons):
         if not (lesson.is_file() and lesson.suffix == ".md" and NAME.fullmatch(lesson.stem)):
             problems.append(
-                f"lessons/{lesson.name}: a lesson is lessons/<name>.md, the name in lower-case letters, digits and hyphens"
+                f"lessons/{lesson.name}: a lesson is lessons/<source>.md, the name in lower-case letters, digits and hyphens"
             )
-    return tables, problems
+        elif lesson.stem not in sources:
+            problems.append(
+                f"lessons/{lesson.name}: no data/{lesson.stem}/, so it is not a source's lesson. "
+                "Name it for the source folder it describes; if it is about a subject or says "
+                "what a study found, keep it outside the library, where no run is given it"
+            )
+    return problems
+
+
+def _top(root: Path) -> list[str]:
+    """Anything at the top of the library but its README.md, data/ and lessons/."""
+    return [
+        f"{entry.name}{'/' * entry.is_dir()}: a library holds only README.md, data/ and "
+        "lessons/. A table goes in data/<source>/<table>/; what earlier runs left or "
+        "concluded is kept outside the library, where no run is given it"
+        for entry in _entries(root)
+        if entry.name not in TOP
+    ]
 
 
 def count(n: int, thing: str) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -123,6 +124,45 @@ def test_a_lesson_named_must_exist(tmp_path: Path):
     table(tmp_path, "data/novo-caged/monthly")
     (tmp_path / "lessons" / "novo-caged.md").unlink()
     assert "names lessons/novo-caged.md, which does not exist" in problems_of(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["runs", "notes.md", "lessons-old"])
+def test_a_library_holds_nothing_but_its_readme_data_and_lessons(lib: Path, name: str):
+    """Earlier runs and what they concluded are kept outside the library."""
+    (lib / name).mkdir() if "." not in name else (lib / name).write_text("A run found X.\n")
+    (lib / ".git").mkdir()  # hidden: never read
+    found = library.check(lib)
+    assert len(found) == 1 and found[0].startswith(f"{name}{'/' * ('.' not in name)}: ")
+    assert "a library holds only README.md, data/ and lessons/" in found[0]
+    assert "kept outside the library, where no run is given it" in found[0]
+
+
+@pytest.mark.parametrize("lesson", ["road-carriers", "derived", "ibge"])
+def test_a_lesson_named_for_no_source_folder_is_named(lib: Path, lesson: str):
+    """A lesson of a subject is told from a source's by its name: a source has data/<source>/."""
+    (lib / "lessons" / f"{lesson}.md").write_text("What a study found.\n")
+    found = library.check(lib)
+    assert found == [
+        f"lessons/{lesson}.md: no data/{lesson}/, so it is not a source's lesson. Name it for "
+        "the source folder it describes; if it is about a subject or says what a study found, "
+        "keep it outside the library, where no run is given it"
+    ]
+
+
+def test_a_derived_table_names_the_lesson_of_one_of_the_library_s_sources(lib: Path):
+    card = edit(CARD, "source", "[Novo CAGED, IBGE PNAD]")
+    table(lib, "data/derived/exposure-by-occupation", card)
+    assert library_write.write(lib, out=lambda _: None) == []
+    assert library.check(lib) == []
+
+
+def test_lessons_that_is_a_file_is_named(lib: Path):
+    (lib / "data/novo-caged/monthly-by-occupation/README.md").write_text(
+        edit(CARD, "lesson", "none")
+    )
+    shutil.rmtree(lib / "lessons")
+    (lib / "lessons").write_text("")
+    assert library.check(lib) == ["lessons: a folder, of lessons/<source>.md"]
 
 
 def test_a_table_is_one_format(tmp_path: Path):
@@ -268,7 +308,7 @@ def test_a_readme_not_in_utf8_is_left_as_it_is(lib: Path):
 
 
 def test_writing_keeps_line_endings_mode_and_the_file_a_symlink_names(lib: Path):
-    real = lib / "notes" / "library-readme.md"
+    real = lib.parent / "notes" / "library-readme.md"  # outside: a library holds no notes/
     real.parent.mkdir()
     real.write_bytes(b"# Mine\r\n\r\nProse.\r\n")
     real.chmod(0o600)

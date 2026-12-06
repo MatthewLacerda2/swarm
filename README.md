@@ -231,11 +231,15 @@ start and every problem is listed. The lead owns it from the first minute and ca
 still change it. This is the cheapest way to a good run: think the task through
 beforehand, with a model or without, and hand in the result.
 
-**A library of earlier work.** A folder you give runs again and again with `--data`
+**A library of data.** A folder you give runs again and again with `--data`
 pays off only if an agent can tell at once whether what it needs is in it. Keep each
 table in `data/<source>/<table>/` with a README.md that opens with a card of fixed
 fields, and let the tool write the list of tables into the folder's README.md, which
-every agent reads:
+every agent reads. What is true of a source (its fields, its traps, where it blocks) goes
+in `lessons/<source>.md`. A library never holds what an earlier run concluded: a
+conclusion can be wrong, and a team handed one stops looking. Keep run folders, reports
+and the lessons of a subject in a folder beside the library that no run is given;
+`library check` names a `runs/` folder, or a lesson named for no source, as a problem.
 
 ```bash
 uv run task-swarm library check ~/library           # what breaks the convention; changes nothing

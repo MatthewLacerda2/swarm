@@ -24,7 +24,8 @@ Each table goes where the library's convention puts it, `data/<source>/<table>/`
 convention in full: `task-swarm library check --help`). Its description is
 `tables/<source>/<table>.md`, which opens with the table's card; once a table's files are
 written, the scripts copy it into the table's folder as its README.md. What is true of
-every table of a source is its lesson, `lessons/<source>.md`, which `convert.py` copies to
+every table of a source is its lesson, `lessons/<source>.md`: facts about the source, never
+what a study concluded from it, which the library does not hold. `convert.py` copies it to
 the library's `lessons/` at the same time. A README.md or a lesson the library already
 has is never overwritten, since it may have been edited: when it differs from the one
 here, the script prints a `kept` line naming both. `tests/test_connectors.py` holds every card and lesson here to the library's

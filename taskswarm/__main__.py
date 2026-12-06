@@ -265,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from . import library
 
-    p = sub.add_parser("library", help="a data library: a folder of earlier work for --data")
+    p = sub.add_parser("library", help="a data library: a folder of data for --data")
     actions = p.add_subparsers(dest="action", required=True)
     p = actions.add_parser(
         "check",
