@@ -23,8 +23,10 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
 - **A stronger model drafts the plan.** A good plan lifts every worker under it, so
   by default the first draft is written by Claude Opus 5.5 in one or two calls, and
   the lead and the rest of the team run on Claude Haiku 5.5. The planner is skipped
-  when the budget is too small for it (under about US$ 1.10), or with
-  `--planner none`; then the lead plans.
+  when the budget is too small for it (under about US$ 1.96), or with
+  `--planner none`; then the lead plans. A run given a planner never goes on without
+  its plan: if the planner ends without one the gates accept, the run stops and says
+  why, and `task-swarm resume` gives the planner another turn.
 - **You choose who runs on what, before the run:** `--planner`, `--lead` and
   `--worker` take `haiku`, `sonnet`, `opus` or `fable`. Price it by how much the task
   matters and how hard it is. One rule is enforced: no one hands work to a stronger

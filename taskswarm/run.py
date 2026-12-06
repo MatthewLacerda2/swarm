@@ -55,6 +55,11 @@ class Run:
             return cfg.lead_model, cfg.effort, True
         return self.task_model(agent), cfg.effort, True
 
+    def max_tokens(self, agent: str) -> int:
+        """The longest reply one of an agent's calls may give, thinking included. The planner's
+        whole plan is one reply, so it has a limit of its own."""
+        return self.cfg.plan_max_tokens if agent == "planner" else self.cfg.max_tokens
+
     def task_model(self, agent: str) -> str:
         """The model of a task's worker or reviewer, by the agent's name or the task's id."""
         row = self.db.find_agent(agent)

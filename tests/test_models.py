@@ -88,7 +88,7 @@ def test_caps_must_fit_the_models_and_grow_with_the_budget():
         3.0,
         2.0,
         5.0,
-        3.0,
+        4.0,
     )
     assert cfg.problems() == []
 
@@ -371,3 +371,17 @@ def test_the_prompt_says_which_models_a_task_can_have(make_run):
         and "; `sonnet` roughly US$" in told
     )
     assert "`opus`" not in told.split("The models a task can be given:")[1].split("\n")[0]
+
+
+def test_the_planner_has_replies_of_its_own():
+    # its plan is one reply after its thinking, so its limit is its own, and its worst call with it
+    cfg = config.RunConfig(run_id="x", run_budget=1.9)
+    assert cfg.plan_max_tokens == 24_000 and not cfg.planner_fits()
+    assert config.RunConfig(run_id="x", run_budget=2.0).planner_fits()
+    cfg.plan_max_tokens = cfg.max_tokens
+    assert cfg.planner_fits()
+    # a run stored before the planner had a limit of its own keeps the team's
+    old = {
+        k: v for k, v in config.RunConfig(run_id="x").to_dict().items() if k != "plan_max_tokens"
+    }
+    assert config.RunConfig.from_dict(old | {"max_tokens": 9_000}).plan_max_tokens == 9_000

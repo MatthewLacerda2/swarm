@@ -26,8 +26,26 @@ from .prompts import (
 from .run import Run
 
 
-def planner_first(task: str) -> str:
-    return f"{identity('planner', 'planner')}\n\n# The task\n\n{task}"
+def planner_first(run: Run) -> str:
+    """The planner's assignment, with the limits that are its own (the system prompt's are the team's)."""
+    cfg = run.cfg
+    cut = cfg.plan_max_tokens * config.prices(cfg.plan_model).output / 1e6
+    limits = (
+        "# Your limits\n\n"
+        f"- You have {cfg.plan_max_calls} model calls and US$ {cfg.planner_budget:.2f} to set the plan. You are "
+        "told when 80% of your calls are used, then at every 5%, then at every 1% from 95%.\n"
+        f"- Each of your replies can be at most {cfg.plan_max_tokens:,} tokens, your thinking included: more "
+        f"than the {cfg.max_tokens:,} that Limits gives the team. A `plan` call is one reply, so the whole plan "
+        "has to fit in it after your thinking. A reply cut off at the limit does nothing and costs up to "
+        f"US$ {cut:.2f}.\n"
+        "- The gates check the plan when you send it. If they refuse it, nothing is set: fix what they list "
+        "and call `plan` again.\n"
+        "- If your calls or your money run out before the gates accept a plan, the run stops there. Nobody "
+        "plans in your place."
+    )
+    return (
+        f"{identity('planner', 'planner')}\n\n# The task\n\n{run.db.get_meta('task')}\n\n{limits}"
+    )
 
 
 def lead_first(run: Run, planned: bool) -> str:

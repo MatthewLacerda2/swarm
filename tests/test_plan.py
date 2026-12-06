@@ -103,3 +103,48 @@ def test_cancel_takes_task_ids_only(make_run):
         ok, text = plan.apply(run, {"cancel": [bad]})
         assert not ok and "`cancel` must be a list of task ids." in text
     assert run.db.task("a")["status"] == "pending"
+
+
+# fleet-3: the lead's first `plan` call, whose `done_when` swallowed `collections`
+SWALLOWED = (
+    "Every listed carrier is in the register, with no personal names of owners, phones or e-mails."
+    '</done_when>\n<parameter name="collections">{"carrier_antt": {"description": "ANTT RNTRC rows"}}'
+)
+
+
+def test_a_text_that_swallowed_the_next_parameter_is_refused(make_run):
+    run, _ = make_run({})
+    ok, text = plan.apply(
+        run, GOAL | {"done_when": SWALLOWED, "collections": {}, "tasks": [task("a")]}
+    )
+    assert not ok and run.db.get_meta("done_when") is None and run.db.tasks() == []
+    assert (
+        "`done_when` carries the markup of a tool call: `collections` was written inside its text and "
+        "did not arrive. Send each parameter as its own, with only its own text in `done_when`."
+    ) in text
+    # the same check holds every text of the call: a task's brief, a closing tag alone
+    swallowed = task("b", brief=task("b")["brief"] + '</brief>\n<parameter name="verify">Count.')
+    ok, text = plan.apply(
+        run, GOAL | {"tasks": [swallowed, task("c", verify="Open three records.</verify>")]}
+    )
+    assert not ok
+    assert "task `b`: `brief` carries the markup of a tool call: `verify` was written" in text
+    assert "task `c`: `verify` carries" in text and "what follows `</verify>`" in text
+
+
+def test_a_tag_mentioned_in_prose_passes(make_run):
+    run, _ = make_run({})
+    prose = (
+        "The report is one HTML file that opens in a browser: it has a <title>, closes with </html>, "
+        'and no <script> loads anything; a <parameter name="x"> in the data is left as it is.'
+    )
+    ok, text = plan.apply(run, GOAL | {"done_when": prose, "tasks": [task("a")]})
+    assert ok, text
+    assert run.db.get_meta("done_when") == prose
+
+
+def test_a_given_plan_passes_the_same_markup_check(make_run):
+    run, _ = make_run({})
+    ok, text = plan.give(run, GOAL | {"done_when": SWALLOWED, "tasks": [task("a")]})
+    assert not ok and "`collections` was written inside its text" in text
+    assert run.db.get_meta("planner_done") is None

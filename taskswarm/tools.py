@@ -7,6 +7,8 @@ wrong role is refused when it is handled (handlers.py).
 
 from __future__ import annotations
 
+from typing import Any
+
 _TASK = {
     "type": "object",
     "properties": {
@@ -47,7 +49,7 @@ _TASK = {
     "required": ["id", "title", "brief", "verify"],
 }
 
-TOOLS = [
+TOOLS: list[dict[str, Any]] = [
     {"type": "bash_20250124", "name": "bash"},
     {
         "name": "plan",

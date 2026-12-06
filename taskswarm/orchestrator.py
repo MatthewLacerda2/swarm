@@ -34,6 +34,16 @@ from .task_job import TaskJob
 log = logging.getLogger("taskswarm")
 
 FINISHED = ("done", "done_with_gaps", "done_unverified")
+# Why the planner stopped without a plan, in words for the user (outcome.STOP_REASONS speaks of tasks).
+PLANNER_STOPS = {
+    "calls": "it used all its calls (plan_max_calls)",
+    "agent_budget": "it spent its money (planner_budget)",
+    "context": "its memory overflowed",
+    "api_error": "the model API kept failing",
+    "silent": "it stopped without calling `plan`",
+    "refusal": "the model refused to continue",
+    "sandbox": "its terminal could not be started",
+}
 MAX_STALLS = 3
 
 
@@ -53,6 +63,7 @@ class Orchestrator(TaskJob, FinalReview):
         if db.get_meta("status") in FINISHED:
             return db.get_meta("status")
         db.set_meta("status", "running")
+        db.set_meta("status_reason", "")  # why it stopped last time, if it did, is no longer so
         await self.gate.start()
         run.search_port = self.gate.port
         if db.find_agent("lead") is not None:
@@ -127,7 +138,7 @@ class Orchestrator(TaskJob, FinalReview):
                     self.db.set_meta("status", "failed")
                     self.db.set_meta("status_reason", f"the lead's turn crashed: {exc!r}"[:500])
                 elif name == "planner":
-                    self._start_lead(planned=False)
+                    self._stop_without_plan(f"its turn crashed: {exc!r}"[:300])
 
     # --- the plan's first draft --------------------------------------------------------------
 
@@ -140,7 +151,7 @@ class Orchestrator(TaskJob, FinalReview):
             or cfg.plan_model == cfg.lead_model
         ):
             return False  # no planner, or the lead is the same model and plans itself
-        worst = config.worst_call(cfg.plan_model, cfg.max_tokens)
+        worst = config.worst_call(cfg.plan_model, cfg.plan_max_tokens)
         if not cfg.planner_fits():
             log.info(
                 "no planner: one %s call can cost up to US$ %.2f, too much for this budget; the lead plans",
@@ -153,22 +164,38 @@ class Orchestrator(TaskJob, FinalReview):
         return True
 
     async def _planner_job(self) -> None:
-        """A stronger model drafts the plan; the lead owns it from then on."""
+        """A stronger model drafts the plan; the lead owns it from then on.
+
+        A run given a planner never goes on without the planner's plan: if the planner ends
+        without one the gates accepted, the run stops and says why, and no lead starts. The
+        planner is not marked done, so `resume` gives it another turn: its calls are counted
+        anew, its money is not."""
         run, db = self.run, self.db
         text = ""
         if db.find_agent("planner") is None:
             db.add_agent("planner", "planner")
-            text = assignments.planner_first(db.get_meta("task"))
+            text = assignments.planner_first(run)
         out = await run_agent(run, "planner", text)
         if out.kind == "failed" and out.reason == "hard_stop":
             return
         planned = out.kind == "planned"
-        if not planned:
-            log.info(
-                "the planner did not produce a plan (%s); the lead plans", out.reason or out.kind
-            )
         db.event("planner", "planner_done", {"planned": planned, "reason": out.reason})
-        self._start_lead(planned)
+        if planned:
+            self._start_lead(planned=True)
+        else:
+            self._stop_without_plan(PLANNER_STOPS.get(out.reason, out.reason or out.kind))
+
+    def _stop_without_plan(self, why: str) -> None:
+        cfg = self.run.cfg
+        reason = (
+            f"the planner ended without a plan the gates accepted: {why}. No lead was started. "
+            f"`task-swarm resume {cfg.run_id}` gives the planner another {cfg.plan_max_calls} calls, "
+            "with what is left of its money: raise planner_budget with --set if that ran out"
+        )
+        log.info("the run stops: %s", reason)
+        self.db.set_meta("status", "failed")
+        self.db.set_meta("status_reason", reason)
+        self.run.wake.set()
 
     def _start_lead(self, planned: bool) -> None:
         self.db.set_meta("planner_done", True)

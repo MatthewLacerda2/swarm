@@ -30,6 +30,7 @@ from . import config
 from .db import OPEN
 from .progress import overview
 from .run import Run
+from .tools import TOOLS
 
 log = logging.getLogger("taskswarm")
 
@@ -40,6 +41,54 @@ MIN_BRIEF = 100
 MIN_VERIFY = 20
 MIN_CHECKPOINT = 20
 STARTED = ("running", "reviewing", "partial", "held", "done", "failed")
+
+
+# The names of `plan`'s parameters, a task's included: what a text that swallowed the next
+# parameter of a badly written call says it was meant to set.
+_PLAN = next(t for t in TOOLS if t["name"] == "plan")["input_schema"]["properties"]
+PARAMETERS = set(_PLAN) | set(_PLAN["tasks"]["items"]["properties"])
+_SWALLOWED = re.compile(r'<parameter name="([a-z_]+)"')
+
+
+def _markup(inp: dict) -> list[str]:
+    """Every text of a `plan` call that carries the markup of a tool call: a closing tag of its own
+    parameter's name, or the opening of one of `plan`'s parameters. A model sometimes writes a call
+    so that one parameter's text swallows the ones after it, which then never arrive (fleet-3: a
+    `done_when` of 4,548 characters held `</done_when>` and `<parameter name="collections">`).
+    One check for every text of the call: the goal, `done_when`, a task's fields, a collection's."""
+    problems: list[str] = []
+
+    def walk(value: object, key: str, path: list[str]) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, str(k), [*path, str(k)])
+        elif isinstance(value, list):
+            for i, v in enumerate(value):
+                tid = v.get("id") if isinstance(v, dict) else None
+                item = f"[{i}]"
+                if path == ["tasks"]:
+                    item = f"task `{tid}`" if isinstance(tid, str) else f"tasks[{i}]"
+                walk(v, key, [*path, item])
+        elif isinstance(value, str):
+            swallowed = list(dict.fromkeys(n for n in _SWALLOWED.findall(value) if n in PARAMETERS))
+            if not swallowed and f"</{key}>" not in value:
+                return
+            task = path[1] if path[0] == "tasks" and len(path) > 2 else ""
+            name = "".join(p if p.startswith("[") else f".{p}" for p in path[2 if task else 0 :])
+            where = f"{task}: `{name[1:]}`" if task else f"`{name[1:]}`"
+            names = ", ".join(f"`{n}`" for n in swallowed)
+            lost = (
+                f"{names} {'was' if len(swallowed) == 1 else 'were'} written inside its text and did not arrive"
+                if swallowed
+                else f"what follows `</{key}>` in it was meant as another parameter and did not arrive"
+            )
+            problems.append(
+                f"{where} carries the markup of a tool call: {lost}. Send each parameter as its own, with "
+                f"only its own text in `{key}`."
+            )
+
+    walk(inp, "", [])
+    return problems
 
 
 def _text(value: object) -> str:
@@ -61,7 +110,7 @@ def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
             "Nothing was changed: the run's budget is used up, so no new task can start. Hand in what "
             "exists and say what is missing."
         )
-    problems: list[str] = []
+    problems: list[str] = _markup(inp)
     prefix = f"{owner}." if owner else ""
 
     def full(name: str) -> str:

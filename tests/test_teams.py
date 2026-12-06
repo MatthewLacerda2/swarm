@@ -7,6 +7,7 @@ import asyncio
 import pytest
 from conftest import (
     COLLECTIONS,
+    CUT,
     GOAL,
     FakeLLM,
     bash,
@@ -287,17 +288,81 @@ async def test_a_stronger_model_drafts_the_plan(make_run):
     assert orchestrator.summary(run)["tasks"] == {"a": "done", "b": "done"}
 
 
-async def test_lead_plans_when_the_planner_gives_nothing(make_run):
+def planned(**over) -> list[dict]:
+    """A planner's `plan` call: two tasks, the second's brief as fleet-3's was unless given."""
+    return [call("plan", **(GOAL | {"tasks": [task("a"), task("b", ["a"], **over)]}))]
+
+
+SHORT = {"brief": "Same as a for hubs with posicao 6-10."}  # refused: too short to stand alone
+
+
+async def test_the_planner_fixes_a_refused_plan_and_is_told_its_limits(make_run):
+    # fleet-3's shape: a look at the data, a reply cut while thinking, a plan the gates refuse
     run, fake = make_run(
         {
-            "planner": ["Let me think.", "Still thinking.", "Hm."],
-            "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+            "planner": [[bash("ls /task")], CUT, planned(**SHORT), planned()],
+            "lead": lead_script(None),
             "a": worker(),
+            "b": worker(),
         },
         plan_model=OPUS,
     )
     assert await orchestrator.execute(run) == "done"
-    assert "planner drafted" not in fake.seen["lead"][0]
+    first, seen = fake.seen["planner"][0], "\n".join(fake.seen["planner"])
+    assert "You have 20 model calls and US$ 0.80 to set the plan" in first
+    assert "at most 24,000 tokens, your thinking included: more than the 12,000" in first
+    assert "costs up to US$ 0.48" in first and "the run stops there" in first
+    assert fake.max_tokens["planner"] == 24_000 and fake.max_tokens["lead"] == 12_000
+    assert "Your reply hit the 24,000-token limit before you did anything" in seen
+    assert "task `b`: the brief is too short" in seen
+    assert "The planner drafted this plan" in fake.seen["lead"][0]
+    assert run.db.task("b")["brief"] == task("b")["brief"]
+
+
+async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run):
+    scripts = {
+        "planner": [[bash("ls /task")], CUT, planned(**SHORT), planned()],
+        "lead": lead_script(None),
+        "a": worker(),
+        "b": worker(),
+    }
+    run, fake = make_run(scripts, plan_model=OPUS, plan_max_calls=3)
+    assert await orchestrator.execute(run) == "failed"
+    # no lead, no task, nothing handed to anyone: the run says why and keeps its folder
+    assert run.db.find_agent("lead") is None and "lead" not in fake.calls
+    assert run.db.tasks() == [] and run.db.get_meta("goal") is None
+    reason = run.db.get_meta("status_reason")
+    assert "the planner ended without a plan the gates accepted" in reason
+    assert "it used all its calls (plan_max_calls)" in reason and "task-swarm resume t" in reason
+    assert reason in (run.cfg.run_dir / "README.md").read_text()
+    run.db.conn.close()
+
+    # `resume` gives the planner another turn: its calls counted anew, its money not
+    cfg = config.RunConfig.from_dict(run.cfg.to_dict())
+    fake2 = FakeLLM(scripts)
+    run2 = runmod.open_run(cfg, fake2)
+    assert await orchestrator.execute(run2) == "done"
+    assert (
+        fake2.calls.count("planner") == 1
+        and "interrupted and has resumed" in fake2.seen["planner"][0]
+    )
+    assert run2.db.get_meta("status_reason") == ""
+    assert "The planner drafted this plan" in fake2.seen["lead"][0]
+    assert orchestrator.summary(run2)["tasks"] == {"a": "done", "b": "done"}
+    run2.db.conn.close()
+
+
+async def test_a_planner_that_never_plans_stops_the_run(make_run):
+    run, fake = make_run(
+        {
+            "planner": ["Let me think.", "Still thinking.", "Hm."],
+            "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+        },
+        plan_model=OPUS,
+    )
+    assert await orchestrator.execute(run) == "failed"
+    assert "lead" not in fake.calls
+    assert "it stopped without calling `plan`" in run.db.get_meta("status_reason")
     assert (
         sum(
             "ended your turn without handing in" in t and "`plan`" in t
@@ -305,6 +370,17 @@ async def test_lead_plans_when_the_planner_gives_nothing(make_run):
         )
         == 2
     )
+
+
+async def test_a_planner_that_crashes_stops_the_run(make_run, monkeypatch):
+    async def crash(run, agent, text="", closed=False):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(orchestrator, "run_agent", crash)
+    run, fake = make_run({"lead": lead_script(GOAL | {"tasks": [task("a")]})}, plan_model=OPUS)
+    assert await orchestrator.execute(run) == "failed"
+    assert "lead" not in fake.calls and run.db.find_agent("lead") is None
+    assert "its turn crashed: RuntimeError('boom')" in run.db.get_meta("status_reason")
 
 
 async def test_no_planner_when_the_budget_is_too_small(make_run):
