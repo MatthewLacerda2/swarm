@@ -239,11 +239,12 @@ every agent reads. What is true of a source (its fields, its traps, where it blo
 in `lessons/<source>.md`. A library never holds what an earlier run concluded: a
 conclusion can be wrong, and a team handed one stops looking. Keep run folders, reports
 and the lessons of a subject in a folder beside the library that no run is given;
-`library check` names a `runs/` folder, or a lesson named for no source, as a problem.
+`library check` names anything at the top but `README.md`, `data/` and `lessons/` (a
+`runs/` folder, say) as a problem. Hidden files are not checked, and runs are given them.
 
 ```bash
 uv run task-swarm library check ~/library           # what breaks the convention; changes nothing
-uv run task-swarm library check --write ~/library   # and write the lists, once every card passes
+uv run task-swarm library check --write ~/library   # and write the lists, once the rest passes
 uv run task-swarm library check --help              # the convention: layout, names, the card's fields
 
 uv run task-swarm library draft ~/library/data/rais/jobs          # a card drafted from the table's Parquet files

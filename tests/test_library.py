@@ -137,23 +137,20 @@ def test_a_library_holds_nothing_but_its_readme_data_and_lessons(lib: Path, name
     assert "kept outside the library, where no run is given it" in found[0]
 
 
-@pytest.mark.parametrize("lesson", ["road-carriers", "derived", "ibge"])
-def test_a_lesson_named_for_no_source_folder_is_named(lib: Path, lesson: str):
-    """A lesson of a subject is told from a source's by its name: a source has data/<source>/."""
-    (lib / "lessons" / f"{lesson}.md").write_text("What a study found.\n")
-    found = library.check(lib)
-    assert found == [
-        f"lessons/{lesson}.md: no data/{lesson}/, so it is not a source's lesson. Name it for "
-        "the source folder it describes; if it is about a subject or says what a study found, "
-        "keep it outside the library, where no run is given it"
-    ]
-
-
-def test_a_derived_table_names_the_lesson_of_one_of_the_library_s_sources(lib: Path):
-    card = edit(CARD, "source", "[Novo CAGED, IBGE PNAD]")
-    table(lib, "data/derived/exposure-by-occupation", card)
+def test_a_lesson_about_a_source_with_no_table_passes(lib: Path):
+    """Its name can't tell a source's lesson from a subject's: web services have no table."""
+    (lib / "lessons" / "web-sources.md").write_text("ViaCEP stops after 1,400 lookups.\n")
     assert library_write.write(lib, out=lambda _: None) == []
     assert library.check(lib) == []
+
+
+def test_a_folder_at_the_top_holds_the_lists_and_says_so(lib: Path):
+    (lib / "runs").mkdir()
+    problems = library_write.write(lib, out=lambda _: None)
+    assert problems[0].startswith("runs/: a library holds only")
+    assert problems[-1] == (
+        "Nothing was written: the lists are written once the rest of the check passes."
+    )
 
 
 def test_lessons_that_is_a_file_is_named(lib: Path):

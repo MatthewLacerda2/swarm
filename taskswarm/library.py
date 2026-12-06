@@ -7,8 +7,8 @@ stops looking. Earlier runs' folders, their reports and the lessons of a subject
 outside the library, in a folder no run is given.
 
 `task-swarm library check DIR` lists every way DIR breaks the convention below, and
-fails if there is one. With `--write` it also writes the lists of tables, once every card
-passes. It writes nothing else: it never moves, renames or deletes a file. A run started
+fails if there is one. With `--write` it also writes the lists of tables, once the rest
+of the check passes. It writes nothing else: it never moves, renames or deletes a file. A run started
 or resumed with `--data` on a library that fails the check prints the first problems and
 starts all the same; a folder with no data/ in it is not a library and is not checked.
 
@@ -21,12 +21,13 @@ Layout (paths are relative to the library, which a run sees at /task/data):
   data/<source>/<table>/    one table: its files, and a README.md that opens with a card
   data/derived/<table>/     a table built from several sources
   data/<source>/README.md   generated: the list of that source's tables
-  lessons/<source>.md       what is true of the source in data/<source>/: its fields, its
-                            traps, where it blocks
+  lessons/<source>.md       what is true of a source: its fields, its traps, where it
+                            blocks; never what a study found with it
 
-Nothing else is in a library. Anything else at its top (runs/, for one) is a problem, and
-so is a lesson named for no source folder in data/: the lesson of a subject, or what a
-study found, goes outside the library.
+Nothing else is in a library: anything else at its top (runs/, for one) is a problem.
+Whether a lesson is about a source or a subject is for you to keep: its name can't tell.
+Hidden files and folders (a name that starts with a dot) are never checked, and a run is
+given them all the same.
 
 Names of sources, tables and lessons are lower-case letters, digits and hyphens, in
 English; a source keeps the name people know it by (`receita-cnpj`, `novo-caged`). Place
@@ -326,24 +327,15 @@ def survey(root: Path) -> tuple[list[Table], list[str]]:
 
 
 def _lessons(root: Path) -> list[str]:
-    """What is wrong with lessons/: each lesson is one source's, named for its folder."""
+    """What is wrong with lessons/: a folder of lessons/<source>.md."""
     lessons = root / "lessons"
     if not lessons.is_dir():
         return [] if not lessons.exists() else ["lessons: a folder, of lessons/<source>.md"]
-    sources = {p.name for p in _entries(root / "data") if p.is_dir() and p.name != DERIVED}
-    problems = []
-    for lesson in _entries(lessons):
-        if not (lesson.is_file() and lesson.suffix == ".md" and NAME.fullmatch(lesson.stem)):
-            problems.append(
-                f"lessons/{lesson.name}: a lesson is lessons/<source>.md, the name in lower-case letters, digits and hyphens"
-            )
-        elif lesson.stem not in sources:
-            problems.append(
-                f"lessons/{lesson.name}: no data/{lesson.stem}/, so it is not a source's lesson. "
-                "Name it for the source folder it describes; if it is about a subject or says "
-                "what a study found, keep it outside the library, where no run is given it"
-            )
-    return problems
+    return [
+        f"lessons/{lesson.name}: a lesson is lessons/<source>.md, the name in lower-case letters, digits and hyphens"
+        for lesson in _entries(lessons)
+        if not (lesson.is_file() and lesson.suffix == ".md" and NAME.fullmatch(lesson.stem))
+    ]
 
 
 def _top(root: Path) -> list[str]:

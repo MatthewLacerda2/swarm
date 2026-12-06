@@ -278,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         "--write",
         action="store_true",
         help="also write the lists of tables (README.md, data/<source>/README.md), "
-        "once every card passes",
+        "once the rest of the check passes",
     )
     p.add_argument(
         "--never-resume",
