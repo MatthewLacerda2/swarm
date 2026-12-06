@@ -354,6 +354,7 @@ async def test_wind_down_drops_what_never_started(make_run):
     run, fake = make_run(
         {"lead": lead_script(plan_input), "a": worker()},
         output_tokens=20_000,
+        max_tokens=20_000,
         run_budget=0.035,
         hard_stop_ratio=4.0,
     )
@@ -660,6 +661,7 @@ async def test_budget_running_down_is_told_to_the_lead_and_the_workers_not_the_r
     run, fake = make_run(
         {"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": a},
         output_tokens=20_000,
+        max_tokens=20_000,
         run_budget=0.10,
         hard_stop_ratio=4.0,
     )

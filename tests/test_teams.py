@@ -198,7 +198,7 @@ async def test_a_sub_team_spends_its_task_budget(make_run):
     )
     assert await orchestrator.execute(run) == "done"
     assert run.db.task("big")["status"] == "failed" and run.db.task("other")["status"] == "done"
-    assert run.db.tree_spent("big") < 0.035 + 0.011  # the last call may land on the limit
+    assert run.db.tree_spent("big") <= 0.035
     assert any("used up the task's budget" in (t["findings"] or "") for t in run.db.tasks())
     assert all(t["status"] in ("failed", "cancelled", "done") for t in run.db.descendants("big"))
 
@@ -210,7 +210,9 @@ async def test_hard_stop_with_a_waiting_worker_pauses_and_resumes(make_run):
         "big.x": worker(),
         "big.y": worker(),
     }
-    run, _ = make_run(scripts, output_tokens=20_000, run_budget=0.05, hard_stop_ratio=1.2)
+    run, _ = make_run(
+        scripts, output_tokens=20_000, max_tokens=20_000, run_budget=0.05, hard_stop_ratio=1.2
+    )
     assert await asyncio.wait_for(orchestrator.execute(run), 30) == "paused"
     assert run.db.task("big")["status"] == "running"
     run.db.conn.close()
@@ -462,6 +464,7 @@ async def test_a_resumed_planner_whose_money_is_spent_is_not_called(make_run):
     )
     assert await orchestrator.execute(run) == "failed"
     assert "it spent its money (planner_budget)" in run.db.get_meta("status_reason")
+    assert run.budget.agent_spent["planner"] <= 0.8  # its last calls were shortened, then refused
     run.db.conn.close()
     fake2 = FakeLLM(scripts)
     resumed = runmod.open_run(config.RunConfig.from_dict(run.cfg.to_dict()), fake2)
@@ -469,7 +472,7 @@ async def test_a_resumed_planner_whose_money_is_spent_is_not_called(make_run):
     assert fake2.calls == [] and resumed.db.find_agent("lead") is None
     reason = resumed.db.get_meta("status_reason")
     assert (
-        "what is left of planner_budget (US$ 0.00 of 0.80) is less than one of its calls" in reason
+        "what is left of planner_budget (US$ 0.13 of 0.80) is less than one of its calls" in reason
     )
     assert "once one of its calls fits: raise planner_budget" in reason
     assert resumed.db.one("SELECT 1 FROM events WHERE kind = 'planner_refused'")

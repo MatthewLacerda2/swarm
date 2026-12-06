@@ -103,7 +103,7 @@ class FakeLLM:
             "input_tokens": 500,
             "cache_creation_input_tokens": 0,
             "cache_read_input_tokens": prompt - 500,
-            "output_tokens": self.output_tokens,
+            "output_tokens": min(self.output_tokens, max_tokens),  # never more than was allowed
         }
         thinking = {"type": "thinking", "thinking": f"{agent} thinks", "signature": "sig"}
         if step == CUT:

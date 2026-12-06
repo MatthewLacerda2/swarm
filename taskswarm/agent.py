@@ -25,6 +25,10 @@ RESUMED = "[The run was interrupted and has resumed. Carry on from where you wer
 # Tokens a request has beyond the text of its messages: the framing of each block, and
 # for a compaction the summarizing instructions the API adds. A margin, not a measure.
 FRAMING = 2000
+# A reply shortened to fit what is left of an agent's money (`_reply_limit`) is made only
+# down to this share of the agent's limit: shorter, it is mostly thinking cut off and paid
+# for nothing, so the call is refused for the money instead.
+SHORTEST_REPLY = 0.25
 
 
 def _text_block(text: str) -> dict:
@@ -133,7 +137,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             db.event(agent, "stopped", {"reason": "calls"})
             return Outcome("failed", reason="calls")
 
-        resp, why = await _call(run, agent, messages, est)
+        resp, why, reply_limit = await _call(run, agent, messages, est)
         if resp is None:
             return Outcome("failed", reason=why)
         calls += 1
@@ -159,7 +163,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
                 # All thinking, no action: say so instead of ending the turn silently.
                 cut_off += 1
                 note = (
-                    f"Your reply hit the {run.max_tokens(agent):,}-token limit before you did anything. "
+                    f"Your reply hit the {reply_limit:,}-token limit before you did anything. "
                     "Think in smaller steps and act sooner."
                 )
             # Ending a turn is how the lead waits, and how a worker waits for its sub-team.
@@ -194,7 +198,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             if resp.stop_reason == "max_tokens":
                 out, err = (
                     (
-                        f"Not run: your reply hit the {run.max_tokens(agent):,}-token limit and was cut off. "
+                        f"Not run: your reply hit the {reply_limit:,}-token limit and was cut off. "
                         "Write long files in several smaller commands."
                     ),
                     True,
@@ -228,22 +232,20 @@ def _save_est(run: Run, agent: str, est: int) -> None:
 
 async def _call(
     run: Run, agent: str, messages: list[dict], est: int
-) -> tuple[llm.LLMResponse | None, str]:
-    """One sampling call under the budget and the concurrency limit: (response, "") or (None, why not)."""
+) -> tuple[llm.LLMResponse | None, str, int]:
+    """One sampling call under the budget and the concurrency limit: (response, "", the
+    longest reply it was allowed) or (None, why not, 0)."""
     model, effort, long_cache = run.call_settings(agent)
     prices, ceiling = config.prices(model), _ceiling(run, messages, est)
-    res = run.budget.reserve(
-        agent, llm.worst_case_cost(prices, est + FRAMING, run.max_tokens(agent), ceiling)
-    )
+    reply = _reply_limit(run, agent, prices, est + FRAMING, ceiling)
+    res = run.budget.reserve(agent, llm.worst_case_cost(prices, est + FRAMING, reply, ceiling))
     if isinstance(res, str):
         run.db.event(agent, "stopped", {"reason": res})
         run.wake.set()
-        return None, res
+        return None, res, 0
     try:
         async with run.semaphore:
-            resp = await run.llm.sample(
-                run.system, messages, run.max_tokens(agent), model, effort, long_cache
-            )
+            resp = await run.llm.sample(run.system, messages, reply, model, effort, long_cache)
     except asyncio.CancelledError as e:
         _unanswered(run, agent, res, e, prices, ceiling)
         raise
@@ -252,9 +254,19 @@ async def _call(
         cause = _cause(e)
         detail = {"type": type(cause).__name__, "message": str(cause)[:2000]}
         run.db.event(agent, "api_error", detail | counted)
-        return None, "api_error"
+        return None, "api_error", 0
     _settle(run, agent, res, resp)
-    return resp, ""
+    return resp, "", reply
+
+
+def _reply_limit(run: Run, agent: str, prices: config.Prices, prompt: int, ceiling: int) -> int:
+    """The longest reply the agent's next call may have: its own limit, shortened to what is
+    left of its money and of its task's covers at worst (`llm.fitting_reply`), so that no
+    call takes an agent past the budget it was told. Below `SHORTEST_REPLY` of its limit
+    the full limit is kept, and `Budget.reserve` refuses the call for the money."""
+    full = run.max_tokens(agent)
+    fits = llm.fitting_reply(prices, prompt, full, ceiling, run.budget.room(agent))
+    return fits if fits >= full * SHORTEST_REPLY else full
 
 
 def _ceiling(run: Run, messages: list[dict], est: int) -> int:
@@ -354,17 +366,15 @@ async def _compact(
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
         prices, ceiling = config.prices(model), _ceiling(run, messages, est)
-        worst = llm.worst_case_cost(prices, est + FRAMING, run.max_tokens(agent), ceiling)
-        res = run.budget.reserve(agent, worst)
+        reply = _reply_limit(run, agent, prices, est + FRAMING, ceiling)
+        res = run.budget.reserve(agent, llm.worst_case_cost(prices, est + FRAMING, reply, ceiling))
         if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
             run.db.event(agent, "stopped", {"reason": res})
             run.wake.set()
             return None, est, res
         try:
             async with run.semaphore:
-                resp = await run.llm.compact(
-                    run.system, messages, run.max_tokens(agent), model, effort, long_cache
-                )
+                resp = await run.llm.compact(run.system, messages, reply, model, effort, long_cache)
         except asyncio.CancelledError as e:
             _unanswered(run, agent, res, e, prices, ceiling)
             raise

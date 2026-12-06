@@ -302,3 +302,66 @@ async def test_a_prompt_estimated_under_the_line_and_billed_over_it_stays_in_the
     assert run.db.task("a")["status"] == "running"  # kept for `resume`, not failed
     assert run.db.agent("a")["context_est"] < 100_000  # the estimate was under the line
     books_balance(run)
+
+
+# --- an agent's last call fits its own budget (issue 80) -------------------------------------
+
+
+def lead_said() -> list[dict]:
+    return [{"role": "user", "content": [{"type": "text", "text": "You are `lead`."}]}]
+
+
+@pytest.mark.parametrize(
+    ("over", "reply"),
+    [(0.0, 12_000), (0.0036, 6_000), (0.0055, None)],
+    ids=["fits", "shortened", "refused"],
+)
+async def test_a_call_whose_worst_case_does_not_fit_the_agents_money_is_shortened_or_refused(
+    make_run, over, reply
+):
+    """Left with less than one worst-case call, an agent's call gets the longest reply its
+    money covers at worst; too short to do anything, it is refused before it is made."""
+    run, fake = make_run({"lead": ["Waiting."]})
+    messages = lead_said()
+    ceiling = agentmod._ceiling(run, messages, 3000)
+    worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + over
+    resp, why, allowed = await agentmod._call(run, "lead", messages, 3000)
+    if reply is None:
+        assert (resp, why, allowed) == (None, "agent_budget", 0) and "lead" not in fake.calls
+        return
+    assert why == "" and allowed == fake.max_tokens["lead"]
+    assert allowed == pytest.approx(reply, abs=10) and allowed >= 12_000 * agentmod.SHORTEST_REPLY
+    assert llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, allowed, ceiling) <= (
+        run.cfg.lead_budget - (run.cfg.lead_budget - worst + over)
+    )
+    books_balance(run)
+
+
+async def test_an_agent_never_ends_past_the_budget_it_was_told(make_run):
+    """A worker that never hands in, with replies of its whole limit (about US$ 0.006 each):
+    the old check let its last call start with any money left and end past the budget."""
+    run, fake = make_run(
+        one_task(lambda messages: [bash("true")]), output_tokens=12_000, agent_budget=0.033
+    )
+    await orchestrator.execute(run)
+    assert run.db.task("a")["findings"] == "its agent ran out of budget"
+    assert run.budget.agent_spent["a"] <= 0.033
+    assert [r["output_tokens"] < 12_000 for r in usage_rows(run, "a")] == [False] * 4 + [True]
+    books_balance(run)
+
+
+async def test_a_task_counts_what_its_agents_have_reserved(make_run):
+    """Agents of one task working at once: each call's worst case is held against the
+    task's budget until it is settled, so together they can't pass it either."""
+    run, _ = make_run({}, task_budget=0.05)
+    for agent, tree in (("big.x", "big.x"), ("big.y", "big.y"), ("other", "other")):
+        run.db.add_agent(agent, "worker", tree)
+    held = run.budget.reserve("big.x", 0.03)
+    assert isinstance(held, llm.Reservation) and held.tree == "big"
+    assert run.budget.tree_left("big.y") == pytest.approx(0.02)
+    assert run.budget.tree_left("other") == pytest.approx(0.05)
+    assert run.budget.reserve("big.y", 0.03) == "task_budget"
+    run.budget.release(held)
+    assert run.budget.tree_left("big.y") == pytest.approx(0.05)
+    assert isinstance(run.budget.reserve("big.y", 0.03), llm.Reservation)
