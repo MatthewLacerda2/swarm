@@ -122,14 +122,11 @@ def test_a_text_that_swallowed_the_next_parameter_is_refused(make_run):
         "`done_when` carries the markup of a tool call: `collections` was written inside its text and "
         "did not arrive. Send each parameter as its own, with only its own text in `done_when`."
     ) in text
-    # the same check holds every text of the call: a task's brief, a closing tag alone
+    # the same check holds every text of the call: a task's brief
     swallowed = task("b", brief=task("b")["brief"] + '</brief>\n<parameter name="verify">Count.')
-    ok, text = plan.apply(
-        run, GOAL | {"tasks": [swallowed, task("c", verify="Open three records.</verify>")]}
-    )
+    ok, text = plan.apply(run, GOAL | {"tasks": [swallowed]})
     assert not ok
     assert "task `b`: `brief` carries the markup of a tool call: `verify` was written" in text
-    assert "task `c`: `verify` carries" in text and "what follows `</verify>`" in text
 
 
 def test_a_tag_mentioned_in_prose_passes(make_run):
@@ -138,9 +135,22 @@ def test_a_tag_mentioned_in_prose_passes(make_run):
         "The report is one HTML file that opens in a browser: it has a <title>, closes with </html>, "
         'and no <script> loads anything; a <parameter name="x"> in the data is left as it is.'
     )
-    ok, text = plan.apply(run, GOAL | {"done_when": prose, "tasks": [task("a")]})
+    # a tag of a field's own name, in a task's title and in a collection's description
+    title = "Read each page's <title>...</title> and its <verify> block"
+    described = COLLECTIONS["companies"] | {
+        "description": "The item's <description>...</description> text, as the feed gives it"
+    }
+    ok, text = plan.apply(
+        run,
+        GOAL
+        | {
+            "done_when": prose,
+            "collections": {"companies": described},
+            "tasks": [task("a", title=title, verify="Open three records.</verify>")],
+        },
+    )
     assert ok, text
-    assert run.db.get_meta("done_when") == prose
+    assert run.db.get_meta("done_when") == prose and run.db.task("a")["title"] == title
 
 
 def test_a_given_plan_passes_the_same_markup_check(make_run):

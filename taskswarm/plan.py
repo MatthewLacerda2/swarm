@@ -51,11 +51,12 @@ _SWALLOWED = re.compile(r'<parameter name="([a-z_]+)"')
 
 
 def _markup(inp: dict) -> list[str]:
-    """Every text of a `plan` call that carries the markup of a tool call: a closing tag of its own
-    parameter's name, or the opening of one of `plan`'s parameters. A model sometimes writes a call
-    so that one parameter's text swallows the ones after it, which then never arrive (fleet-3: a
-    `done_when` of 4,548 characters held `</done_when>` and `<parameter name="collections">`).
-    One check for every text of the call: the goal, `done_when`, a task's fields, a collection's."""
+    """Every text of a `plan` call that opens one of `plan`'s parameters inside it. A model sometimes
+    writes a call so that one parameter's text swallows the ones after it, which then never arrive
+    (fleet-3: a `done_when` of 4,548 characters held `</done_when>` and `<parameter name="collections">`).
+    The opening is the marker, not the closing tag: a title or a description may name a tag of the
+    same name in prose ("the page's <title>...</title>"). One check for every text of the call: the
+    goal, `done_when`, a task's fields, a collection's."""
     problems: list[str] = []
 
     def walk(value: object, key: str, path: list[str]) -> None:
@@ -71,20 +72,16 @@ def _markup(inp: dict) -> list[str]:
                 walk(v, key, [*path, item])
         elif isinstance(value, str):
             swallowed = list(dict.fromkeys(n for n in _SWALLOWED.findall(value) if n in PARAMETERS))
-            if not swallowed and f"</{key}>" not in value:
+            if not swallowed:
                 return
             task = path[1] if path[0] == "tasks" and len(path) > 2 else ""
             name = "".join(p if p.startswith("[") else f".{p}" for p in path[2 if task else 0 :])
             where = f"{task}: `{name[1:]}`" if task else f"`{name[1:]}`"
             names = ", ".join(f"`{n}`" for n in swallowed)
-            lost = (
-                f"{names} {'was' if len(swallowed) == 1 else 'were'} written inside its text and did not arrive"
-                if swallowed
-                else f"what follows `</{key}>` in it was meant as another parameter and did not arrive"
-            )
+            were = "was" if len(swallowed) == 1 else "were"
             problems.append(
-                f"{where} carries the markup of a tool call: {lost}. Send each parameter as its own, with "
-                f"only its own text in `{key}`."
+                f"{where} carries the markup of a tool call: {names} {were} written inside its text and "
+                f"did not arrive. Send each parameter as its own, with only its own text in `{key}`."
             )
 
     walk(inp, "", [])
