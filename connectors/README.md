@@ -14,6 +14,7 @@ tables stay out of the repository.
 | `download_ans_benef.sh` | ANS beneficiaries, one zip per state, for a month given as `2026_09`. Resumable |
 | `convert.py` | Raw files to Parquet, one step per source: `anp`, `anatel`, `cadastur`, `ans`, `cnes`. A file that exists is skipped, and a file only gets its final name once it is whole, so it is safe to run again after an interruption |
 | `build_chaves.py` | A slim copy of the CNPJ register (key columns only) that makes the joins fast |
+| `ibge.py` | IBGE's aggregates through its API, no key: [`municipal-gdp`](tables/ibge/municipal-gdp.md), [`census-population-and-area`](tables/ibge/census-population-and-area.md) and [`population-estimates`](tables/ibge/population-estimates.md), one row per municipality and year, never per company. Minutes, no raw files: `uv run --with pyarrow python -I ibge.py`. Its list of aggregates says why each is there. A table that exists is skipped |
 
 The small files (ANP's CSV, Cadastur's XLSX, ANS's operator list and statements) are
 fetched with one `curl` each; the address is in each source's description.
@@ -47,7 +48,7 @@ check.
 | [`data/receita-cnpj/company-keys/`](tables/receita-cnpj/company-keys.md) | Receita Federal | a company | establishments |
 | [`data/receita-cnpj/active-by-activity-and-state/`](tables/receita-cnpj/active-by-activity-and-state.md) | Receita Federal | an activity in a state | active establishments and companies |
 
-Lessons: [`anatel`](lessons/anatel.md), [`ans`](lessons/ans.md), [`cnes`](lessons/cnes.md).
+Lessons: [`anatel`](lessons/anatel.md), [`ans`](lessons/ans.md), [`cnes`](lessons/cnes.md), [`ibge`](lessons/ibge.md).
 Each description gives the source address, the date of the file, the columns, what was
 checked against the CNPJ register and what to know before trusting a number from it.
 
