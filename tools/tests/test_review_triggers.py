@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools import review_triggers
-from tools.merge_queue import repo
+from tools.merge_queue import judge, repo
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / ".claude/skills/independent-review/SKILL.md"
@@ -55,6 +55,7 @@ class Triggers(unittest.TestCase):
         self.assertEqual(hit("taskswarm/prompts/system.md"), ["what agents are told"])
         self.assertEqual(hit(".github/rulesets/main.json", "tools/x.py"), ["CI and the gates"])
         self.assertEqual(hit("pyproject.toml"), ["CI and the gates"])
+        self.assertEqual(hit("uv.lock"), ["CI and the gates"])
 
     def test_everything_else_owes_nothing(self) -> None:
         paths = ("README.md", "tests/test_store.py", "connectors/x.py", "services/x.yml")
@@ -148,6 +149,23 @@ class Pyproject(unittest.TestCase):
             with self.subTest(text):
                 self.assertTrue(review_triggers.gated(PYPROJECT, text))
 
+    def test_a_dependency_removed_from_any_list_is_no_trigger(self) -> None:
+        extra = '\n[project.optional-dependencies]\nlib = ["pyarrow>=20"]\n'
+        for before, after in (
+            (PYPROJECT, edited(('"anthropic>=0.80"', ""))),
+            (PYPROJECT, edited(('"pytest>=8", ', ""), ('"ruff==0.17.3"', '"ruff==0.18.0"'))),
+            (PYPROJECT, edited(('[dependency-groups]\ndev = ["pytest>=8", "ruff==0.17.3"]\n', ""))),
+            (PYPROJECT + extra, PYPROJECT),  # the tool's only extra, gone
+        ):
+            with self.subTest(after):
+                self.assertFalse(review_triggers.gated(before, after))
+
+    def test_a_dependency_moved_to_another_list_is_a_trigger(self) -> None:
+        moved = edited(('"anthropic>=0.80"', ""), ('"pytest>=8", ', '"pytest>=8", "anthropic", '))
+        self.assertTrue(review_triggers.gated(PYPROJECT, moved))
+        gone_and_set = edited(('"pytest>=8", ', ""), ("line-length = 100", "line-length = 99"))
+        self.assertTrue(review_triggers.gated(PYPROJECT, gone_and_set))
+
     def test_what_the_gates_read_is_a_trigger(self) -> None:
         for text in (
             edited(("line-length = 100", "line-length = 120")),
@@ -170,12 +188,102 @@ class Pyproject(unittest.TestCase):
         self.assertEqual(hit(name), ["CI and the gates"])
         self.assertEqual(review_triggers.planned([name]), "CI and the gates: pyproject.toml")
 
-    def test_the_lock_alone_is_no_trigger_and_a_workflow_always_one(self) -> None:
-        self.assertEqual(hit("uv.lock"), [])
+    def test_a_workflow_is_always_one(self) -> None:
         workflows = (".github/workflows/ci.yml", ".github/actions/setup/action.yml")
         for path in workflows:
             self.assertEqual(hit(path), ["CI and the gates"], path)
             self.assertNotIn(path, review_triggers.ungated([path], lambda p: ("", "")))
+
+
+# The project's entry in `uv.lock`, naming what `PYPROJECT` names.
+PROJECT = """
+[[package]]
+name = "x"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [{ name = "anthropic" }]
+
+[package.dev-dependencies]
+dev = [{ name = "pytest" }, { name = "ruff" }]
+"""
+
+
+def lock(*pins: str, project: str = PROJECT) -> str:
+    """A `uv.lock` resolving each `name==version`, then the project's entry."""
+    entries = []
+    for pin in pins:
+        name, version = pin.split("==")
+        entries.append(f'[[package]]\nname = "{name}"\nversion = "{version}"\n')
+    return 'version = 1\nrequires-python = ">=3.14"\n\n' + "\n".join(entries) + project
+
+
+PINS = ("anthropic==2.16.0", "httpx==0.28.1", "pytest==8.4.0", "ruff==0.17.3")
+LOCK = lock(*PINS)
+
+
+def pinned(*changes: str, project: str = PROJECT) -> str:
+    """`LOCK` with each `name==version` in `changes` in place of that package's
+    pin, or added; a bare name takes the package out."""
+    pins: dict[str, str] = dict(pin.partition("==")[::2] for pin in PINS)
+    for change in changes:
+        name, _, version = change.partition("==")
+        pins[name] = version
+    return lock(*(f"{n}=={v}" for n, v in pins.items() if v), project=project)
+
+
+class Lock(unittest.TestCase):
+    """`uv.lock` counts only when a package the project names crosses a major version."""
+
+    def test_a_named_package_inside_its_major_version_is_no_trigger(self) -> None:
+        moved = pinned("anthropic==2.17.0", "pytest==8.5.1", "ruff==0.18.0")
+        self.assertFalse(review_triggers.lock_gated(LOCK, moved))
+        self.assertFalse(review_triggers.lock_gated(LOCK, LOCK))
+
+    def test_a_named_package_across_a_major_version_is_a_trigger(self) -> None:
+        for change in ("anthropic==3.0.0", "pytest==9.0", "ruff==1.0.0", "anthropic==1!2.16.0"):
+            with self.subTest(change):
+                self.assertTrue(review_triggers.lock_gated(LOCK, pinned(change)))
+
+    def test_a_package_the_project_does_not_name_is_no_trigger(self) -> None:
+        self.assertFalse(review_triggers.lock_gated(LOCK, pinned("httpx==1.0.0")))
+
+    def test_a_package_removed_is_no_trigger_and_one_added_is(self) -> None:
+        without = PROJECT.replace('{ name = "pytest" }, ', "")
+        self.assertFalse(review_triggers.lock_gated(LOCK, pinned("pytest", project=without)))
+        named = PROJECT.replace(
+            '[{ name = "anthropic" }]', '[{ name = "anthropic" }, { name = "a" }]'
+        )
+        self.assertTrue(review_triggers.lock_gated(LOCK, pinned("a==1.0", project=named)))
+
+    def test_every_resolution_of_a_forked_package_counts(self) -> None:
+        forked = LOCK + '\n[[package]]\nname = "anthropic"\nversion = "1.9.0"\n'
+        self.assertFalse(review_triggers.lock_gated(forked, LOCK))
+        self.assertTrue(review_triggers.lock_gated(forked, forked.replace('"1.9.0"', '"3.0.0"')))
+
+    def test_a_virtual_project_names_its_packages_and_no_project_names_all(self) -> None:
+        virtual = PROJECT.replace("editable", "virtual")
+        quiet = pinned("httpx==1.0.0", project=virtual)
+        self.assertFalse(review_triggers.lock_gated(lock(*PINS, project=virtual), quiet))
+        alone = lock(*PINS, project="")
+        self.assertTrue(review_triggers.lock_gated(alone, pinned("httpx==1.0.0", project="")))
+        self.assertFalse(review_triggers.lock_gated(alone, pinned("httpx==0.29", project="")))
+
+    def test_a_side_missing_unreadable_or_misshapen_is_a_trigger(self) -> None:
+        for before, after in (
+            (None, LOCK),
+            (LOCK, None),
+            (LOCK, "package = ["),
+            (LOCK, 'package = "x"'),
+            (LOCK, "[[package]]\nversion = '1'\n"),
+        ):
+            with self.subTest(after):
+                self.assertTrue(review_triggers.lock_gated(before, after))
+
+    def test_judged_quiet_it_counts_for_nothing_and_unjudged_by_its_path(self) -> None:
+        name = review_triggers.LOCK
+        self.assertEqual(hit(name, quiet=[name]), [])
+        self.assertEqual(review_triggers.planned([name]), "CI and the gates: uv.lock")
+        self.assertEqual(review_triggers.ungated([name], lambda p: (LOCK, LOCK)), [name])
 
 
 class TheSkill(unittest.TestCase):
@@ -303,6 +411,7 @@ class CommandLine(unittest.TestCase):
         git(self.root, "init", "-q", "-b", "main")
         self.write("README.md", "# x\n")
         self.write("pyproject.toml", PYPROJECT)
+        self.write("uv.lock", LOCK)
         self.commit("base")
         git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
 
@@ -340,7 +449,7 @@ class CommandLine(unittest.TestCase):
 
     def test_a_version_bump_in_pyproject_is_no_trigger_and_a_lint_setting_is(self) -> None:
         self.write("pyproject.toml", edited(('"ruff==0.17.3"', '"ruff==0.18.0"')))
-        self.write("uv.lock", "version = 1\n")
+        self.write("uv.lock", pinned("ruff==0.18.0"))
         self.commit("bump")
         self.assertIn("no trigger", self.main())
         self.write("pyproject.toml", edited(("line-length = 100", "line-length = 120")))
@@ -354,6 +463,44 @@ class CommandLine(unittest.TestCase):
         self.write("pyproject.toml", PYPROJECT)
         self.commit("back")
         self.assertIn("CI and the gates: pyproject.toml", self.main())
+
+    def test_each_row_of_the_dependency_rule_as_the_queue_judges_it(self) -> None:
+        named = PROJECT.replace(
+            '[{ name = "anthropic" }]', '[{ name = "anthropic" }, { name = "a" }]'
+        )
+        rows = {
+            "removed": (
+                edited(('"pytest>=8", ', "")),
+                pinned("pytest", project=PROJECT.replace('{ name = "pytest" }, ', "")),
+                [],
+            ),
+            "inside a major": (PYPROJECT, pinned("anthropic==2.17.0", "ruff==0.18.0"), []),
+            "across a major": (PYPROJECT, pinned("anthropic==3.0.0"), ["uv.lock"]),
+            "and its range": (
+                edited(('"anthropic>=0.80"', '"anthropic>=3"')),
+                pinned("anthropic==3.0.0"),
+                ["uv.lock"],
+            ),
+            "added": (
+                edited(('"anthropic>=0.80"', '"anthropic>=0.80", "a"')),
+                pinned("a==1.0", project=named),
+                ["pyproject.toml, uv.lock"],
+            ),
+        }
+        for row, (pyproject, uv_lock, tripped) in rows.items():
+            with self.subTest(row):
+                git(self.root, "checkout", "-q", "-B", row.replace(" ", "-"), "origin/main")
+                self.write("pyproject.toml", pyproject)
+                self.write("uv.lock", uv_lock)
+                head = self.commit(row)
+                found = [f"CI and the gates: {paths}" for paths in tripped]
+                clone = repo.Clone(str(self.root))
+                queue = judge.Judge(mock.Mock(), clone, mock.Mock()).triggers(
+                    {"head": head, "number": 1}
+                )
+                self.assertEqual(queue, found)
+                level = "\n".join([*found, "level: medium"])
+                self.assertEqual(self.main(head), level if found else review_triggers.NO_TRIGGER)
 
     def test_it_says_when_git_cannot_answer(self) -> None:
         with self.assertRaises(SystemExit) as failed:

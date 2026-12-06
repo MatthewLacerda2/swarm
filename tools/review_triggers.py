@@ -16,11 +16,17 @@ review guarded stays guarded. `*` stops at a `/`, `**` does not.
 
 Beside the paths, two triggers look at more than a file's name:
 
-- **CI and the gates** counts `pyproject.toml` only when something other than
-  a dependency's version changes there ([`gated`]): a new version is not a CI
-  change, a dependency added or removed is one (the test gate installs it, and
-  pytest loads any plugin it brings). Workflows count whatever changes: a new
-  version of an action is new code running in CI;
+- **CI and the gates** counts the two files of dependencies only for what the
+  gates read of them ([`GATED`]). `pyproject.toml` counts when something other
+  than a dependency's version or its removal changes there ([`gated`]): a
+  dependency added is a CI change (the test gate installs it, and pytest loads
+  any plugin it brings), one removed is not (the gates still pass or fail
+  without it), and one moved to another list is an addition there. `uv.lock`
+  counts when a package the project names resolves to a new first version
+  number, 1.x to 2.x ([`lock_gated`]): the lock, not `pyproject.toml`'s
+  ranges, says what CI installs. A breaking change inside a major version is
+  for no check to see. Workflows count whatever changes: a new version of an
+  action is new code running in CI;
 - **refactor** is the `refactor` label (on the pull request or an issue it
   closes), or more than [`REFACTOR_LINES`] lines added.
 
@@ -37,7 +43,7 @@ Run on a branch it names the triggers and the effort the review runs at
     python3.14 -m tools.review_triggers <head>   # any commit, e.g. `FETCH_HEAD`
 
 For paths not written yet (an issue's plan), it answers by path alone, with no
-level, so `pyproject.toml` is a trigger there:
+level, so `pyproject.toml` and `uv.lock` are triggers there:
 
     python3.14 -m tools.review_triggers --paths <path>...
 """
@@ -111,9 +117,9 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     ),
     # The workflows and the protection on `main`, the task runner, the
     # repository tools (a gate of their own), the hooks, the project file that
-    # holds the lint and test settings, and the one Python every gate runs on.
-    # And what Claude Code enforces in a session: the permission rules and the
-    # hooks it runs after an edit.
+    # holds the lint and test settings and the lock of what the gates install,
+    # and the one Python every gate runs on. And what Claude Code enforces in a
+    # session: the permission rules and the hooks it runs after an edit.
     "CI and the gates": (
         ".github/**",
         "Makefile",
@@ -122,6 +128,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         ".claude/settings.json",
         ".claude/hooks/**",
         "pyproject.toml",
+        "uv.lock",
         ".python-version",
     ),
 }
@@ -135,11 +142,13 @@ def matches(patterns: tuple[str, ...], path: str) -> bool:
     return any(PurePosixPath(path).full_match(pattern) for pattern in patterns)
 
 
-# `pyproject.toml` holds the gates' settings beside the lists of dependencies.
-# Only a dependency's version drops out, in every list (`[project]`'s
-# `dependencies`, each extra, each dependency group): a name, an extra, a
-# marker or a URL added, removed or changed counts, since the test gate
-# installs it and pytest loads any plugin it brings. Everything else counts.
+# `pyproject.toml` holds the gates' settings beside the lists of dependencies
+# (`[project]`'s `dependencies`, each extra, each dependency group). A
+# dependency's version drops out of every list, and an entry may leave one:
+# a name, an extra, a marker or a URL that enters a list or changes in it
+# counts, since the test gate installs it and pytest loads any plugin it
+# brings. One that only leaves owes nothing: the gates pass or fail without
+# it. Everything else in the file counts.
 PYPROJECT = "pyproject.toml"
 # A requirement as PEP 508 writes it: a name, its extras, the versions it
 # asks for, then a marker (`; python_version < "3.15"`) or an `@ url`.
@@ -156,35 +165,30 @@ def unversioned(requirement: object) -> object:
     return (name, (extras or "").replace(" ", ""), rest.strip())
 
 
-def unversioned_all(lists: object) -> object:
-    """A table of lists of requirements (the extras, the dependency groups),
-    each without its versions; anything else as it is."""
-    if not isinstance(lists, dict):
-        return lists
-    return {
-        name: [unversioned(r) for r in group] if isinstance(group, list) else group
-        for name, group in lists.items()
-    }
-
-
-def gate_part(pyproject: str) -> dict:
-    """What the gates read of a `pyproject.toml`: all of it, with the versions
-    taken out of every list of dependencies."""
-    data = tomllib.loads(pyproject)
+def taken_lists(data: dict) -> dict[tuple[str, str], list]:
+    """Takes every list of dependencies out of a parsed `pyproject.toml`, each
+    without its versions, by where it stood. A table of extras or groups left
+    empty goes too, so removing the last one leaves nothing behind."""
     project = data.get("project")
-    if isinstance(project, dict):
-        extras = project.get("optional-dependencies")
-        if extras is not None:
-            project["optional-dependencies"] = unversioned_all(extras)
-        if isinstance(project.get("dependencies"), list):
-            project["dependencies"] = [unversioned(r) for r in project["dependencies"]]
-    if "dependency-groups" in data:
-        data["dependency-groups"] = unversioned_all(data["dependency-groups"])
-    return data
+    project = project if isinstance(project, dict) else {}
+    found: dict[tuple[str, str], list] = {}
+    if isinstance(project.get("dependencies"), list):
+        found["project", "dependencies"] = project.pop("dependencies")
+    for owner, key in ((project, "optional-dependencies"), (data, "dependency-groups")):
+        table = owner.get(key)
+        if not isinstance(table, dict):
+            continue
+        for name in [name for name, group in table.items() if isinstance(group, list)]:
+            found[key, name] = table.pop(name)
+        if not table:
+            del owner[key]
+    return {where: [unversioned(r) for r in group] for where, group in found.items()}
 
 
 def gated(before: str | None, after: str | None) -> bool:
-    """Whether a `pyproject.toml` change touches something the gates read.
+    """Whether a `pyproject.toml` change touches something the gates read:
+    anything outside the lists of dependencies, or an entry that is in a list
+    at the head and was not in that list at the merge base.
 
     `before` and `after` are the file at the merge base and at the head, `None`
     where git has no such file. A side that is missing or does not parse counts
@@ -193,14 +197,79 @@ def gated(before: str | None, after: str | None) -> bool:
     if before is None or after is None:
         return True
     try:
-        return gate_part(before) != gate_part(after)
+        old, new = tomllib.loads(before), tomllib.loads(after)
     except tomllib.TOMLDecodeError:
         return True
+    was, now = taken_lists(old), taken_lists(new)
+    entered = any(r not in was.get(where, []) for where, group in now.items() for r in group)
+    return entered or old != new
+
+
+# `uv.lock` holds what `uv run --locked` installs, so it, not a range in
+# `pyproject.toml` (`>=1` lets the lock go to 2.0 with the file unchanged),
+# says which version of a package the gates run. A package counts once it
+# resolves to a first version number its merge base did not resolve: 1.x to
+# 2.x, and 0.x to 1.x, but not 0.17 to 0.18 (`ruff`, `ty`: CI's `lint` job is
+# what sees a change in how they judge). Only the packages the project names
+# (its dependencies, its extras, its groups) count: nothing here calls the
+# others directly. A lock that names no project counts every package.
+LOCK = "uv.lock"
+# A version's first number, with its epoch (`1!2.0` is past any `2.x`).
+FIRST_NUMBER = re.compile(r"(\d+!)?\d+")
+
+
+def named(project: dict) -> set[str]:
+    """The packages a project's entry in `uv.lock` names: what it depends on,
+    in any extra or group, resolved or as asked for."""
+    metadata = project.get("metadata", {})
+    lists = [
+        project.get("dependencies", []),
+        *project.get("optional-dependencies", {}).values(),
+        *project.get("dev-dependencies", {}).values(),
+        metadata.get("requires-dist", []),
+        *metadata.get("requires-dev", {}).values(),
+    ]
+    return {entry["name"] for group in lists for entry in group if "name" in entry}
+
+
+def first_numbers(lock: str) -> tuple[dict[str, set[str]], set[str]]:
+    """The first numbers each package of a `uv.lock` resolves to (a lock whose
+    resolution forks by markers can hold several), and the packages its
+    projects (the entries built from a folder here) name."""
+    packages = tomllib.loads(lock).get("package", [])
+    numbers: dict[str, set[str]] = {}
+    for package in packages:
+        version = str(package.get("version"))
+        first = FIRST_NUMBER.match(version)
+        numbers.setdefault(package["name"], set()).add(first.group() if first else version)
+    projects = [p for p in packages if {"editable", "virtual"} & p.get("source", {}).keys()]
+    names = set().union(*(named(p) for p in projects)) if projects else set(numbers)
+    return numbers, names - {p["name"] for p in projects}
+
+
+def lock_gated(before: str | None, after: str | None) -> bool:
+    """Whether a `uv.lock` change takes a package the project names to a first
+    version number the merge base did not resolve it to. A package removed
+    owes nothing; one new to the lock is an addition, which counts.
+
+    `before` and `after` as for [`gated`]: a side that is missing, does not
+    parse, or is not shaped like uv's lock counts as a change.
+    """
+    if before is None or after is None:
+        return True
+    try:
+        (was, _), (now, names) = first_numbers(before), first_numbers(after)
+    except tomllib.TOMLDecodeError, AttributeError, KeyError, TypeError:
+        return True
+    return any(not now.get(name, set()) <= was.get(name, set()) for name in names)
 
 
 # The files on a trigger's list whose change counts only when their gate part
 # moves, each with the judge that reads both sides.
-GATED: dict[str, Callable[[str | None, str | None], bool]] = {PYPROJECT: gated}
+GATED: dict[str, Callable[[str | None, str | None], bool]] = {
+    PYPROJECT: gated,
+    LOCK: lock_gated,
+}
 
 
 def ungated(paths: list[str], sides: Callable[[str], tuple[str | None, str | None]]) -> list[str]:
