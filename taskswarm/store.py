@@ -3,10 +3,11 @@
 The lead declares collections and their fields in the plan. Every write goes through
 the same gates (schema.py), so nothing lands in the store "make it up as we go". A
 gate refuses the record and says why. A record with the key of a stored one is kept
-when it gives the same values from another source: a confirmation, stored as a record
-of its own (observations.py). Given again by the same source, it is already there.
-With other values it is a conflict, which is a signal: the stored one is kept, and
-the new one is written to signals.jsonl for the lead and the reviewers.
+when it gives the same value (its collection's `value` fields) from another source: a
+confirmation, stored as a record of its own (observations.py). Given again by the same
+source, it is already there, and the writer is told which of its own fields, if any,
+were not kept. With another value it is a conflict, which is a signal: the stored one
+is kept, and the new one is written to signals.jsonl for the lead and the reviewers.
 
 A stored record can be corrected or removed (`change`, in corrections.py), by whoever
 the caller says may. A record of a derived collection names what it was computed from,
@@ -50,6 +51,9 @@ class WriteResult:
     examples: list[str] = field(default_factory=list)
     # of the duplicates, derived ones: the `_id` of the stored record that holds the key
     kept: list[int] = field(default_factory=list)
+    # of the duplicates, those whose own fields (outside the key and the value) differ from the
+    # stored record's: (`_id` of the stored record, the fields), which were not kept
+    unkept: list[tuple[int, list[str]]] = field(default_factory=list)
     flagged: list = field(default_factory=list)  # (`_id`, flags) of the accepted that look personal
     # of the records read again later and not stored by this write: (`_id`, what looks personal in the
     # `copy_at` the later reading brought, the record), told by the handler to whoever can act on it
@@ -68,7 +72,7 @@ class WriteResult:
         ]
         if self.confirmed:
             lines.append(
-                f"{self.confirmed} of the accepted confirm a stored record: the same key and values, read at "
+                f"{self.confirmed} of the accepted confirm a stored record: the same key and value, read at "
                 "another source. Each is kept as a record of its own, so the value shows every source behind it."
             )
         if self.kept:
@@ -81,19 +85,29 @@ class WriteResult:
             )
             lines.append(
                 f"{len(self.kept)} of those already there are derived: stored {held} the same key with the same "
-                "values, and a derived key is one record, so the stored one keeps its own `inputs`, "
+                "value, and a derived key is one record, so the stored one keeps its own `inputs`, "
                 "`method` and `assumptions` and nothing of the new one was kept. To give the stored one other "
                 "inputs, use `store_update`."
             )
         if self.duplicates > len(self.kept):
             lines.append(
-                "Already there: the same key and values from the same source. One source read twice is one "
+                "Already there: the same key and value from the same source. One source read twice is one "
                 "record, which keeps the later `retrieved` and the copy read then (a change, logged in "
                 "/task/store/changes.jsonl)."
             )
+        if self.unkept:
+            shown = "; ".join(
+                f"record {i}: {', '.join(f'`{f}`' for f in fields)}"
+                for i, fields in self.unkept[:20]
+            ) + (" and more" if len(self.unkept) > 20 else "")
+            lines.append(
+                f"{len(self.unkept)} of those already there differ from the stored record of their source in "
+                f"fields outside the key and the value ({shown}). Those fields were not kept: the stored "
+                "record has its own. If yours are right, correct the stored record with `store_update`."
+            )
         if self.conflicts:
             lines.append(
-                "A conflict is a record with the same key as a stored one and different values. The stored "
+                "A conflict is a record with the same key as a stored one and a different value. The stored "
                 "one was kept, and the new one was written to /task/store/signals.jsonl instead. If the stored one is the "
                 "wrong one, correct it with `store_update`; otherwise say so in your report."
             )
@@ -191,7 +205,8 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
         for rec in self._records(name):
             self._index(name, rec)
             if (k := key(self.schema[name], rec)) is not None:
-                self.keys[name].setdefault(k, Group(digest(self.schema[name], rec))).add(rec)
+                spec = self.schema[name]
+                self.keys[name].setdefault(k, Group(digest(spec, rec))).add(spec, rec)
 
     # --- writes ----------------------------------------------------------------------
 
@@ -264,6 +279,8 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                                     continue
                                 reading |= {"_copy": copy.name, "copy_at": rec["copy_at"]}
                         res.duplicates += 1
+                        if differ := group.differs(spec, rec):
+                            res.unkept.append((sid, differ))
                         if spec.get("derived"):
                             res.kept.append(sid)
                         if reading:
@@ -285,7 +302,7 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                             group = self.keys[collection][k] = Group(digest(spec, rec))
                         else:
                             res.confirmed += 1
-                        group.add(stamped)
+                        group.add(spec, stamped)
                     self.counts[collection] += 1
                     res.accepted += 1
             if (

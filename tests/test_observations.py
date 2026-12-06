@@ -85,7 +85,7 @@ def test_a_correction_keeps_the_records_of_a_key_in_agreement(tmp_path):
 
     res = update("the news got it wrong", ids=[2], new_values={"employees": 13})
     assert res.changed == 0 and res.problems == [
-        "record 2: record 1 (task `t1`) has the key acme with other values. The records of one key "
+        "record 2: record 1 (task `t1`) has the key acme with another value. The records of one key "
         "are one value read at different sources, so they must agree: change them together, or "
         "delete the wrong one"
     ]
@@ -186,7 +186,7 @@ def test_a_refusal_names_who_holds_the_other_records_and_what_to_do(tmp_path):
         ids=[1],
         new_values={"employees": 3},
     )
-    assert "record 1: record 2 (task `t2`) has the key acme with other values" in res.problems[0]
+    assert "record 1: record 2 (task `t2`) has the key acme with another value" in res.problems[0]
     assert "changed by that task, by the owner of that task, or by `lead`" in res.problems[1]
     regions = {
         "regions": {
@@ -206,7 +206,7 @@ def test_a_refusal_names_who_holds_the_other_records_and_what_to_do(tmp_path):
         "regions", "lead", lambda r: True, "same region", ids=[2], new_values={"region": "north"}
     )
     assert res.problems == [
-        "record 2: record 1 (task `lead`) has the key north with the same values. Without a source, "
+        "record 2: record 1 (task `lead`) has the key north with the same value. Without a source, "
         "a key is one record: delete one of them"
     ]
 
@@ -256,6 +256,34 @@ def test_two_sources_agree_on_the_value_fields_alone(tmp_path):
         Store(tmp_path / "store").write("prices", [plan_price(C, 25, "x")], "t3", "t3").confirmed
         == 1
     )
+
+
+def test_the_same_source_with_another_note_is_told_its_note_was_not_kept(tmp_path):
+    """A source read again with the same value is the record already stored: a field of its
+    own that differs is not taken silently, nor overwritten; the writer is told which and
+    how to correct it, and a field that agrees says nothing."""
+    store = Store(tmp_path / "store")
+    store.merge(prices())
+    store.write("prices", [plan_price(A, 25, "first wording")], "t1", "t1")
+    res = store.write("prices", [plan_price(A + "/", 25, "corrected wording")], "t2", "t2")
+    assert (res.accepted, res.duplicates, res.conflicts) == (0, 1, 0)
+    assert res.unkept == [(1, ["note"])]
+    text = res.text("prices")
+    assert (
+        "differ from the stored record of their source in fields outside the key and the value"
+        in text
+    )
+    assert "(record 1: `note`)" in text and "`store_update`" in text
+    [one] = [json.loads(x) for x in (store.root / "prices.jsonl").read_text().splitlines()]
+    assert one["note"] == "first wording"
+    # the same wording, spaced or cased otherwise, is the same note; a reopened store knows it
+    again = Store(tmp_path / "store")
+    res = again.write("prices", [plan_price(A, 25, " First  wording")], "t2", "t2")
+    assert (res.duplicates, res.unkept) == (1, [])
+    assert again.write("prices", [plan_price(A, 25)], "t2", "t2").unkept == [(1, ["note"])]
+    # once corrected, the store compares with the correction
+    again.change("prices", "lead", lambda r: True, "reworded", ids=[1], new_values={"note": "new"})
+    assert again.write("prices", [plan_price(A, 25, "new")], "t2", "t2").unkept == []
 
 
 def test_without_value_every_field_is_compared(tmp_path):

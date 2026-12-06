@@ -95,16 +95,30 @@ def source(rec: dict) -> object:
     return norm(value)
 
 
+def own_fields(spec: dict) -> list[str]:
+    """The declared fields that are each record's own: neither the key nor the value."""
+    shared = set(spec.get("key") or []) | set(value_fields(spec))
+    return [f for f in spec["fields"] if f not in shared]
+
+
 @dataclass
 class Group:
     """The stored records of one key: the digest they share, and for each source the
-    `_id` and `retrieved` of the record read there."""
+    `_id` and `retrieved` of the record read there, and its own fields (`own_fields`)."""
 
     digest: str
     sources: dict[object, tuple[int, str | None]] = field(default_factory=dict)
+    own: dict[object, dict[str, object]] = field(default_factory=dict)
 
-    def add(self, rec: dict) -> None:
-        self.sources.setdefault(source(rec), (rec["_id"], rec.get("retrieved")))
+    def add(self, spec: dict, rec: dict) -> None:
+        if (src := source(rec)) not in self.sources:
+            self.sources[src] = (rec["_id"], rec.get("retrieved"))
+            self.own[src] = {f: norm(rec.get(f)) for f in own_fields(spec)}
+
+    def differs(self, spec: dict, rec: dict) -> list[str]:
+        """The own fields in which `rec` differs from the stored record of its source."""
+        stored = self.own.get(source(rec), {})
+        return [f for f in own_fields(spec) if norm(rec.get(f)) != stored.get(f)]
 
 
 def disagreements(spec: dict, records: Iterable[dict], changed: set[int]) -> list[str]:
@@ -127,13 +141,13 @@ def disagreements(spec: dict, records: Iterable[dict], changed: set[int]) -> lis
                 if any(o.get("_task") != rec.get("_task") for o in differ):
                     others_tasks = True
                 out.append(
-                    f"record {rec['_id']}: {_have(differ)} {held} with other values. The records of one key "
+                    f"record {rec['_id']}: {_have(differ)} {held} with another value. The records of one key "
                     "are one value read at different sources, so they must agree: change them together, or "
                     "delete the wrong one"
                 )
             elif same and source(rec) is None:
                 out.append(
-                    f"record {rec['_id']}: {_have(same)} {held} with the same values. Without a source, a key "
+                    f"record {rec['_id']}: {_have(same)} {held} with the same value. Without a source, a key "
                     "is one record: delete one of them"
                 )
             elif same:
