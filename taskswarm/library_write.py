@@ -144,10 +144,13 @@ def _write(path: Path, text: str, new: bool = False) -> None:
 def write(
     root: Path, never_resume: tuple[str, ...] = (), out: Callable[[str], None] = print
 ) -> list[str]:
-    """Write every list that is out of date, once every card passes; what is still wrong."""
+    """Write every list that is out of date, once the rest of the check passes; what is
+    still wrong."""
     tables, problems = library.survey(root)
     if problems:
-        return problems + ["Nothing was written: the lists are written once every card passes."]
+        return problems + [
+            "Nothing was written: the lists are written once the rest of the check passes."
+        ]
     wanted, problems = library.lists(root, tables)
     changing = [path for path, (now, text) in wanted.items() if now != text]
     if refused := held(root, changing, never_resume):

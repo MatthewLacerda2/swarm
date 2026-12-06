@@ -265,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from . import library
 
-    p = sub.add_parser("library", help="a data library: a folder of earlier work for --data")
+    p = sub.add_parser("library", help="a data library: a folder of data for --data")
     actions = p.add_subparsers(dest="action", required=True)
     p = actions.add_parser(
         "check",
@@ -278,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         "--write",
         action="store_true",
         help="also write the lists of tables (README.md, data/<source>/README.md), "
-        "once every card passes",
+        "once the rest of the check passes",
     )
     p.add_argument(
         "--never-resume",
