@@ -14,9 +14,9 @@ the code is shaped as it is does not get to pick a side.
 Every fetch of `main` also asks whether `main` has changed **the queue's own
 code** since the commit this process loaded it from ([`Code`]): when it has, the
 run stops rather than judge with the old rules, the queue's own merges
-included. It never pulls for itself: moving a checkout somebody may be standing
-in is not the queue's to do, and a pull would not reload what is already
-imported.
+included ([`OldCode`]). A pull would not reload what is already imported, so a
+watch brings itself up to date by starting again (`update.py`), and only from a
+checkout it can move without moving anybody's work.
 """
 
 from __future__ import annotations
@@ -40,7 +40,11 @@ CODE_ROOT = Path(__file__).resolve().parents[2]
 
 class OldCode(talk.MachineDown):
     """`main` changed the queue's own code since this process loaded it: running
-    again only helps once the checkout holds `main`'s."""
+    again only helps once the checkout holds `main`'s. `changed` names the files."""
+
+    def __init__(self, message: str, changed: list[str]) -> None:
+        super().__init__(message)
+        self.changed = changed
 
 
 @dataclass(frozen=True)
@@ -123,9 +127,8 @@ class Clone:
             names = ", ".join(f"`{path}`" for path in changed)
             raise OldCode(
                 f"`{BASE}` changed the queue's own code since {loaded[:7]}, which this run "
-                f"was loaded from ({names}): it would judge with the old. Bring {CODE_ROOT} "
-                f"up to `{UPSTREAM}`: `git pull` on `{BASE}`; on another branch, rebase it "
-                f"onto `{UPSTREAM}` (or run the queue from an up-to-date `{BASE}` checkout)."
+                f"was loaded from ({names}): it would judge with the old.",
+                changed,
             )
 
     def changed(self, head: str) -> list[str]:

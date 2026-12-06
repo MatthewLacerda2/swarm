@@ -240,6 +240,13 @@ class Queue:
 
     # -- the loops -----------------------------------------------------------
 
+    def deadline(self) -> float:
+        """When the run ends (`time.monotonic`): `--for` from now, or the end a
+        watch started again from new code carried over (`update.py`)."""
+        if self.opts.until is not None:
+            return self.opts.until
+        return time.monotonic() + self.opts.watch_for * 60
+
     def queued(self) -> list[dict]:
         """Every open pull request into `main` labelled for the queue, read whole."""
         listed = self.hub.open_pulls(repo.BASE)
@@ -247,8 +254,9 @@ class Queue:
 
     def watch(self) -> None:
         """Take the labelled pull requests as they come, until `--for` runs out."""
-        stop = time.monotonic() + self.opts.watch_for * 60
-        talk.say(f"watching `{self.opts.label}` pull requests for {self.opts.watch_for:g} min.")
+        stop = self.deadline()
+        left = round(max(stop - time.monotonic(), 0) / 60, 1)
+        talk.say(f"watching `{self.opts.label}` pull requests for {left:g} min.")
         while True:
             pulls = self.queued()
             listed = {p["number"] for p in pulls}
@@ -267,7 +275,7 @@ class Queue:
 
     def named(self, numbers: list[int]) -> None:
         """The pull requests named, label or not, until each merged or was handed back."""
-        stop = time.monotonic() + self.opts.watch_for * 60
+        stop = self.deadline()
         left = list(dict.fromkeys(numbers))
         while left:
             pulls = []

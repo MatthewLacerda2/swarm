@@ -9,7 +9,9 @@ merge is still pinned to the head it judged and the rebase is pushed with a
 lease, so a race is refused rather than overwritten; run one queue per
 repository all the same. The kernel drops it however the
 process dies, so a crash leaves nothing stale. The holder writes its pid and
-start time, so a second run refuses naming both.
+start time, so a second run refuses naming both. A watch that starts itself
+again from new code (`update.py`) keeps the file open across it and adopts it
+([`adopt`]): the lock is never free in between.
 
 **The memory** ([`STATE`], beside it). A watch ends after `--for` minutes and
 is restarted with its `resume:` line, so what it knows must outlive it:
@@ -65,6 +67,26 @@ def acquire(path: Path) -> IO[str]:
     handle.truncate()
     handle.write(f"{os.getpid()} {datetime.now(UTC).isoformat(timespec='seconds')}\n")
     handle.flush()
+    return handle
+
+
+def adopt(fd: int, path: Path) -> IO[str]:
+    """The lock a watch started again in the same process (`update.restart`)
+    left open as `fd`: the same open file, so still locked, and never free in
+    between. A descriptor that is not that file is not adopted: the lock is then
+    taken as at any start ([`acquire`])."""
+    try:
+        inherited, lock = os.fstat(fd), os.stat(path)
+    except OSError:
+        return acquire(path)
+    if (inherited.st_dev, inherited.st_ino) != (lock.st_dev, lock.st_ino):
+        return acquire(path)
+    handle = os.fdopen(fd, "a+", encoding="utf-8")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # its own lock again: a no-op
+    except BlockingIOError:
+        handle.close()  # the file, but not the lock this process held: another queue's
+        return acquire(path)
     return handle
 
 

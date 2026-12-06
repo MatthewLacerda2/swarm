@@ -58,7 +58,10 @@ What it guarantees, and where each guarantee lives:
 - **It judges with `main`'s version of its own code, never an older one**: each fetch of `main`
   stops the run when `main` changed a file of the queue's own code (every
   `tools/` module it imported) since the commit it was loaded from, its own
-  merges included; it never pulls for itself (`repo.py`).
+  merges included (`repo.py`). A watch from a clean `main` checkout then
+  fast-forwards it and starts again from the new code, its lock and its end
+  carried over; it moves no other checkout, and any other run stops with the
+  command that brings it up to date (`update.py`).
 
 It never rebases a branch that merges cleanly: the stack is interpreted and
 the ruleset does not require an up-to-date branch, so a clean branch merges as
