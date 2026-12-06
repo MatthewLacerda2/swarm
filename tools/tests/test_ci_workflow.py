@@ -255,6 +255,9 @@ class _Null:
     def __bool__(self) -> bool:
         return False
 
+    def __str__(self) -> str:
+        return ""
+
 
 class _Context:
     def __init__(self, values: dict) -> None:
@@ -270,7 +273,9 @@ def group(text: str, github: dict) -> str:
 
     The expressions are read as Python: `&&`, `||` and `!` return what
     GitHub's do (an operand, an operand, a bool), and a missing property is
-    falsy and equal to nothing, as GitHub's `null` is."""
+    falsy and equal to nothing, as GitHub's `null` is. Each value is then
+    written into the group as GitHub writes it: `null` as `''`, a bool as
+    `true` or `false`."""
     line = re.search(r"^concurrency:\n  group: (.+)$", text, flags=re.MULTILINE)
     assert line is not None, "ci.yml has no top-level `concurrency: group:`"
 
@@ -278,7 +283,8 @@ def group(text: str, github: dict) -> str:
         python = match.group(1).replace("&&", " and ").replace("||", " or ")
         python = re.sub(r"!(?!=)", " not ", python)
         names = {"github": _Context(github), "format": lambda f, *args: f.format(*args)}
-        return str(eval(python, {"__builtins__": {}}, names))
+        value = eval(python, {"__builtins__": {}}, names)
+        return str(value).lower() if isinstance(value, bool) else str(value)
 
     return re.sub(r"\$\{\{(.+?)\}\}", evaluate, line.group(1))
 
@@ -331,6 +337,13 @@ class ReadyAfterAPushStillGetsARun(unittest.TestCase):
         draft = {**context, "event": {"pull_request": {"draft": True}}}
         self.assertEqual(group(before, draft), group(before, context))
         self.assertEqual(group(self.text, context), "CI-refs/pull/7/merge")
+
+    def test_null_and_bools_are_written_as_github_writes_them(self) -> None:
+        # A group ending on a missing property is one group, `CI-`, for every run.
+        line = (
+            "concurrency:\n  group: ${{ github.workflow }}-${{ github.nothing }}-${{ !github.x }}\n"
+        )
+        self.assertEqual(group(line, {"workflow": "CI"}), "CI--true")
 
 
 if __name__ == "__main__":
