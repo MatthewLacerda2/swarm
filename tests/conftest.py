@@ -16,6 +16,10 @@ _ids = itertools.count()
 PRICES = config.MODELS["claude-haiku-5-5"]
 
 
+# A step whose reply reaches the token limit while thinking, with nothing done.
+CUT = "<cut at max_tokens>"
+
+
 def call(name: str, **inp) -> dict:
     return {"type": "tool_use", "id": f"toolu_{next(_ids):06d}", "name": name, "input": inp}
 
@@ -38,7 +42,9 @@ class FakeLLM:
     """scripts: agent -> a list of steps, or a function(messages) -> step.
 
     A step is a list of content blocks (tool calls) or a string (the agent ends its
-    turn saying it), or an exception, raised as the call's failure (`broken`). An agent
+    turn saying it), or an exception, raised as the call's failure (`broken`), or `CUT`
+    (a reply that reached `max_tokens` while thinking). `max_tokens` keeps the limit each
+    agent's last call was given. An agent
     past the end of its list ends its turn. A reviewer without a script passes the work.
     `prompt` sets the size of the prompt a call reports, per agent; `compact_prompt`
     that of a compaction; `compact_fails` holds exceptions the next compactions raise.
@@ -53,6 +59,7 @@ class FakeLLM:
         self.big: set[str] = set()
         self.models: dict[str, str | None] = {}
         self.settings: dict[str, tuple] = {}
+        self.max_tokens: dict[str, int] = {}
         self.bad: list[str] = []  # malformed script steps, failed on by make_run
         self.prompt: dict[str, int] = {}
         self.compact_prompt = 91_000
@@ -71,6 +78,7 @@ class FakeLLM:
         self.calls.append(agent)
         self.models[agent] = model
         self.settings[agent] = (effort, long_cache)
+        self.max_tokens[agent] = max_tokens
         self.seen.setdefault(agent, []).append(texts_of(messages[-1]))
         script = self.scripts.get(agent)
         if script is None and ".review" in agent:
@@ -98,7 +106,9 @@ class FakeLLM:
             "output_tokens": self.output_tokens,
         }
         thinking = {"type": "thinking", "thinking": f"{agent} thinks", "signature": "sig"}
-        if isinstance(step, list):
+        if step == CUT:
+            content, stop = [thinking], "max_tokens"
+        elif isinstance(step, list):
             content, stop = [thinking, *step], "tool_use"
         elif isinstance(step, str):
             content, stop = [thinking, {"type": "text", "text": step}], "end_turn"

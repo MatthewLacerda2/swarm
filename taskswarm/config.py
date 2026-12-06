@@ -140,8 +140,13 @@ class RunConfig:
     worker_model: str = "claude-haiku-5-5"
     plan_effort: str = "high"
     effort: str = "high"  # the lead's, the workers' and the reviewers'
-    planner_budget: float = 0.60
-    plan_max_calls: int = 6
+    # The planner's own limits. Its money is what stops it; the calls only catch a loop. A run given a
+    # planner that ends without an accepted plan stops there (orchestrator._planner_job). Its replies
+    # are longer than the team's: the whole plan is one `plan` call, written after its thinking
+    # (fleet-3: one reply thought for 12,000 tokens and was cut, the next wrote the plan in 6,556).
+    planner_budget: float = 0.80
+    plan_max_calls: int = 20
+    plan_max_tokens: int = 24_000
     # Budgets (US$). At run_budget the wind-down starts: no new task starts and the lead
     # is asked to deliver. At run_budget x hard_stop_ratio the run stops.
     run_budget: float = 2.0
@@ -196,6 +201,8 @@ class RunConfig:
             data.setdefault("worker_model", data["model"])
             data.setdefault("lead_model", data["model"])
         data.setdefault("max_searches", 0)  # a run from before searches had a limit keeps none
+        # a run from before the planner had replies of its own keeps the team's
+        data.setdefault("plan_max_tokens", data.get("max_tokens", cls.max_tokens))
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -203,7 +210,7 @@ class RunConfig:
         """A planner is set, is not the lead's own model, and one of its calls at worst fits the budget."""
         if not self.plan_model or self.plan_model == self.lead_model:
             return False
-        worst = worst_call(self.plan_model, self.max_tokens)
+        worst = worst_call(self.plan_model, self.plan_max_tokens)
         return worst <= self.run_budget / 3 and worst <= self.planner_budget
 
     def task_models(self, owner_model: str | None = None) -> list[str]:

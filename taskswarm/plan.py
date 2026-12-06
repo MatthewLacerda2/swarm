@@ -30,6 +30,7 @@ from . import config
 from .db import OPEN
 from .progress import overview
 from .run import Run
+from .tools import TOOLS
 
 log = logging.getLogger("taskswarm")
 
@@ -42,6 +43,51 @@ MIN_CHECKPOINT = 20
 STARTED = ("running", "reviewing", "partial", "held", "done", "failed")
 
 
+# The names of `plan`'s parameters, a task's included: what a text that swallowed the next
+# parameter of a badly written call says it was meant to set.
+_PLAN = next(t for t in TOOLS if t["name"] == "plan")["input_schema"]["properties"]
+PARAMETERS = set(_PLAN) | set(_PLAN["tasks"]["items"]["properties"])
+_SWALLOWED = re.compile(r'<parameter name="([a-z_]+)"')
+
+
+def _markup(inp: dict) -> list[str]:
+    """Every text of a `plan` call that opens one of `plan`'s parameters inside it. A model sometimes
+    writes a call so that one parameter's text swallows the ones after it, which then never arrive
+    (fleet-3: a `done_when` of 4,548 characters held `</done_when>` and `<parameter name="collections">`).
+    The opening is the marker, not the closing tag: a title or a description may name a tag of the
+    same name in prose ("the page's <title>...</title>"). One check for every text of the call: the
+    goal, `done_when`, a task's fields, a collection's."""
+    problems: list[str] = []
+
+    def walk(value: object, key: str, path: list[str]) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, str(k), [*path, str(k)])
+        elif isinstance(value, list):
+            for i, v in enumerate(value):
+                tid = v.get("id") if isinstance(v, dict) else None
+                item = f"[{i}]"
+                if path == ["tasks"]:
+                    item = f"task `{tid}`" if isinstance(tid, str) else f"tasks[{i}]"
+                walk(v, key, [*path, item])
+        elif isinstance(value, str):
+            swallowed = list(dict.fromkeys(n for n in _SWALLOWED.findall(value) if n in PARAMETERS))
+            if not swallowed:
+                return
+            task = path[1] if path[0] == "tasks" and len(path) > 2 else ""
+            name = "".join(p if p.startswith("[") else f".{p}" for p in path[2 if task else 0 :])
+            where = f"{task}: `{name[1:]}`" if task else f"`{name[1:]}`"
+            names = ", ".join(f"`{n}`" for n in swallowed)
+            were = "was" if len(swallowed) == 1 else "were"
+            problems.append(
+                f"{where} carries the markup of a tool call: {names} {were} written inside its text and "
+                f"did not arrive. Send each parameter as its own, with only its own text in `{key}`."
+            )
+
+    walk(inp, "", [])
+    return problems
+
+
 def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
@@ -50,8 +96,10 @@ def depth(task_id: str) -> int:
     return task_id.count(".") + 1
 
 
-def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
+def apply(run: Run, inp: dict, owner: str | None = None, planner: str = "") -> tuple[bool, str]:
     """Apply a `plan` call. `owner` is None for the lead, or the id of the task a worker is splitting.
+    `planner` is the model of the planner whose plan this is: its acceptance (`planned_by`) is
+    written with the plan, so a run killed right after still knows the planner is done.
 
     Returns (ok, message for the caller).
     """
@@ -61,7 +109,7 @@ def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
             "Nothing was changed: the run's budget is used up, so no new task can start. Hand in what "
             "exists and say what is missing."
         )
-    problems: list[str] = []
+    problems: list[str] = _markup(inp)
     prefix = f"{owner}." if owner else ""
 
     def full(name: str) -> str:
@@ -271,6 +319,8 @@ def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
         if not owner:
             db.set_meta("goal", goal)
             db.set_meta("done_when", done_when)
+        if planner:
+            db.set_meta("planned_by", planner)
         for tid in cancel + cascade:
             db.update_task(tid, status="cancelled")
         for tid in touched:

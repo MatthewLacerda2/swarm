@@ -1,7 +1,7 @@
-"""What an agent is told about its assignment: the first message of the planner, the
-lead, a worker, a task's reviewer and the final reviewer; what a reviewer is sent when
-the work is handed in again; and the result of a checkpoint, sent to its owner to rule on.
-What every agent shares (the system prompt) is in prompts.py.
+"""What an agent is told about its assignment: the first message of the lead, a worker, a
+task's reviewer and the final reviewer; what a reviewer is sent when the work is handed in
+again; and the result of a checkpoint, sent to its owner to rule on. The planner's is in
+planner.py; what every agent shares (the system prompt) is in prompts.py.
 """
 
 from __future__ import annotations
@@ -24,10 +24,6 @@ from .prompts import (
     identity,
 )
 from .run import Run
-
-
-def planner_first(task: str) -> str:
-    return f"{identity('planner', 'planner')}\n\n# The task\n\n{task}"
 
 
 def lead_first(run: Run, planned: bool) -> str:

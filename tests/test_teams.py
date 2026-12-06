@@ -7,6 +7,7 @@ import asyncio
 import pytest
 from conftest import (
     COLLECTIONS,
+    CUT,
     GOAL,
     FakeLLM,
     bash,
@@ -18,7 +19,7 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, orchestrator, plan, progress
+from taskswarm import config, orchestrator, plan, planner, progress, status
 from taskswarm import run as runmod
 from taskswarm.db import DB
 
@@ -287,17 +288,213 @@ async def test_a_stronger_model_drafts_the_plan(make_run):
     assert orchestrator.summary(run)["tasks"] == {"a": "done", "b": "done"}
 
 
-async def test_lead_plans_when_the_planner_gives_nothing(make_run):
+def planned(**over) -> list[dict]:
+    """A planner's `plan` call: two tasks, the second's brief as fleet-3's was unless given."""
+    return [call("plan", **(GOAL | {"tasks": [task("a"), task("b", ["a"], **over)]}))]
+
+
+SHORT = {"brief": "Same as a for hubs with posicao 6-10."}  # refused: too short to stand alone
+
+
+async def test_the_planner_fixes_a_refused_plan_and_is_told_its_limits(make_run):
+    # fleet-3's shape: a look at the data, a reply cut while thinking, a plan the gates refuse
     run, fake = make_run(
         {
-            "planner": ["Let me think.", "Still thinking.", "Hm."],
-            "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+            "planner": [[bash("ls /task")], CUT, planned(**SHORT), planned()],
+            "lead": lead_script(None),
             "a": worker(),
+            "b": worker(),
         },
         plan_model=OPUS,
     )
     assert await orchestrator.execute(run) == "done"
-    assert "planner drafted" not in fake.seen["lead"][0]
+    first, seen = fake.seen["planner"][0], "\n".join(fake.seen["planner"])
+    assert "You have 20 model calls and US$ 0.80 to set the plan" in first
+    assert "at most 24,000 tokens, your thinking included (the team's are 12,000" in first
+    assert "US$" not in first.split("to set the plan")[1] and "the run stops there" in first
+    assert fake.max_tokens["planner"] == 24_000 and fake.max_tokens["lead"] == 12_000
+    assert "Your reply hit the 24,000-token limit before you did anything" in seen
+    assert "task `b`: the brief is too short" in seen
+    assert "The planner drafted this plan" in fake.seen["lead"][0]
+    assert run.db.task("b")["brief"] == task("b")["brief"]
+
+
+def test_a_planner_on_the_teams_limit_is_not_told_a_difference(make_run):
+    run, _ = make_run({}, plan_model=OPUS, plan_max_tokens=12_000)
+    first = planner.planner_first(run)
+    assert "at most 12,000 tokens, your thinking included. A `plan` call" in first
+    assert "the team's are" not in first
+
+
+async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run):
+    scripts = {
+        "planner": [[bash("ls /task")], CUT, planned(**SHORT), planned()],
+        "lead": lead_script(None),
+        "a": worker(),
+        "b": worker(),
+    }
+    run, fake = make_run(scripts, plan_model=OPUS, plan_max_calls=3)
+    assert await orchestrator.execute(run) == "failed"
+    # no lead, no task, nothing handed to anyone: the run says why and keeps its folder
+    assert run.db.find_agent("lead") is None and "lead" not in fake.calls
+    assert run.db.tasks() == [] and run.db.get_meta("goal") is None
+    reason = run.db.get_meta("status_reason")
+    assert "the planner ended without a plan the gates accepted" in reason
+    assert "it used all its calls (plan_max_calls)" in reason and "task-swarm resume t" in reason
+    readme = (run.cfg.run_dir / "README.md").read_text()
+    no_plan = "the planner claude-opus-5-5, no plan accepted from it"
+    assert reason in readme and f"{no_plan}, lead" in readme
+    shown = status.render("t")
+    assert "The planner claude-opus-5-5, no plan accepted from it: 3 calls" in shown
+    assert "drafted" not in readme + shown
+    spent = run.db.agent("planner")["spent"]
+    run.db.conn.close()
+
+    # `resume` gives the planner another turn: its calls counted anew, its money not, and it
+    # is told its limits as they are now (here a shorter reply), not as its first message said
+    cfg = config.RunConfig.from_dict(run.cfg.to_dict() | {"plan_max_tokens": 16_000})
+    db = DB(cfg.run_dir / "run.db")
+    db.set_meta("config", cfg.to_dict())  # as `resume --set` stores it
+    db.conn.close()
+    fake2 = FakeLLM(scripts)
+    run2 = runmod.open_run(cfg, fake2)
+    assert await orchestrator.execute(run2) == "done"
+    told = fake2.seen["planner"][0]
+    assert fake2.calls.count("planner") == 1 and "The run was stopped and has resumed" in told
+    assert "at most 16,000 tokens, your thinking included (the team's are 12,000" in told
+    assert f"You have 3 model calls and US$ 0.80 in all, of which US$ {spent:.2f} is spent" in told
+    assert fake2.max_tokens["planner"] == 16_000
+    assert run2.db.get_meta("status_reason") == ""
+    assert "The planner drafted this plan" in fake2.seen["lead"][0]
+    assert orchestrator.summary(run2)["tasks"] == {"a": "done", "b": "done"}
+    assert "Plan drafted by the planner claude-opus-5-5: 4 calls" in status.render("t")
+    readme = (run2.cfg.run_dir / "README.md").read_text()
+    assert "plan drafted by the planner claude-opus-5-5, lead" in readme
+    run2.db.conn.close()
+
+
+async def test_a_resumed_planner_that_no_longer_fits_stops_the_run(make_run):
+    scripts = {
+        "planner": [CUT, planned()],
+        "lead": lead_script(GOAL | {"tasks": [task("x")]}),
+        "a": worker(),
+        "b": worker(),
+    }
+    run, _ = make_run(scripts, plan_model=OPUS, plan_max_calls=1)
+    assert await orchestrator.execute(run) == "failed"
+    run.db.conn.close()
+
+    # resumed with longer replies, one Opus call no longer fits planner_budget: the lead never plans alone
+    for change in ({"plan_max_tokens": 32_000}, {"run_budget": 1.9}):
+        cfg = config.RunConfig.from_dict(run.cfg.to_dict() | change)
+        db = DB(cfg.run_dir / "run.db")
+        db.set_meta("config", cfg.to_dict())  # as `resume --set` stores it
+        db.conn.close()
+        fake = FakeLLM(scripts)
+        resumed = runmod.open_run(cfg, fake)
+        assert await orchestrator.execute(resumed) == "failed"
+        assert fake.calls == [] and resumed.db.find_agent("lead") is None
+        reason = resumed.db.get_meta("status_reason")
+        assert reason.startswith(
+            "the run has no plan yet and its planner was not called again: one of its calls can cost "
+            "up to US$ "
+        )
+        refused = resumed.db.one("SELECT detail FROM events WHERE kind = 'planner_refused'")
+        assert refused is not None and "worst_call" in refused["detail"]
+        assert (
+            "gives the planner another turn once one of its calls fits: lower plan_max_tokens"
+            in reason
+        )
+        assert not resumed.db.get_meta("planner_done")
+        resumed.db.conn.close()
+
+
+async def test_a_planner_removed_on_resume_is_not_credited_with_the_leads_plan(make_run):
+    scripts = {
+        "planner": [CUT],
+        "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+        "a": worker(),
+    }
+    run, _ = make_run(scripts, plan_model=OPUS, plan_max_calls=1)
+    assert await orchestrator.execute(run) == "failed"
+    run.db.conn.close()
+    # resumed with no planner of its own, as the user may: the lead plans, and gets no credit taken
+    for plan_model in ("", "claude-haiku-5-5"):
+        cfg = config.RunConfig.from_dict(run.cfg.to_dict() | {"plan_model": plan_model})
+        db = DB(cfg.run_dir / "run.db")
+        db.set_meta("config", cfg.to_dict())
+        db.conn.close()
+        resumed = runmod.open_run(cfg, FakeLLM(scripts))
+        assert await orchestrator.execute(resumed) in ("done", "done_unverified")
+        readme = (cfg.run_dir / "README.md").read_text()
+        assert "the planner, no plan accepted from it, lead" in readme
+        assert "The planner, no plan accepted from it: 1 calls" in status.render("t")
+        assert "drafted by" not in readme
+        resumed.db.conn.close()
+
+
+async def test_a_plan_accepted_just_before_a_kill_is_the_planners_on_resume(make_run):
+    # killed after the gates accepted the planner's plan, before its turn was settled: the
+    # acceptance was written with the plan, so the resumed run goes to the lead, not the planner
+    scripts = {
+        "planner": [[bash("ls /task")]],
+        "lead": lead_script(None),
+        "a": worker(),
+        "b": worker(),
+    }
+    run, fake = make_run(scripts, plan_model="claude-sonnet-5-5")
+    run.db.add_agent("planner", "planner")
+    ok, text = plan.apply(run, GOAL | {"tasks": [task("a"), task("b", ["a"])]}, planner=OPUS)
+    assert ok, text
+    assert await orchestrator.execute(run) == "done"
+    assert "planner" not in fake.calls and "The planner drafted this plan" in fake.seen["lead"][0]
+    # credited to the model that ran, whatever the run is set to now
+    assert (
+        "plan drafted by the planner claude-opus-5-5, lead"
+        in (run.cfg.run_dir / "README.md").read_text()
+    )
+
+
+async def test_a_resumed_planner_whose_money_is_spent_is_not_called(make_run):
+    scripts = {"planner": [[bash("ls /task")]] * 5, "lead": lead_script(None)}
+    run, fake = make_run(
+        scripts, plan_model=OPUS, output_tokens=20_000, run_budget=5.0, planner_budget=0.8
+    )
+    assert await orchestrator.execute(run) == "failed"
+    assert "it spent its money (planner_budget)" in run.db.get_meta("status_reason")
+    run.db.conn.close()
+    fake2 = FakeLLM(scripts)
+    resumed = runmod.open_run(config.RunConfig.from_dict(run.cfg.to_dict()), fake2)
+    assert await orchestrator.execute(resumed) == "failed"
+    assert fake2.calls == [] and resumed.db.find_agent("lead") is None
+    reason = resumed.db.get_meta("status_reason")
+    assert (
+        "what is left of planner_budget (US$ 0.00 of 0.80) is less than one of its calls" in reason
+    )
+    assert "once one of its calls fits: raise planner_budget" in reason
+    assert resumed.db.one("SELECT 1 FROM events WHERE kind = 'planner_refused'")
+    resumed.db.conn.close()
+
+
+def test_a_planner_is_not_told_a_spend_that_rounds_to_nothing(make_run):
+    run, _ = make_run({}, plan_model=OPUS)
+    run.budget.agent_spent["planner"] = 0.004
+    assert "of which" not in planner.planner_resumed(run)
+    run.budget.agent_spent["planner"] = 0.3
+    assert "US$ 0.80 in all, of which US$ 0.30 is spent," in planner.planner_resumed(run)
+
+
+async def test_a_planner_that_never_plans_stops_the_run(make_run):
+    run, fake = make_run(
+        {
+            "planner": ["Let me think.", "Still thinking.", "Hm."],
+            "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+        },
+        plan_model=OPUS,
+    )
+    assert await orchestrator.execute(run) == "failed"
+    assert "lead" not in fake.calls
+    assert "it stopped without calling `plan`" in run.db.get_meta("status_reason")
     assert (
         sum(
             "ended your turn without handing in" in t and "`plan`" in t
@@ -305,6 +502,17 @@ async def test_lead_plans_when_the_planner_gives_nothing(make_run):
         )
         == 2
     )
+
+
+async def test_a_planner_that_crashes_stops_the_run(make_run, monkeypatch):
+    async def crash(run, agent, text="", closed=False):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(orchestrator, "run_agent", crash)
+    run, fake = make_run({"lead": lead_script(GOAL | {"tasks": [task("a")]})}, plan_model=OPUS)
+    assert await orchestrator.execute(run) == "failed"
+    assert "lead" not in fake.calls and run.db.find_agent("lead") is None
+    assert "its turn crashed: RuntimeError('boom')" in run.db.get_meta("status_reason")
 
 
 async def test_no_planner_when_the_budget_is_too_small(make_run):

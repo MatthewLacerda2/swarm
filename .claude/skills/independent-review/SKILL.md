@@ -41,7 +41,8 @@ Before the merge, when the pull request hits any **trigger**:
   `taskswarm/config.py`, `taskswarm/llm.py`, `taskswarm/searches.py`, and
   `taskswarm/db.py`, which holds what a killed run resumes from.
 - **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py`,
-  `taskswarm/assignments.py`, `taskswarm/tools.py`, `taskswarm/library.py`, which
+  `taskswarm/assignments.py`, `taskswarm/planner.py`, `taskswarm/tools.py`,
+  `taskswarm/library.py`, which
   writes the head of a data library's list of tables that agents read, and
   `taskswarm/library_write.py`, which writes it and keeps it from changing under a run
   that can resume, and `taskswarm/library_draft.py`, which drafts a table's card.

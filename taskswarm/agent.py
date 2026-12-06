@@ -159,7 +159,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
                 # All thinking, no action: say so instead of ending the turn silently.
                 cut_off += 1
                 note = (
-                    f"Your reply hit the {cfg.max_tokens:,}-token limit before you did anything. "
+                    f"Your reply hit the {run.max_tokens(agent):,}-token limit before you did anything. "
                     "Think in smaller steps and act sooner."
                 )
             # Ending a turn is how the lead waits, and how a worker waits for its sub-team.
@@ -194,7 +194,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             if resp.stop_reason == "max_tokens":
                 out, err = (
                     (
-                        f"Not run: your reply hit the {cfg.max_tokens:,}-token limit and was cut off. "
+                        f"Not run: your reply hit the {run.max_tokens(agent):,}-token limit and was cut off. "
                         "Write long files in several smaller commands."
                     ),
                     True,
@@ -233,7 +233,7 @@ async def _call(
     model, effort, long_cache = run.call_settings(agent)
     prices, ceiling = config.prices(model), _ceiling(run, messages, est)
     res = run.budget.reserve(
-        agent, llm.worst_case_cost(prices, est + FRAMING, run.cfg.max_tokens, ceiling)
+        agent, llm.worst_case_cost(prices, est + FRAMING, run.max_tokens(agent), ceiling)
     )
     if isinstance(res, str):
         run.db.event(agent, "stopped", {"reason": res})
@@ -242,7 +242,7 @@ async def _call(
     try:
         async with run.semaphore:
             resp = await run.llm.sample(
-                run.system, messages, run.cfg.max_tokens, model, effort, long_cache
+                run.system, messages, run.max_tokens(agent), model, effort, long_cache
             )
     except asyncio.CancelledError as e:
         _unanswered(run, agent, res, e, prices, ceiling)
@@ -354,7 +354,7 @@ async def _compact(
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
         prices, ceiling = config.prices(model), _ceiling(run, messages, est)
-        worst = llm.worst_case_cost(prices, est + FRAMING, run.cfg.max_tokens, ceiling)
+        worst = llm.worst_case_cost(prices, est + FRAMING, run.max_tokens(agent), ceiling)
         res = run.budget.reserve(agent, worst)
         if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
             run.db.event(agent, "stopped", {"reason": res})
@@ -363,7 +363,7 @@ async def _compact(
         try:
             async with run.semaphore:
                 resp = await run.llm.compact(
-                    run.system, messages, run.cfg.max_tokens, model, effort, long_cache
+                    run.system, messages, run.max_tokens(agent), model, effort, long_cache
                 )
         except asyncio.CancelledError as e:
             _unanswered(run, agent, res, e, prices, ceiling)

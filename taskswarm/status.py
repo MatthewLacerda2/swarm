@@ -28,6 +28,24 @@ def _meta(db: sqlite3.Connection, key: str, default: Json = None) -> Any:  # noq
     return default if row is None else json.loads(row["value"])
 
 
+def planner_said(db: sqlite3.Connection, cfg: config.RunConfig) -> str:
+    """For a run that called a planner, what the planner gave: credited with the plan only when the
+    gates accepted it (`planned_by`, the model that ran, written with the plan). A goal is no sign
+    of it: the lead may have set it, on a run that let the lead plan once the planner was gone.
+    "" for a run with no planner."""
+    if db.execute("SELECT 1 FROM agents WHERE id = 'planner'").fetchone() is None:
+        return ""
+    if by := _meta(db, "planned_by"):
+        return f"plan drafted by the planner {by}"
+    # a run from before `planned_by`: its `planner_done` event, and the model set now
+    if db.execute(
+        "SELECT 1 FROM events WHERE kind = 'planner_done' AND json_extract(detail, '$.planned')"
+    ).fetchone():
+        return f"plan drafted by the planner {cfg.plan_model}".rstrip()
+    model = cfg.plan_model if cfg.plan_model and cfg.plan_model != cfg.lead_model else ""
+    return f"the planner {model}".rstrip() + ", no plan accepted from it"
+
+
 def render(run_id: str) -> str:
     db = _open(run_id)
     cfg = config.RunConfig.from_dict(_meta(db, "config"))
@@ -62,9 +80,9 @@ def render(run_id: str) -> str:
             + (f" of {cfg.max_searches}" if cfg.max_searches else " (no limit)")
         )
     planner = db.execute("SELECT spent, calls FROM agents WHERE id = 'planner'").fetchone()
-    if planner:
+    if planner and (said := planner_said(db, cfg)):
         out.append(
-            f"Plan drafted by {cfg.plan_model}: {planner['calls']} calls, US$ {planner['spent']:.3f}"
+            f"{said[0].upper()}{said[1:]}: {planner['calls']} calls, US$ {planner['spent']:.3f}"
         )
     if goal := _meta(db, "goal"):
         out += ["", f"Goal: {goal}", f"Done when: {_meta(db, 'done_when')}"]
