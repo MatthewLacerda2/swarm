@@ -125,6 +125,9 @@ def test_schema_gates():
         "bad type": {"companies": {"fields": {"name": {"type": "text"}}}},
         "redeclares source": {"companies": {"fields": {"source": {"type": "url"}}}},
         "key not a field": {"companies": {"fields": {"name": {"type": "string"}}, "key": ["id"]}},
+        "key not a name": {
+            "companies": {"fields": {"name": {"type": "string"}}, "key": [["name"]]}
+        },
         "key not required": {
             "companies": {"fields": {"name": {"type": "string"}}, "key": ["name"]}
         },

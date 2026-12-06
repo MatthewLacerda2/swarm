@@ -2,12 +2,15 @@
 
 The orchestrator stamps every stored record (`STAMPS`): its number (`_id`), who wrote
 it (`_by`, `_task`) and when (`_at`), who last changed it (`_edited_by`,
-`_edited_at`), and the copy of what was read that it points at (`_copy`, copies.py). A record's key is the values of its collection's `key` fields, compared
-forgiving about case and spacing (`norm`); its digest is the values of every field the
-collection declares, so two records with the same digest say the same thing.
+`_edited_at`), and the copy of what was read that it points at (`_copy`, copies.py). A
+record's key is the values of its collection's `key` fields, compared forgiving about case
+and spacing, and a number whatever way it was written (`norm`); its digest is the values
+of the collection's `value` fields (every field it declares, where it names none), so two
+records of one key with the same digest say the same thing. A field outside `value` (a
+note worded freely) is each record's own, and is kept with it.
 
 A stored record is one observation: a value as one source gave it. The records of one
-key are a `Group`: they agree on every declared field, and each was read at a different
+key are a `Group`: they agree on the `value` fields, and each was read at a different
 source. A second source giving the same value is stored as a record of its own, so
 whoever reads the key sees every source behind it; the same source read again is the
 same observation, and keeps the later `retrieved` (a change, logged like any other). Whether the sources of a group are
@@ -33,7 +36,14 @@ def now() -> str:
 
 
 def norm(value: object) -> object:
-    return " ".join(value.split()).casefold() if isinstance(value, str) else value
+    """A value as values are compared: a string without case or extra spacing, and a whole
+    number written with a decimal point (`25.0`) as the integer it is, as JSON tells them
+    apart and Python does not."""
+    if isinstance(value, str):
+        return " ".join(value.split()).casefold()
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
 
 
 def key(spec: dict, rec: dict) -> tuple | None:
@@ -42,9 +52,35 @@ def key(spec: dict, rec: dict) -> tuple | None:
     return tuple(norm(rec.get(k)) for k in fields) if fields else None
 
 
+def value_fields(spec: dict) -> list[str]:
+    """The fields two records of one key must agree on: the collection's `value`, or every
+    field it declares where it names none (as every collection did before `value`)."""
+    named = spec.get("value")
+    return list(spec["fields"]) if named is None else named
+
+
+def value_problem(spec: dict) -> str | None:
+    """What is wrong with a declared collection's `value`, or None. Its `fields` are
+    already known to be an object."""
+    if "value" not in spec:
+        return None
+    value, fields = spec["value"], spec["fields"]
+    if not isinstance(value, list) or any(not isinstance(v, str) or v not in fields for v in value):
+        return (
+            "`value` must be a list of this collection's own fields, or `[]` when naming the same key "
+            "is the whole value"
+        )
+    if not spec.get("key"):
+        return (
+            "`value` says what two records of one key must agree on, so it needs a `key`; without one, "
+            "no records are compared"
+        )
+    return None
+
+
 def digest(spec: dict, rec: dict) -> str:
-    """A hash of the values of the fields the collection declares."""
-    body = {k: norm(rec.get(k)) for k in sorted(spec["fields"]) if rec.get(k) is not None}
+    """A hash of the values of the collection's `value` fields."""
+    body = {k: norm(rec.get(k)) for k in sorted(value_fields(spec)) if rec.get(k) is not None}
     return hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -148,4 +184,5 @@ def counted(n: int, groups: dict | None) -> str:
     """`12 records`, or `12 records of 9 keys` where some key has several sources: a
     record is one source's reading, so only the keys count the values."""
     keys = len(groups or {})
-    return f"{n:,} records" + (f" of {keys:,} keys" if keys and keys != n else "")
+    plural = "key" if keys == 1 else "keys"
+    return f"{n:,} records" + (f" of {keys:,} {plural}" if keys and keys != n else "")

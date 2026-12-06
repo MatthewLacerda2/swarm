@@ -5,12 +5,14 @@ before reads and its run resumes; a reviewer is shown every source behind a valu
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 
 from conftest import COLLECTIONS, GOAL, PAGE, FakeLLM, at, lead_script, record, task, worker
 
 from taskswarm import config, handlers, orchestrator, prompts, readme
 from taskswarm import run as runmod
 from taskswarm.run import work_dir
+from taskswarm.schema import schema_problems
 from taskswarm.store import Store
 
 A, B, C = "https://register.example/acme", "https://news.example/acme", "https://blog.example/acme"
@@ -207,6 +209,120 @@ def test_a_refusal_names_who_holds_the_other_records_and_what_to_do(tmp_path):
         "record 2: record 1 (task `lead`) has the key north with the same values. Without a source, "
         "a key is one record: delete one of them"
     ]
+
+
+def prices(value: Sequence[str] | None = ("price",)) -> dict:
+    """The collection of the issue that found it: a price, and a note each writer words."""
+    spec = {
+        "key": ["product"],
+        "fields": {
+            "product": {"type": "string", "required": True},
+            "price": {"type": "number"},
+            "note": {"type": "string"},
+        },
+    }
+    return {"prices": spec if value is None else spec | {"value": list(value)}}
+
+
+def plan_price(src: str, price: float, note: str | None = None) -> dict:
+    rec = record("x", source=src, product="Basic plan", price=price)
+    del rec["name"]
+    return rec | ({"note": note} if note else {})
+
+
+def test_two_sources_agree_on_the_value_fields_alone(tmp_path):
+    """A note worded freely by each writer is each record's own: two sources that give the
+    same price confirm it, a different price is still a conflict, and correcting one
+    record's note leaves its sibling's as it is."""
+    store = Store(tmp_path / "store")
+    store.merge(prices())
+    a = plan_price(A, 25, "monthly plan, billed yearly")
+    b = plan_price(B, 25, "price for the annual billing option")
+    assert store.write("prices", [a], "t1", "t1").accepted == 1
+    res = store.write("prices", [b], "t2", "t2")
+    assert (res.accepted, res.confirmed, res.conflicts) == (1, 1, 0)
+    stored = [json.loads(x) for x in (store.root / "prices.jsonl").read_text().splitlines()]
+    assert [(r["source"], r["note"]) for r in stored] == [(A, a["note"]), (B, b["note"])]
+    res = store.write("prices", [plan_price(C, 30, a["note"])], "t3", "t3")
+    assert (res.accepted, res.conflicts) == (0, 1)
+    res = store.change(
+        "prices", "lead", lambda r: True, "say which plan", ids=[2], new_values={"note": "annual"}
+    )
+    assert res.changed == 1 and res.problems == []
+    stored = [json.loads(x) for x in (store.root / "prices.jsonl").read_text().splitlines()]
+    assert [r["note"] for r in stored] == [a["note"], "annual"]
+    # a reopened store compares the same fields
+    assert (
+        Store(tmp_path / "store").write("prices", [plan_price(C, 25, "x")], "t3", "t3").confirmed
+        == 1
+    )
+
+
+def test_without_value_every_field_is_compared(tmp_path):
+    """A collection that names no `value` reads as before: a different note is a conflict."""
+    store = Store(tmp_path / "store")
+    store.merge(prices(None))
+    store.write("prices", [plan_price(A, 25, "monthly plan, billed yearly")], "t1", "t1")
+    res = store.write(
+        "prices", [plan_price(B, 25, "price for the annual billing option")], "t2", "t2"
+    )
+    assert (res.accepted, res.conflicts) == (0, 1)
+
+
+def test_an_empty_value_makes_the_key_the_whole_value(tmp_path):
+    store = Store(tmp_path / "store")
+    store.merge(prices([]))
+    store.write("prices", [plan_price(A, 25, "one")], "t1", "t1")
+    res = store.write("prices", [plan_price(B, 99, "two")], "t2", "t2")
+    assert (res.accepted, res.confirmed, res.conflicts) == (1, 1, 0)
+    assert "`prices` (2 records of 1 key), key: product, value: the key alone" in store.describe()
+
+
+def test_the_run_readme_and_every_agent_see_the_value_fields(make_run):
+    run, _ = make_run({})
+    run.store.merge(prices())
+    assert "`prices` (0 records), key: product, value: price" in readme.render(run)
+    assert "`prices` (0 records), key: product, value: price" in run.store.describe()
+    run.db.conn.close()
+
+
+def test_a_number_written_with_a_decimal_point_is_the_same_value(tmp_path):
+    """`25.0` and `25` are one number: a second source writing it either way confirms the
+    first, in a write and in a correction."""
+    store = Store(tmp_path / "store")
+    store.merge(prices(None))
+    store.write("prices", [plan_price(A, 25)], "t1", "t1")
+    res = store.write("prices", [plan_price(B, 25.0)], "t2", "t2")
+    assert (res.accepted, res.confirmed, res.conflicts) == (1, 1, 0)
+    res = store.change(
+        "prices", "lead", lambda r: True, "read again", ids=[1], new_values={"price": 25.0}
+    )
+    assert res.changed == 1 and res.problems == []
+    assert store.write("prices", [plan_price(C, 25.5)], "t3", "t3").conflicts == 1
+
+
+def test_value_names_fields_of_a_keyed_collection_and_is_fixed_once_it_holds_records(tmp_path):
+    spec = prices()["prices"]
+    assert schema_problems(prices()) == [] and schema_problems(prices([])) == []
+    for why, bad in {
+        "not a list": spec | {"value": "price"},
+        "not a field": spec | {"value": ["cost"]},
+        "not a name": spec | {"value": [["price"]]},
+        "null": spec | {"value": None},
+        "no key": {k: v for k, v in spec.items() if k != "key"},
+    }.items():
+        assert schema_problems({"prices": bad}), why
+    assert (
+        "needs a `key`" in schema_problems({"prices": {"fields": spec["fields"], "value": []}})[0]
+    )
+    store = Store(tmp_path / "store")
+    store.merge(prices(["price", "note"]))
+    assert store.merge_problems(prices()) == []  # no records yet: free to change
+    store.write("prices", [plan_price(A, 25)], "t1", "t1")
+    assert store.merge_problems(prices(["note", "price"])) == []  # the same fields
+    for value in (["price"], [], None):
+        [problem] = store.merge_problems(prices(value))
+        assert "its `key`, `value` and `derived` can't change" in problem, value
 
 
 def test_counts_say_how_many_keys_the_records_are(tmp_path):
