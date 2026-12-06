@@ -25,10 +25,6 @@ RESUMED = "[The run was interrupted and has resumed. Carry on from where you wer
 # Tokens a request has beyond the text of its messages: the framing of each block, and
 # for a compaction the summarizing instructions the API adds. A margin, not a measure.
 FRAMING = 2000
-# A reply shortened to fit what is left of an agent's money (`_reply_limit`) is made only
-# down to this share of the agent's limit: shorter, it is mostly thinking cut off and paid
-# for nothing, so the call is refused for the money instead.
-SHORTEST_REPLY = 0.25
 
 
 def _text_block(text: str) -> dict:
@@ -262,11 +258,11 @@ async def _call(
 def _reply_limit(run: Run, agent: str, prices: config.Prices, prompt: int, ceiling: int) -> int:
     """The longest reply the agent's next call may have: its own limit, shortened to what is
     left of its money and of its task's covers at worst (`llm.fitting_reply`), so that no
-    call takes an agent past the budget it was told. Below `SHORTEST_REPLY` of its limit
+    call takes an agent past the budget it was told. Below `config.SHORTEST_REPLY` of its limit
     the full limit is kept, and `Budget.reserve` refuses the call for the money."""
     full = run.max_tokens(agent)
     fits = llm.fitting_reply(prices, prompt, full, ceiling, run.budget.room(agent))
-    return fits if fits >= full * SHORTEST_REPLY else full
+    return fits if fits >= full * config.SHORTEST_REPLY else full
 
 
 def _ceiling(run: Run, messages: list[dict], est: int) -> int:

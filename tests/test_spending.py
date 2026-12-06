@@ -14,7 +14,7 @@ from anthropic.types.beta import BetaMessage
 from conftest import GOAL, PRICES, bash, broken, call, lead_script, task, tool_calls
 
 from taskswarm import agent as agentmod
-from taskswarm import config, llm, orchestrator, status
+from taskswarm import config, llm, orchestrator, planner, prompts, status
 
 
 def usage_rows(run, agent: str) -> list:
@@ -331,7 +331,7 @@ async def test_a_call_whose_worst_case_does_not_fit_the_agents_money_is_shortene
         assert (resp, why, allowed) == (None, "agent_budget", 0) and "lead" not in fake.calls
         return
     assert why == "" and allowed == fake.max_tokens["lead"]
-    assert allowed == pytest.approx(reply, abs=10) and allowed >= 12_000 * agentmod.SHORTEST_REPLY
+    assert allowed == pytest.approx(reply, abs=10) and allowed >= 12_000 * config.SHORTEST_REPLY
     assert llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, allowed, ceiling) <= (
         run.cfg.lead_budget - (run.cfg.lead_budget - worst + over)
     )
@@ -365,3 +365,25 @@ async def test_a_task_counts_what_its_agents_have_reserved(make_run):
     run.budget.release(held)
     assert run.budget.tree_left("big.y") == pytest.approx(0.05)
     assert isinstance(run.budget.reserve("big.y", 0.03), llm.Reservation)
+
+
+async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_it(
+    make_run, monkeypatch
+):
+    """The share told to the team and to the planner is the one `_reply_limit` uses."""
+    monkeypatch.setattr(config, "SHORTEST_REPLY", 0.5)
+    run, fake = make_run({"lead": ["Waiting."]}, plan_model="claude-opus-5-5")
+    assert "your replies are shortened to what it covers, down to 50% of the reply limit" in (
+        prompts.system_prompt(run.cfg)
+    )
+    assert "down to 50% of that limit; under that your money has run out" in (
+        planner.planner_first(run)
+    )
+    messages = lead_said()
+    ceiling = agentmod._ceiling(run, messages, 3000)
+    worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)
+    per_token = worst - llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 11_999, ceiling)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 6_100 * per_token
+    assert await agentmod._call(run, "lead", messages, 3000) == (None, "agent_budget", 0)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 5_900 * per_token
+    assert (await agentmod._call(run, "lead", messages, 3000))[2] == pytest.approx(6_100, abs=2)
