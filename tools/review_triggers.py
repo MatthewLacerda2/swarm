@@ -3,10 +3,11 @@
 The `independent-review` skill (*When*) says in words what sends a pull request
 to the review before it merges; this file is that list as paths, and the merge
 queue reads it (`tools/merge_queue/`): a pull request that hits a trigger merges
-only with an `Independent review` comment for its head. So a trigger's paths
-change here, and `tools/tests/test_review_triggers.py` fails while the skill's
-*When* names a path no trigger here covers, or a trigger here holds a path the
-skill does not name: the two say the same thing.
+only with an `Independent review` comment for its head, carrying the reviewer's
+verdict (`tools/merge_queue/review.py`). So a trigger's paths change here, and
+`tools/tests/test_review_triggers.py` fails while the skill's *When* names a
+path no trigger here covers, or a trigger here holds a path the skill does not
+name: the two say the same thing.
 
 Each trigger is a group of patterns, one file or folder a line. A file split
 into several (a module that becomes a package, or a part moved into a file of

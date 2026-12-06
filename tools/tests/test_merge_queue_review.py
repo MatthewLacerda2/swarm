@@ -1,18 +1,28 @@
-"""`tools/merge_queue/review.py`: the `Independent review` record, and the head
-it vouches for."""
+"""`tools/merge_queue/review.py`: the `Independent review` record, the head it
+vouches for, and the reviewer's verdict it carries."""
 
 from __future__ import annotations
 
 import unittest
 
 from tools.merge_queue import review
+from tools.merge_queue.review import Record
 
 HEAD, OLD = "a" * 40, "b" * 40
 CODERS = {"dev"}
+CLEAR = "Verdict: does not block"
+
+
+def found(*bodies: str, login: str = "dev") -> list[Record]:
+    return review.records([(login, body, "OWNER") for body in bodies], CODERS)
 
 
 def named(*bodies: str, login: str = "dev") -> list[str]:
-    return review.records([(login, body) for body in bodies], CODERS)
+    return [record.head for record in found(*bodies, login=login)]
+
+
+def verdict(body: str) -> str:
+    return found(body)[0].verdict
 
 
 class TheRecord(unittest.TestCase):
@@ -39,23 +49,84 @@ class TheRecord(unittest.TestCase):
         self.assertEqual(named(f"## Independent review\nReviewed head: {HEAD}", login="x"), [])
 
 
+class TheVerdict(unittest.TestCase):
+    def test_either_verdict_on_the_line_under_the_head(self) -> None:
+        top = f"## Independent review\nReviewed head: {HEAD}\n"
+        self.assertEqual(verdict(f"{top}Verdict: blocks\n\n- fixed in abc"), "blocks")
+        self.assertEqual(verdict(f"{top}\n{CLEAR}"), "does not block")
+        self.assertEqual(verdict(f"{top}**Verdict:** `Does Not Block`."), "does not block")
+
+    def test_anything_else_there_is_no_verdict(self) -> None:
+        top = f"## Independent review\nReviewed head: {HEAD}\n"
+        for line in ("Verdict: blocking", "Verdict:", "No findings.", "The verdict: blocks"):
+            self.assertEqual(verdict(f"{top}{line}"), "", line)
+
+    def test_only_the_line_under_the_head_counts(self) -> None:
+        later = f"## Independent review\nReviewed head: {HEAD}\nNo findings.\n{CLEAR}"
+        self.assertEqual(verdict(later), "")
+        above = f"## Independent review\n{CLEAR}\nReviewed head: {HEAD}"
+        self.assertEqual(found(above), [Record("", "")])
+
+
 class DoesItCoverTheHead(unittest.TestCase):
+    def stands(self, records, covers=lambda sha: False):
+        return review.stands(records, HEAD, covers)
+
     def test_a_record_naming_the_head_covers_it(self) -> None:
-        self.assertEqual(review.verdict([OLD, HEAD], HEAD, lambda sha: False), (True, []))
+        records = [Record(OLD, "blocks"), Record(HEAD, "does not block")]
+        self.assertEqual(self.stands(records), (True, []))
 
     def test_no_record_is_the_missing_line(self) -> None:
-        self.assertEqual(review.verdict([], HEAD, lambda sha: True), (False, [review.MISSING]))
+        self.assertEqual(self.stands([], lambda sha: True), (False, [review.MISSING]))
 
     def test_an_older_head_covers_it_only_for_the_same_change(self) -> None:
-        self.assertTrue(review.verdict([OLD], HEAD, lambda sha: sha == OLD)[0])
-        ok, why = review.verdict([OLD], HEAD, lambda sha: False)
+        records = [Record(OLD, "blocks")]
+        self.assertTrue(self.stands(records, lambda sha: sha == OLD)[0])
+        ok, why = self.stands(records)
         self.assertFalse(ok)
         self.assertIn(OLD, why[0])
 
     def test_a_record_naming_no_head_never_covers_it(self) -> None:
-        ok, why = review.verdict([""], HEAD, lambda sha: True)
+        ok, why = self.stands([Record("", "does not block")], lambda sha: True)
         self.assertFalse(ok)
         self.assertIn("names no head", why[0])
+
+
+class AVerdictIsOwed(unittest.TestCase):
+    """The case the check must refuse, and the ones it must pass."""
+
+    def stands(self, *records: Record, covers=lambda sha: False):
+        return review.stands(list(records), HEAD, covers)
+
+    def test_a_record_without_a_verdict_is_refused_and_told_the_line(self) -> None:
+        ok, why = self.stands(Record(HEAD, ""))
+        self.assertFalse(ok)
+        self.assertIn(f"naming {HEAD} carries no verdict", why[0])
+        self.assertIn("`Verdict: blocks` or `Verdict: does not block`", why[0])
+        self.assertIn("a report that ends with none: `Verdict: blocks` when", why[1])
+        self.assertIn("An edit of the comment is enough", why[1])
+
+    def test_an_old_record_is_held_to_it_too(self) -> None:
+        old = f"## Independent review\nReviewed head: {HEAD}\n\nNo findings."
+        posted = [("dev", old, "OWNER", "2026-12-01T00:00:00Z")]
+        self.assertFalse(review.stands(review.records(posted, CODERS), HEAD, lambda sha: False)[0])
+
+    def test_a_record_with_either_verdict_passes(self) -> None:
+        for said in ("blocks", "does not block"):
+            self.assertEqual(self.stands(Record(HEAD, said)), (True, []), said)
+
+    def test_the_newest_record_for_the_head_is_the_one_judged(self) -> None:
+        self.assertFalse(self.stands(Record(HEAD, "blocks"), Record(HEAD, ""))[0])
+        self.assertTrue(self.stands(Record(HEAD, ""), Record(HEAD, "blocks"))[0])
+
+    def test_a_clean_rebase_carries_the_reviewed_heads_verdict(self) -> None:
+        def same(sha: str) -> bool:
+            return sha == OLD
+
+        self.assertTrue(self.stands(Record(OLD, "does not block"), covers=same)[0])
+        ok, why = self.stands(Record(OLD, ""), covers=same)
+        self.assertFalse(ok)
+        self.assertIn(f"naming {OLD} carries no verdict", why[0])
 
 
 if __name__ == "__main__":
