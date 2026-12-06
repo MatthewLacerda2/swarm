@@ -28,6 +28,21 @@ def _meta(db: sqlite3.Connection, key: str, default: Json = None) -> Any:  # noq
     return default if row is None else json.loads(row["value"])
 
 
+def planner_said(db: sqlite3.Connection, cfg: config.RunConfig) -> str:
+    """For a run that called a planner, what the planner gave: credited with the plan only when the
+    gates accepted it (its `planner_done` event). A goal is no sign of it: the lead may have set it,
+    on a run that let the lead plan once the planner was gone. "" for a run with no planner."""
+    if db.execute("SELECT 1 FROM agents WHERE id = 'planner'").fetchone() is None:
+        return ""
+    # the planner's model, unless a resume set the run to have none of its own
+    model = cfg.plan_model if cfg.plan_model and cfg.plan_model != cfg.lead_model else ""
+    who = f"the planner {model}".rstrip()
+    planned = db.execute(
+        "SELECT 1 FROM events WHERE kind = 'planner_done' AND json_extract(detail, '$.planned')"
+    ).fetchone()
+    return f"plan drafted by {who}" if planned else f"{who}, no plan accepted from it"
+
+
 def render(run_id: str) -> str:
     db = _open(run_id)
     cfg = config.RunConfig.from_dict(_meta(db, "config"))
@@ -62,12 +77,10 @@ def render(run_id: str) -> str:
             + (f" of {cfg.max_searches}" if cfg.max_searches else " (no limit)")
         )
     planner = db.execute("SELECT spent, calls FROM agents WHERE id = 'planner'").fetchone()
-    if planner:
-        # a run given a planner has a goal only once the planner's plan was accepted
-        drafted = f"Plan drafted by {cfg.plan_model}"
-        if not _meta(db, "goal"):
-            drafted = f"Planner {cfg.plan_model}, no plan yet"
-        out.append(f"{drafted}: {planner['calls']} calls, US$ {planner['spent']:.3f}")
+    if planner and (said := planner_said(db, cfg)):
+        out.append(
+            f"{said[0].upper()}{said[1:]}: {planner['calls']} calls, US$ {planner['spent']:.3f}"
+        )
     if goal := _meta(db, "goal"):
         out += ["", f"Goal: {goal}", f"Done when: {_meta(db, 'done_when')}"]
 

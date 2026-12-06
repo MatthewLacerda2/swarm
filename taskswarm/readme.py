@@ -17,6 +17,7 @@ from .observations import counted
 from .personal import KINDS
 from .run import Run
 from .schema import UNIVERSAL
+from .status import planner_said
 
 STATUS = {
     "done": "done: the final review passed",
@@ -46,12 +47,8 @@ def render(run: Run) -> str:
     )
     if others:
         models += f" (some tasks on {', '.join(others)}; the task list says which)"
-    if db.find_agent("planner") is not None:
-        # a run given a planner has a goal only once the planner's plan was accepted
-        drafted = f"plan drafted by {cfg.plan_model}"
-        if not db.get_meta("goal"):
-            drafted = f"planner {cfg.plan_model} (no plan yet)"
-        models = f"{drafted}, " + models
+    if said := planner_said(db.conn, cfg):
+        models = f"{said}, " + models
     out = [
         f"# Run `{cfg.run_id}`",
         "Written by task-swarm each time the run starts or stops; edits are overwritten.",

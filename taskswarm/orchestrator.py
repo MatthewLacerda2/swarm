@@ -23,7 +23,7 @@ import logging
 from collections.abc import Coroutine
 from typing import Any
 
-from . import assignments, config, progress, prompts, readme
+from . import assignments, config, planner, progress, prompts, readme
 from .agent import run_agent
 from .final_review import FinalReview
 from .outcome import STOP_REASONS, Outcome
@@ -138,7 +138,9 @@ class Orchestrator(TaskJob, FinalReview):
                     self.db.set_meta("status", "failed")
                     self.db.set_meta("status_reason", f"the lead's turn crashed: {exc!r}"[:500])
                 elif name == "planner":
-                    self._stop_without_plan(f"its turn crashed: {exc!r}"[:300])
+                    self._stop_without_plan(
+                        f"the planner ended without a plan: its turn crashed: {exc!r}"[:300]
+                    )
 
     # --- the plan's first draft --------------------------------------------------------------
 
@@ -156,10 +158,12 @@ class Orchestrator(TaskJob, FinalReview):
             return False  # no planner, or the lead is the same model and plans itself
         worst = config.worst_call(cfg.plan_model, cfg.plan_max_tokens)
         if not cfg.planner_fits() and self.db.find_agent("planner") is not None:
+            self.db.event(None, "planner_refused", {"worst_call": worst})
             self._stop_without_plan(
-                f"its next call can cost up to US$ {worst:.2f} ({cfg.plan_max_tokens:,}-token replies on "
-                f"{cfg.plan_model}), more than planner_budget (US$ {cfg.planner_budget:.2f}) or a third "
-                f"of the run's budget (US$ {cfg.run_budget / 3:.2f}) allows",
+                "the run has no plan yet and its planner was not called again: one of its calls can cost "
+                f"up to US$ {worst:.2f} ({cfg.plan_max_tokens:,}-token replies on {cfg.plan_model}), more "
+                f"than planner_budget (US$ {cfg.planner_budget:.2f}) or a third of the run's budget "
+                f"(US$ {cfg.run_budget / 3:.2f}) allows",
                 "one of its calls fits: lower plan_max_tokens, or raise planner_budget or --budget",
             )
             return False
@@ -182,10 +186,11 @@ class Orchestrator(TaskJob, FinalReview):
         planner is not marked done, so `resume` gives it another turn: its calls are counted
         anew, its money is not."""
         run, db = self.run, self.db
-        text = ""
         if db.find_agent("planner") is None:
             db.add_agent("planner", "planner")
-            text = assignments.planner_first(run)
+            text = planner.planner_first(run)
+        else:  # a resumed run: told its limits again, as a resume may have changed them
+            text = planner.planner_resumed(run)
         out = await run_agent(run, "planner", text)
         if out.kind == "failed" and out.reason == "hard_stop":
             return
@@ -194,10 +199,14 @@ class Orchestrator(TaskJob, FinalReview):
         if planned:
             self._start_lead(planned=True)
         else:
-            self._stop_without_plan(PLANNER_STOPS.get(out.reason, out.reason or out.kind))
+            self._stop_without_plan(
+                f"the planner ended without a plan the gates accepted: "
+                f"{PLANNER_STOPS.get(out.reason, out.reason or out.kind)}"
+            )
 
     def _stop_without_plan(self, why: str, change: str = "") -> None:
-        """Stop a run whose planner gave no plan, saying why and what `resume` needs (`change`)."""
+        """Stop a run whose planner gave no plan, saying `why` (a sentence, from its start) and what
+        `resume` needs (`change`)."""
         cfg = self.run.cfg
         then = (
             f"another turn once {change}"
@@ -206,8 +215,7 @@ class Orchestrator(TaskJob, FinalReview):
             "planner_budget with --set if that ran out"
         )
         reason = (
-            f"the planner ended without a plan the gates accepted: {why}. No lead was started. "
-            f"`task-swarm resume {cfg.run_id}` gives the planner {then}"
+            f"{why}. No lead was started. `task-swarm resume {cfg.run_id}` gives the planner {then}"
         )
         log.info("the run stops: %s", reason)
         self.db.set_meta("status", "failed")

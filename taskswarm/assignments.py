@@ -1,7 +1,7 @@
-"""What an agent is told about its assignment: the first message of the planner, the
-lead, a worker, a task's reviewer and the final reviewer; what a reviewer is sent when
-the work is handed in again; and the result of a checkpoint, sent to its owner to rule on.
-What every agent shares (the system prompt) is in prompts.py.
+"""What an agent is told about its assignment: the first message of the lead, a worker, a
+task's reviewer and the final reviewer; what a reviewer is sent when the work is handed in
+again; and the result of a checkpoint, sent to its owner to rule on. The planner's is in
+planner.py; what every agent shares (the system prompt) is in prompts.py.
 """
 
 from __future__ import annotations
@@ -24,31 +24,6 @@ from .prompts import (
     identity,
 )
 from .run import Run
-
-
-def planner_first(run: Run) -> str:
-    """The planner's assignment, with the limits that are its own (the system prompt's are the team's)."""
-    cfg = run.cfg
-    team = (
-        f" (the team's are {cfg.max_tokens:,}, as Limits says)"
-        if cfg.plan_max_tokens != cfg.max_tokens
-        else ""
-    )
-    limits = (
-        "# Your limits\n\n"
-        f"- You have {cfg.plan_max_calls} model calls and US$ {cfg.planner_budget:.2f} to set the plan. You are "
-        "told when 80% of your calls are used, then at every 5%, then at every 1% from 95%.\n"
-        f"- Each of your replies can be at most {cfg.plan_max_tokens:,} tokens, your thinking included{team}. "
-        "A `plan` call is one reply, so the whole plan has to fit in it after your thinking. A reply cut off "
-        "at the limit does nothing, and is paid for all the same.\n"
-        "- The gates check the plan when you send it. If they refuse it, nothing is set: fix what they list "
-        "and call `plan` again.\n"
-        "- If your calls or your money run out before the gates accept a plan, the run stops there. Nobody "
-        "plans in your place."
-    )
-    return (
-        f"{identity('planner', 'planner')}\n\n# The task\n\n{run.db.get_meta('task')}\n\n{limits}"
-    )
 
 
 def lead_first(run: Run, planned: bool) -> str:

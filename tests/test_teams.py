@@ -19,7 +19,7 @@ from conftest import (
     worker,
 )
 
-from taskswarm import assignments, config, orchestrator, plan, progress, status
+from taskswarm import config, orchestrator, plan, planner, progress, status
 from taskswarm import run as runmod
 from taskswarm.db import DB
 
@@ -321,7 +321,7 @@ async def test_the_planner_fixes_a_refused_plan_and_is_told_its_limits(make_run)
 
 def test_a_planner_on_the_teams_limit_is_not_told_a_difference(make_run):
     run, _ = make_run({}, plan_model=OPUS, plan_max_tokens=12_000)
-    first = assignments.planner_first(run)
+    first = planner.planner_first(run)
     assert "at most 12,000 tokens, your thinking included. A `plan` call" in first
     assert "the team's are" not in first
 
@@ -342,25 +342,34 @@ async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run
     assert "the planner ended without a plan the gates accepted" in reason
     assert "it used all its calls (plan_max_calls)" in reason and "task-swarm resume t" in reason
     readme = (run.cfg.run_dir / "README.md").read_text()
-    assert reason in readme and "planner claude-opus-5-5 (no plan yet), lead" in readme
+    no_plan = "the planner claude-opus-5-5, no plan accepted from it"
+    assert reason in readme and f"{no_plan}, lead" in readme
     shown = status.render("t")
-    assert "Planner claude-opus-5-5, no plan yet: 3 calls" in shown
+    assert "The planner claude-opus-5-5, no plan accepted from it: 3 calls" in shown
     assert "drafted" not in readme + shown
+    spent = run.db.agent("planner")["spent"]
     run.db.conn.close()
 
-    # `resume` gives the planner another turn: its calls counted anew, its money not
-    cfg = config.RunConfig.from_dict(run.cfg.to_dict())
+    # `resume` gives the planner another turn: its calls counted anew, its money not, and it
+    # is told its limits as they are now (here a shorter reply), not as its first message said
+    cfg = config.RunConfig.from_dict(run.cfg.to_dict() | {"plan_max_tokens": 16_000})
+    db = DB(cfg.run_dir / "run.db")
+    db.set_meta("config", cfg.to_dict())  # as `resume --set` stores it
+    db.conn.close()
     fake2 = FakeLLM(scripts)
     run2 = runmod.open_run(cfg, fake2)
     assert await orchestrator.execute(run2) == "done"
-    assert (
-        fake2.calls.count("planner") == 1
-        and "interrupted and has resumed" in fake2.seen["planner"][0]
-    )
+    told = fake2.seen["planner"][0]
+    assert fake2.calls.count("planner") == 1 and "The run was stopped and has resumed" in told
+    assert "at most 16,000 tokens, your thinking included (the team's are 12,000" in told
+    assert f"You have 3 model calls and US$ 0.80 in all, of which US$ {spent:.2f} is spent" in told
+    assert fake2.max_tokens["planner"] == 16_000
     assert run2.db.get_meta("status_reason") == ""
     assert "The planner drafted this plan" in fake2.seen["lead"][0]
     assert orchestrator.summary(run2)["tasks"] == {"a": "done", "b": "done"}
-    assert "Plan drafted by claude-opus-5-5: 4 calls" in status.render("t")
+    assert "Plan drafted by the planner claude-opus-5-5: 4 calls" in status.render("t")
+    readme = (run2.cfg.run_dir / "README.md").read_text()
+    assert "plan drafted by the planner claude-opus-5-5, lead" in readme
     run2.db.conn.close()
 
 
@@ -386,12 +395,41 @@ async def test_a_resumed_planner_that_no_longer_fits_stops_the_run(make_run):
         assert await orchestrator.execute(resumed) == "failed"
         assert fake.calls == [] and resumed.db.find_agent("lead") is None
         reason = resumed.db.get_meta("status_reason")
-        assert "its next call can cost up to US$ " in reason
+        assert reason.startswith(
+            "the run has no plan yet and its planner was not called again: one of its calls can cost "
+            "up to US$ "
+        )
+        refused = resumed.db.one("SELECT detail FROM events WHERE kind = 'planner_refused'")
+        assert refused is not None and "worst_call" in refused["detail"]
         assert (
             "gives the planner another turn once one of its calls fits: lower plan_max_tokens"
             in reason
         )
         assert not resumed.db.get_meta("planner_done")
+        resumed.db.conn.close()
+
+
+async def test_a_planner_removed_on_resume_is_not_credited_with_the_leads_plan(make_run):
+    scripts = {
+        "planner": [CUT],
+        "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+        "a": worker(),
+    }
+    run, _ = make_run(scripts, plan_model=OPUS, plan_max_calls=1)
+    assert await orchestrator.execute(run) == "failed"
+    run.db.conn.close()
+    # resumed with no planner of its own, as the user may: the lead plans, and gets no credit taken
+    for plan_model in ("", "claude-haiku-5-5"):
+        cfg = config.RunConfig.from_dict(run.cfg.to_dict() | {"plan_model": plan_model})
+        db = DB(cfg.run_dir / "run.db")
+        db.set_meta("config", cfg.to_dict())
+        db.conn.close()
+        resumed = runmod.open_run(cfg, FakeLLM(scripts))
+        assert await orchestrator.execute(resumed) in ("done", "done_unverified")
+        readme = (cfg.run_dir / "README.md").read_text()
+        assert "the planner, no plan accepted from it, lead" in readme
+        assert "The planner, no plan accepted from it: 1 calls" in status.render("t")
+        assert "drafted by" not in readme
         resumed.db.conn.close()
 
 
