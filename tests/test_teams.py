@@ -19,7 +19,7 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, orchestrator, plan, progress
+from taskswarm import assignments, config, orchestrator, plan, progress
 from taskswarm import run as runmod
 from taskswarm.db import DB
 
@@ -310,13 +310,20 @@ async def test_the_planner_fixes_a_refused_plan_and_is_told_its_limits(make_run)
     assert await orchestrator.execute(run) == "done"
     first, seen = fake.seen["planner"][0], "\n".join(fake.seen["planner"])
     assert "You have 20 model calls and US$ 0.80 to set the plan" in first
-    assert "at most 24,000 tokens, your thinking included: more than the 12,000" in first
-    assert "costs up to US$ 0.48" in first and "the run stops there" in first
+    assert "at most 24,000 tokens, your thinking included (the team's are 12,000" in first
+    assert "US$" not in first.split("to set the plan")[1] and "the run stops there" in first
     assert fake.max_tokens["planner"] == 24_000 and fake.max_tokens["lead"] == 12_000
     assert "Your reply hit the 24,000-token limit before you did anything" in seen
     assert "task `b`: the brief is too short" in seen
     assert "The planner drafted this plan" in fake.seen["lead"][0]
     assert run.db.task("b")["brief"] == task("b")["brief"]
+
+
+def test_a_planner_on_the_teams_limit_is_not_told_a_difference(make_run):
+    run, _ = make_run({}, plan_model=OPUS, plan_max_tokens=12_000)
+    first = assignments.planner_first(run)
+    assert "at most 12,000 tokens, your thinking included. A `plan` call" in first
+    assert "the team's are" not in first
 
 
 async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run):
