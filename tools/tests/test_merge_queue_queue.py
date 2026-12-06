@@ -15,7 +15,7 @@ from tools.merge_queue.state import Memory
 from tools.tests.queue_world import FakeClone, FakeHub, check_run, long_ago, make_queue
 from tools.tests.queue_world import pull_request as pr
 
-REVIEW = "## Independent review\nReviewed head: {}\n\nNo findings."
+REVIEW = "## Independent review\nReviewed head: {}\nVerdict: does not block\n\nNo findings."
 
 
 class Pass(unittest.TestCase):
@@ -149,6 +149,18 @@ class ReviewLane(Pass):
         one = pr(1)
         self.ci_change(one)
         self.hub.notes[1] = [("dev", REVIEW.format(one["head"]))]
+        self.assertTrue(self.sweep(one))
+
+    def test_a_record_without_a_verdict_is_handed_back_once_the_reviewer_gives_one(self) -> None:
+        one = pr(1)
+        self.ci_change(one)
+        told = ".claude/agents/reviewer.md", "Verdict: does not block"
+        self.clone.told[told] = "2026-12-07T12:00:00Z"
+        bare = f"## Independent review\nReviewed head: {one['head']}\n\nNo findings."
+        self.hub.notes[1] = [("dev", bare, "OWNER", "2026-12-07T12:30:00Z")]
+        self.assertFalse(self.sweep(one))
+        self.assertIn(f"naming {one['head']} carries no verdict", self.out.getvalue())
+        self.hub.notes[1] = [("dev", bare, "OWNER", "2026-12-07T11:30:00Z")]
         self.assertTrue(self.sweep(one))
 
     def test_a_record_by_someone_else_does_not_count(self) -> None:

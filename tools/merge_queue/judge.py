@@ -6,7 +6,8 @@ hand-back names the first thing to do:
 1. **open, ready, into `main`**;
 2. **what it closes may be closed** (`closing.py`), a description edit away;
 3. **the review lane** (`review.py`): a pull request that hits a trigger
-   (`tools/review_triggers.py`) has an `Independent review` record for its head;
+   (`tools/review_triggers.py`) has an `Independent review` record for its head,
+   carrying the reviewer's verdict;
 4. **no conflict with `main`**: a conflicting branch gets no CI run at all, so
    this comes before CI. The queue then rebases it (`queue.Queue.rebase`);
 5. **CI passed on the head** (`checks.head`), and its `regression` verdict
@@ -109,8 +110,13 @@ class Judge:
         if not hits:
             return []
         coders = {pull.get("author", ""), *pull.get("assignees", [])} - {""}
-        named = review.records(self.hub.comments(pull["number"]), coders)
-        ok, why = review.verdict(named, head, lambda sha: self.clone.covers(sha, head))
+        found = review.records(self.hub.comments(pull["number"]), coders)
+        ok, why = review.stands(
+            found,
+            head,
+            lambda sha: self.clone.covers(sha, head),
+            lambda: self.clone.since(*review.TOLD),
+        )
         if ok:
             self.reviewed.add(head)
             return []

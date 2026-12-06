@@ -127,7 +127,7 @@ class SelfUpdate(GitWorld):
             2: pr(2, "2026-10-02", head=other, branch="other", labels=["queue"]),
         }
         hub.green(*hub.pulls.values())
-        hub.notes[1] = [("dev", f"## Independent review\nReviewed head: {own}\n")]
+        hub.notes[1] = [("dev", f"## Independent review\nReviewed head: {own}\nVerdict: blocks")]
         merge = hub.merge
 
         def merged_into_main(number: int, sha: str) -> tuple[bool | None, str]:

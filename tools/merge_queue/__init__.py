@@ -22,7 +22,7 @@ What it guarantees, and where each guarantee lives:
 - **The review lane is enforced, not replaced**: a pull request that hits an
   `independent-review` trigger (`tools/review_triggers.py`) merges only with an
   `Independent review` comment naming its head, or a head it is exactly a
-  clean rebase of (`review.py`).
+  clean rebase of, and carrying the reviewer's verdict (`review.py`).
 - **A new `anthropic` SDK was tried against the real API**: a pull request
   that changes the version `uv.lock` resolves merges only with a `Live check`
   comment by a person of the repository naming its head, or a head it is a

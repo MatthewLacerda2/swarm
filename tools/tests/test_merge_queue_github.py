@@ -36,10 +36,12 @@ class Mapping(unittest.TestCase):
         self.assertIsNone(pull["mergeable"])
 
     def test_a_comment_carries_what_its_writer_is_to_the_repository(self) -> None:
-        page = [{"user": {"login": "me"}, "body": "hi", "author_association": "OWNER"}, {}]
+        when = "2026-12-06T10:00:00Z"
+        mine = {"user": {"login": "me"}, "body": "hi", "author_association": "OWNER"}
+        page = [{**mine, "created_at": when}, {}]
         with mock.patch.object(talk, "api", return_value=[page]):
             found = github.GitHub("o/r").comments(9)
-        self.assertEqual(found, [("me", "hi", "OWNER"), ("", "", "")])
+        self.assertEqual(found, [("me", "hi", "OWNER", when), ("", "", "", "")])
 
     def test_the_repository_from_any_remote_spelling(self) -> None:
         for url in ("https://github.com/o/r.git", "git@github.com:o/r.git", "http://proxy/git/o/r"):

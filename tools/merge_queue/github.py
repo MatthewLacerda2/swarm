@@ -117,16 +117,18 @@ class GitHub:
         `pull_request` key."""
         return single(talk.api(self.path(f"issues/{number}")))
 
-    def comments(self, number: int) -> list[tuple[str, str, str]]:
+    def comments(self, number: int) -> list[tuple[str, str, str, str]]:
         """Every comment on the pull request's conversation, as `(login, body,
-        association)`: the last is GitHub's `author_association` (`OWNER`,
-        `COLLABORATOR`, `NONE`...), what the writer is to the repository."""
+        association, posted)`: `association` is GitHub's `author_association`
+        (`OWNER`, `COLLABORATOR`, `NONE`...), what the writer is to the
+        repository; `posted` its `created_at`, which an edit does not move."""
         found = joined(talk.api(self.path(f"issues/{number}/comments?per_page=100")))
         return [
             (
                 (c.get("user") or {}).get("login") or "",
                 c.get("body") or "",
                 c.get("author_association") or "",
+                c.get("created_at") or "",
             )
             for c in found
         ]
