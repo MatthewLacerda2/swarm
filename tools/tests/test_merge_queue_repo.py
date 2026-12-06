@@ -1,21 +1,17 @@
-"""`tools/merge_queue/repo.py` and `aftermath.py` against real git: a bare
-`origin` and a clone of it in a temporary directory, no network, and no git
-config from this machine (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`): a test
-sets the config it means to test against."""
+"""`tools/merge_queue/repo.py` and `aftermath.py` against real git
+(`git_world.py`)."""
 
 from __future__ import annotations
 
 import contextlib
 import io
-import os
 import shutil
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from tools.merge_queue import aftermath, repo, talk
+from tools.tests.git_world import GitWorld, git
 from tools.tests.queue_world import FakeHub, make_queue
 from tools.tests.queue_world import pull_request as pr
 
@@ -36,46 +32,7 @@ KEPT_HERE = (
 )
 
 
-def git(cwd: Path, *args: str) -> str:
-    who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
-    done = subprocess.run(["git", *who, *args], cwd=cwd, capture_output=True, text=True, check=True)
-    return done.stdout.strip()
-
-
-class Clone(unittest.TestCase):
-    def setUp(self) -> None:
-        hermetic = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        self.enterContext(mock.patch.dict(os.environ, hermetic))
-        place = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.origin, self.work = place / "origin.git", place / "work"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.work)], check=True)
-        git(self.work, "remote", "add", "origin", str(self.origin))
-        self.commit("a.txt", "one\ntwo\nthree\n", "base")
-        git(self.work, "push", "-q", "origin", "HEAD:main")
-        git(self.work, "fetch", "-q", "origin")
-        self.clone = repo.Clone(str(self.work))
-
-    def commit(self, name: str, text: str, message: str) -> str:
-        (self.work / name).parent.mkdir(parents=True, exist_ok=True)
-        (self.work / name).write_text(text)
-        git(self.work, "add", name)
-        git(self.work, "commit", "-q", "-m", message)
-        return git(self.work, "rev-parse", "HEAD")
-
-    def branch(self, name: str, file: str, text: str) -> str:
-        git(self.work, "checkout", "-q", "-b", name, "origin/main")
-        head = self.commit(file, text, name)
-        git(self.work, "push", "-q", "origin", f"HEAD:{name}")
-        git(self.work, "checkout", "-q", "--detach", "origin/main")
-        return head
-
-    def advance_main(self, file: str, text: str) -> str:
-        git(self.work, "checkout", "-q", "--detach", "origin/main")
-        sha = self.commit(file, text, "main moves")
-        git(self.work, "push", "-q", "origin", "HEAD:main")
-        return sha
-
+class Clone(GitWorld):
     def test_changed_paths_and_conflicts(self) -> None:
         one = self.branch("one", "a.txt", "ONE\ntwo\nthree\n")
         two = self.branch("two", "a.txt", "uno\ntwo\nthree\n")
@@ -196,7 +153,7 @@ class Clone(unittest.TestCase):
         with self.assertRaises(repo.OldCode) as stop:
             self.clone.fetch([])
         self.assertIn("`tools/rule.py`", str(stop.exception))
-        self.assertIn("rebase it onto `origin/main`", str(stop.exception))
+        self.assertEqual(stop.exception.changed, ["tools/rule.py"])
 
     def test_a_watch_that_merges_a_change_to_its_own_code_takes_no_more_passes(self) -> None:
         loaded = self.advance_main("tools/rule.py", "old rule\n")

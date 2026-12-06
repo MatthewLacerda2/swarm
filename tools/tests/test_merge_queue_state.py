@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tools.merge_queue.state import Held, Memory, acquire
+from tools.merge_queue.state import Held, Memory, acquire, adopt
 
 NOW = datetime(2026, 10, 1, tzinfo=UTC)
 
@@ -22,6 +23,31 @@ class Lock(unittest.TestCase):
             self.assertIn("already running", str(refused.exception))
             held.close()
             acquire(path).close()  # freed with the process (here, the file)
+
+    def test_a_watch_started_again_adopts_the_lock_it_kept_open(self) -> None:
+        with tempfile.TemporaryDirectory() as place:
+            path = Path(place) / "lock"
+            first = acquire(path)
+            kept = os.dup(first.fileno())
+            first.close()  # as `os.execv` does: the object gone, a descriptor still open
+            held = adopt(kept, path)
+            with self.assertRaises(Held):
+                acquire(path)  # never free in between
+            held.close()
+            acquire(path).close()
+
+    def test_a_descriptor_that_is_not_the_lock_is_not_adopted(self) -> None:
+        with tempfile.TemporaryDirectory() as place:
+            path, other = Path(place) / "lock", Path(place) / "other"
+            stranger = open(other, "w", encoding="utf-8")  # noqa: SIM115 (closed below)
+            held = adopt(stranger.fileno(), path)  # the lock is taken anew instead
+            self.assertNotEqual(held.fileno(), stranger.fileno())
+            with self.assertRaises(Held):
+                acquire(path)
+            held.close()
+            stranger.close()
+            acquire(path).close()  # a closed descriptor: taken anew too
+            adopt(9999, path).close()
 
 
 class TheMemory(unittest.TestCase):

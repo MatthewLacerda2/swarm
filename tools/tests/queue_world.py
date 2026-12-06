@@ -181,7 +181,9 @@ class FakeClone:
 
 
 def make_queue(hub, clone, watch=False, dry_run=False, memory=None) -> Queue:
-    opts = Namespace(watch=watch, dry_run=dry_run, label="queue", poll=0, watch_for=1, prs=[])
+    opts = Namespace(
+        watch=watch, dry_run=dry_run, label="queue", poll=0, watch_for=1, prs=[], until=None
+    )
     memory = memory or Memory(None)
     gate = judge.MainGate(hub, clone, [CI_OK], memory, dry_run)
     queue = Queue(opts, hub, clone, memory, judge.Judge(hub, clone, gate))
