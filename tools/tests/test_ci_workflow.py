@@ -246,5 +246,105 @@ class EveryReadyPullRequestGetsARun(unittest.TestCase):
         self.assertNotEqual(cron.group(1), "0")
 
 
+class _Null:
+    """GitHub's `null`: what a missing property reads as, at any depth."""
+
+    def __getattr__(self, name: str) -> _Null:
+        return self
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __str__(self) -> str:
+        return ""
+
+
+class _Context:
+    def __init__(self, values: dict) -> None:
+        self.values = values
+
+    def __getattr__(self, name: str) -> object:
+        value = self.values.get(name, _Null())
+        return _Context(value) if isinstance(value, dict) else value
+
+
+def group(text: str, github: dict) -> str:
+    """The concurrency group ci.yml gives a run with this `github` context.
+
+    The expressions are read as Python: `&&`, `||` and `!` return what
+    GitHub's do (an operand, an operand, a bool), and a missing property is
+    falsy and equal to nothing, as GitHub's `null` is. Each value is then
+    written into the group as GitHub writes it: `null` as `''`, a bool as
+    `true` or `false`."""
+    line = re.search(r"^concurrency:\n  group: (.+)$", text, flags=re.MULTILINE)
+    assert line is not None, "ci.yml has no top-level `concurrency: group:`"
+
+    def evaluate(match: re.Match[str]) -> str:
+        python = match.group(1).replace("&&", " and ").replace("||", " or ")
+        python = re.sub(r"!(?!=)", " not ", python)
+        names = {"github": _Context(github), "format": lambda f, *args: f.format(*args)}
+        value = eval(python, {"__builtins__": {}}, names)
+        return str(value).lower() if isinstance(value, bool) else str(value)
+
+    return re.sub(r"\$\{\{(.+?)\}\}", evaluate, line.group(1))
+
+
+class ReadyAfterAPushStillGetsARun(unittest.TestCase):
+    """A push and a `ready_for_review` close together both start a run. The
+    draft one checks nothing, so it must never be the one left standing."""
+
+    def setUp(self) -> None:
+        self.text = WORKFLOW.read_text(encoding="utf-8")
+
+    def run_of(self, event: str, run_id: int, draft: bool | None = None, sha: str = "a1") -> str:
+        github: dict = {"workflow": "CI", "event_name": event, "sha": sha, "run_id": run_id}
+        if draft is None:
+            github["ref"] = "refs/heads/main"
+        else:
+            github["ref"] = "refs/pull/7/merge"
+            github["event"] = {"pull_request": {"draft": draft}}
+        return group(self.text, github)
+
+    def test_a_drafts_run_shares_a_group_with_no_other_run(self) -> None:
+        draft = self.run_of("pull_request", 1, draft=True)
+        others = {
+            self.run_of("pull_request", 2, draft=True),
+            self.run_of("pull_request", 3, draft=False),
+            self.run_of("pull_request", 4, draft=False, sha="b2"),
+            self.run_of("push", 5),
+            self.run_of("schedule", 6),
+        }
+        self.assertNotIn(draft, others)
+
+    def test_a_ready_pull_requests_runs_share_one_group(self) -> None:
+        # So a newer push cancels the run of the head it replaced.
+        self.assertEqual(
+            self.run_of("pull_request", 1, draft=False),
+            self.run_of("pull_request", 2, draft=False, sha="b2"),
+        )
+
+    def test_each_push_to_main_has_a_group_of_its_own(self) -> None:
+        self.assertNotEqual(self.run_of("push", 1), self.run_of("push", 2, sha="b2"))
+
+    def test_the_reading_tells_the_groups_apart(self) -> None:
+        # The evaluator itself: the expression before the draft's group, under
+        # which a late draft run could cancel the ready one.
+        before = (
+            "concurrency:\n  group: ${{ github.workflow }}-"
+            "${{ github.event_name == 'push' && github.sha || github.ref }}\n"
+        )
+        context = {"workflow": "CI", "event_name": "pull_request", "ref": "refs/pull/7/merge"}
+        draft = {**context, "event": {"pull_request": {"draft": True}}}
+        self.assertEqual(group(before, draft), group(before, context))
+        self.assertEqual(group(self.text, context), "CI-refs/pull/7/merge")
+
+    def test_null_and_bools_are_written_as_github_writes_them(self) -> None:
+        # A group ending on a missing property is one group, `CI-`, for every run.
+        line = (
+            "concurrency:\n  group: ${{ github.workflow }}-${{ github.nothing }}-${{ !github.x }}\n"
+        )
+        self.assertEqual(group(line, {"workflow": "CI"}), "CI--true")
+
+
 if __name__ == "__main__":
     unittest.main()

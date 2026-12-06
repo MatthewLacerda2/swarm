@@ -51,8 +51,23 @@ permissions:
 # every commit on `main` carries a real verdict and a red one always means a
 # job failed. `CI ok` keeps `always()` rather than `!cancelled()`: a cancelled
 # run must not leave the head with a skipped `CI ok`, which reads as passing.
+#
+# A draft's run gets a group of its own, so it neither cancels a run nor is
+# cancelled. It skips every job and checks nothing, but in the pull request's
+# group a push that lands as the pull request turns ready could start its
+# draft run after the `ready_for_review` one and cancel it, leaving the head
+# with only skipped checks and no real run. Out of the group, the ready run
+# always finishes, whichever order the two came in. Its `CI ok` is created
+# only once its jobs have run, so it is the head's newest, the one the merge
+# queue reads, unless GitHub starts the draft's run later still: about 20
+# seconds after the ready one when `test` is skipped. Then the skipped `CI ok`
+# is the newest and the queue reads the head as having no run; marking the
+# pull request draft and ready again, or a push, brings a new run that comes
+# after it. A ready pull request's runs still share one group, so a
+# newer push cancels the run it replaced. tools/tests/test_ci_workflow.py
+# evaluates this expression for each kind of run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'push' && github.sha) || (github.event.pull_request.draft && format('draft-{0}', github.run_id)) || github.ref }}
   cancel-in-progress: true
 
 # `ubuntu-24.04` and not `ubuntu-latest`, in every job. The sandboxes are
