@@ -47,7 +47,11 @@ def render(run: Run) -> str:
     if others:
         models += f" (some tasks on {', '.join(others)}; the task list says which)"
     if db.find_agent("planner") is not None:
-        models = f"plan drafted by {cfg.plan_model}, " + models
+        # a run given a planner has a goal only once the planner's plan was accepted
+        drafted = f"plan drafted by {cfg.plan_model}"
+        if not db.get_meta("goal"):
+            drafted = f"planner {cfg.plan_model} (no plan yet)"
+        models = f"{drafted}, " + models
     out = [
         f"# Run `{cfg.run_id}`",
         "Written by task-swarm each time the run starts or stops; edits are overwritten.",

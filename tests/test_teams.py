@@ -19,7 +19,7 @@ from conftest import (
     worker,
 )
 
-from taskswarm import assignments, config, orchestrator, plan, progress
+from taskswarm import assignments, config, orchestrator, plan, progress, status
 from taskswarm import run as runmod
 from taskswarm.db import DB
 
@@ -341,7 +341,11 @@ async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run
     reason = run.db.get_meta("status_reason")
     assert "the planner ended without a plan the gates accepted" in reason
     assert "it used all its calls (plan_max_calls)" in reason and "task-swarm resume t" in reason
-    assert reason in (run.cfg.run_dir / "README.md").read_text()
+    readme = (run.cfg.run_dir / "README.md").read_text()
+    assert reason in readme and "planner claude-opus-5-5 (no plan yet), lead" in readme
+    shown = status.render("t")
+    assert "Planner claude-opus-5-5, no plan yet: 3 calls" in shown
+    assert "drafted" not in readme + shown
     run.db.conn.close()
 
     # `resume` gives the planner another turn: its calls counted anew, its money not
@@ -356,6 +360,7 @@ async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run
     assert run2.db.get_meta("status_reason") == ""
     assert "The planner drafted this plan" in fake2.seen["lead"][0]
     assert orchestrator.summary(run2)["tasks"] == {"a": "done", "b": "done"}
+    assert "Plan drafted by claude-opus-5-5: 4 calls" in status.render("t")
     run2.db.conn.close()
 
 

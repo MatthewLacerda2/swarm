@@ -63,9 +63,11 @@ def render(run_id: str) -> str:
         )
     planner = db.execute("SELECT spent, calls FROM agents WHERE id = 'planner'").fetchone()
     if planner:
-        out.append(
-            f"Plan drafted by {cfg.plan_model}: {planner['calls']} calls, US$ {planner['spent']:.3f}"
-        )
+        # a run given a planner has a goal only once the planner's plan was accepted
+        drafted = f"Plan drafted by {cfg.plan_model}"
+        if not _meta(db, "goal"):
+            drafted = f"Planner {cfg.plan_model}, no plan yet"
+        out.append(f"{drafted}: {planner['calls']} calls, US$ {planner['spent']:.3f}")
     if goal := _meta(db, "goal"):
         out += ["", f"Goal: {goal}", f"Done when: {_meta(db, 'done_when')}"]
 
