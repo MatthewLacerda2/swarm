@@ -144,7 +144,7 @@ def _budget(run: Run) -> str:
 # To a task's reviewer, above the keys where the task's records agree with another source's.
 AGREEING = (
     "# Values read at more than one source\n\nThe store keeps one record per source, and these records of the "
-    "task share key and values with a record read at another source. Whether those sources are independent is "
+    "task share key and value with a record read at another source. Whether those sources are independent is "
     "yours to judge, not the store's: five articles repeating one press release are one source, and so is a page "
     "repeating what the subject says of itself. `source_type`, `self_reported` and the pages tell. Where the work "
     "counts sources as agreeing that are not independent, say so."

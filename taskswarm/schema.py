@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 
 from .copies import COPY_AT
 from .derivations import DATA, DERIVATION, inputs_problem, strings_problem
-from .observations import Group, counted
+from .observations import Group, counted, value_problem
 
 TYPES = ("string", "integer", "number", "boolean", "date", "url")
 # Used with fullmatch: `$` also matches before a final newline, so "2021-06-30\n" would pass.
@@ -106,10 +106,11 @@ def schema_problems(collections: object, kept: dict | None = None) -> list[str]:
         if not isinstance(c, dict):
             out.append(f"{where}: must be an object with `fields`")
             continue
-        unknown = set(c) - {"description", "fields", "key", "derived"}
+        unknown = set(c) - {"description", "fields", "key", "value", "derived"}
         if unknown:
             out.append(
-                f"{where}: unknown settings {sorted(unknown)}; allowed: description, fields, key, derived"
+                f"{where}: unknown settings {sorted(unknown)}; allowed: description, fields, key, value, "
+                "derived"
             )
         fields = c.get("fields")
         if not isinstance(fields, dict) or not fields:
@@ -144,10 +145,12 @@ def schema_problems(collections: object, kept: dict | None = None) -> list[str]:
             if "enum" in spec and (not isinstance(spec["enum"], list) or not spec["enum"]):
                 out.append(f"{fwhere}: `enum` must be a non-empty list")
         key = c.get("key", [])
-        if not isinstance(key, list) or any(k not in fields for k in key):
+        if not isinstance(key, list) or any(not isinstance(k, str) or k not in fields for k in key):
             out.append(f"{where}: `key` must be a list of this collection's own fields")
         elif any(not fields[k].get("required") for k in key if isinstance(fields.get(k), dict)):
             out.append(f"{where}: every `key` field must be `required`")
+        if problem := value_problem(c):
+            out.append(f"{where}: {problem}")
     return out
 
 
@@ -315,6 +318,12 @@ def _path_problem(field: str, path: str, data: Path | None) -> str | None:
     return None
 
 
+def _named(c: dict) -> frozenset[str] | None:
+    """A collection's `value` as two of them are compared: its fields in any order, or None
+    where it names none (every declared field, which is not the same as `[]`)."""
+    return None if c.get("value") is None else frozenset(c["value"])
+
+
 class StoreSchema:
     """The part of Store that holds its schema: whether a plan's collections can be merged
     into it, merging them into schema.json, and describing them to agents. It uses the
@@ -341,11 +350,13 @@ class StoreSchema:
             if not old or not self.counts[name]:
                 continue
             where = f"collection `{name}` already holds {self.counts[name]} records, so"
-            if (old.get("key") or []) != (new.get("key") or []) or bool(old.get("derived")) != bool(
-                new.get("derived")
+            if (
+                (old.get("key") or []) != (new.get("key") or [])
+                or bool(old.get("derived")) != bool(new.get("derived"))
+                or _named(old) != _named(new)
             ):
                 out.append(
-                    f"{where} its `key` and `derived` can't change; make a new collection instead"
+                    f"{where} its `key`, `value` and `derived` can't change; make a new collection instead"
                 )
             for fname, spec in old["fields"].items():
                 if fname not in new["fields"]:
@@ -378,6 +389,8 @@ class StoreSchema:
                 head += ", derived"
             if c.get("key"):
                 head += f", key: {', '.join(c['key'])}"
+            if c.get("value") is not None:
+                head += f", value: {', '.join(c['value']) or 'the key alone'}"
             if c.get("description"):
                 head += f": {c['description']}"
             lines.append(head)

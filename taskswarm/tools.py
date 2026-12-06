@@ -73,10 +73,14 @@ TOOLS = [
                 "collections": {
                     "type": "object",
                     "description": (
-                        "The store's structure: collection name -> {description, fields, key, derived}. `fields` "
-                        "maps a field name to {type, required, enum, min, max, description}; type is one of string, "
-                        "integer, number, boolean, date, url. `key` lists the fields that identify a record (they "
-                        "must be required). Every record also carries `source`, `retrieved`, `source_type`, "
+                        "The store's structure: collection name -> {description, fields, key, value, derived}. "
+                        "`fields` maps a field name to {type, required, enum, min, max, description}; type is one of "
+                        "string, integer, number, boolean, date, url. `key` lists the fields that identify a record "
+                        "(they must be required). `value` lists the fields that are the value: two records of one key "
+                        "agree when these are equal, so a second source confirms the first, and any other field is "
+                        "each record's own. Leave a field worded freely (a note, a description) out of it: no two "
+                        "sources word it alike, so none would ever confirm another. Without `value`, every field is "
+                        "compared; `[]` makes the key the whole value. Every record also carries `source`, `retrieved`, `source_type`, "
                         "`self_reported`, `as_of` and optionally `quote`; don't declare them. Set `derived: true` "
                         "for a collection computed from other records: its records carry `inputs`, `method` and "
                         "`assumptions` instead, which aren't declared either."

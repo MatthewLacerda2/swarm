@@ -236,7 +236,7 @@ def test_a_derived_key_given_again_says_the_stored_record_kept_its_inputs(tmp_pa
     store.write("totals", [total("maker", 1, 2)], "t2", "t2")
     res = store.write("totals", [total("maker", 2, 3)], "t3", "t3")
     assert (res.accepted, res.duplicates) == (0, 1)
-    assert "stored record 1 already holds the same key with the same values" in res.text("totals")
+    assert "stored record 1 already holds the same key with the same value" in res.text("totals")
     assert "One source read twice" not in res.text("totals")
     assert store_line(store, "totals", 0)["inputs"] == [{"collection": "companies", "ids": [1, 2]}]
 
