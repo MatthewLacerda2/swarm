@@ -94,6 +94,9 @@ async def _store_write(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp
             "confirmed": res.confirmed,
             "duplicates": res.duplicates,
             "conflicts": res.conflicts,
+            "unkept": len(
+                res.unkept
+            ),  # stored records whose own fields a reading again gave otherwise
             "flagged": len(res.flagged)
             + len(res.flagged_again),  # how many: what was recognised is never logged
         },

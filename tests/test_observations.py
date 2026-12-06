@@ -11,8 +11,9 @@ from conftest import COLLECTIONS, GOAL, PAGE, FakeLLM, at, lead_script, record, 
 
 from taskswarm import config, handlers, orchestrator, prompts, readme
 from taskswarm import run as runmod
+from taskswarm.observations import READING
 from taskswarm.run import work_dir
-from taskswarm.schema import schema_problems
+from taskswarm.schema import UNIVERSAL, schema_problems
 from taskswarm.store import Store
 
 A, B, C = "https://register.example/acme", "https://news.example/acme", "https://blog.example/acme"
@@ -267,23 +268,54 @@ def test_the_same_source_with_another_note_is_told_its_note_was_not_kept(tmp_pat
     store.write("prices", [plan_price(A, 25, "first wording")], "t1", "t1")
     res = store.write("prices", [plan_price(A + "/", 25, "corrected wording")], "t2", "t2")
     assert (res.accepted, res.duplicates, res.conflicts) == (0, 1, 0)
-    assert res.unkept == [(1, ["note"])]
+    assert res.unkept == {1: ["note"]}
     text = res.text("prices")
     assert (
-        "differ from the stored record of their source in fields outside the key and the value"
-        in text
+        "Given again from the same source, a record differs from the stored one outside the key "
+        "and the value (record 1: `note`): those fields were not kept" in text
     )
-    assert "(record 1: `note`)" in text and "`store_update`" in text
+    assert "`store_update`" in text
     [one] = [json.loads(x) for x in (store.root / "prices.jsonl").read_text().splitlines()]
     assert one["note"] == "first wording"
     # the same wording, spaced or cased otherwise, is the same note; a reopened store knows it
     again = Store(tmp_path / "store")
     res = again.write("prices", [plan_price(A, 25, " First  wording")], "t2", "t2")
-    assert (res.duplicates, res.unkept) == (1, [])
-    assert again.write("prices", [plan_price(A, 25)], "t2", "t2").unkept == [(1, ["note"])]
+    assert (res.duplicates, res.unkept) == (1, {})
+    # what a reading says of its source is the record's own too; one stored record is named once
+    read = {"source_type": "news", "self_reported": False, "as_of": "2025", "quote": "25"}
+    res = again.write(
+        "prices",
+        [plan_price(A, 25, "first wording") | read, plan_price(A, 25, "other"), plan_price(A, 25)],
+        "t2",
+        "t2",
+    )
+    assert res.unkept == {1: ["source_type", "self_reported", "as_of", "quote", "note"]}
+    assert res.text("prices").count("record 1:") == 1
     # once corrected, the store compares with the correction
     again.change("prices", "lead", lambda r: True, "reworded", ids=[1], new_values={"note": "new"})
-    assert again.write("prices", [plan_price(A, 25, "new")], "t2", "t2").unkept == []
+    assert again.write("prices", [plan_price(A, 25, "new")], "t2", "t2").unkept == {}
+    assert set(READING) <= set(UNIVERSAL)
+
+
+def test_a_derived_key_given_again_names_its_own_fields_without_a_source(tmp_path):
+    store = make(tmp_path)
+    store.write("companies", [acme(A)], "t1", "t1")
+    fields = {
+        "region": {"type": "string", "required": True},
+        "total": {"type": "integer"},
+        "basis": {"type": "string"},
+    }
+    store.merge(
+        {"regions": {"derived": True, "key": ["region"], "value": ["total"], "fields": fields}}
+    )
+    how = {"inputs": [{"collection": "companies", "ids": [1]}], "method": "m", "assumptions": ["a"]}
+    north = {"region": "north", "total": 4} | how
+    store.write("regions", [north | {"basis": "one"}], "lead", None)
+    res = store.write("regions", [north | {"basis": "two"}], "lead", None)
+    assert (res.duplicates, res.kept, res.unkept) == (1, [1], {1: ["basis"]})
+    text = res.text("regions")
+    assert "Given again with the same key, a record differs" in text
+    assert "from the same source" not in text
 
 
 def test_without_value_every_field_is_compared(tmp_path):

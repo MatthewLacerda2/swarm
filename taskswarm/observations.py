@@ -13,9 +13,13 @@ A stored record is one observation: a value as one source gave it. The records o
 key are a `Group`: they agree on the `value` fields, and each was read at a different
 source. A second source giving the same value is stored as a record of its own, so
 whoever reads the key sees every source behind it; the same source read again is the
-same observation, and keeps the later `retrieved` (a change, logged like any other). Whether the sources of a group are
-independent is the reviewer's to judge, not a gate's. (Different values for one key are
-a conflict, kept out of the store: store.py.)
+same observation, and keeps the later `retrieved` (a change, logged like any other).
+Its other fields stay the stored record's: the `Group` holds each source's own fields
+(`own_fields`: the declared ones outside the key and the value, and what a reading says
+of its source), and `Group.differs` names those a reading again gives otherwise, so the
+writer is told they were not kept. Whether the sources of a group are independent is the
+reviewer's to judge, not a gate's. (Different values for one key are a conflict, kept
+out of the store: store.py.)
 """
 
 from __future__ import annotations
@@ -95,10 +99,18 @@ def source(rec: dict) -> object:
     return norm(value)
 
 
+# What a record read at a source says of it (schema.UNIVERSAL), beside its declared fields. A
+# reading again keeps the stored record's, so a different one is named; `source`, `retrieved`
+# and `copy_at` are left out: a reading again is expected to change them.
+READING = ("source_type", "self_reported", "as_of", "quote")
+
+
 def own_fields(spec: dict) -> list[str]:
-    """The declared fields that are each record's own: neither the key nor the value."""
+    """The fields that are each record's own: the declared ones outside the key and the
+    value and, unless the collection is derived, what the record says of its source."""
     shared = set(spec.get("key") or []) | set(value_fields(spec))
-    return [f for f in spec["fields"] if f not in shared]
+    reading = () if spec.get("derived") else READING
+    return [f for f in dict.fromkeys([*spec["fields"], *reading]) if f not in shared]
 
 
 @dataclass
@@ -116,9 +128,14 @@ class Group:
             self.own[src] = {f: norm(rec.get(f)) for f in own_fields(spec)}
 
     def differs(self, spec: dict, rec: dict) -> list[str]:
-        """The own fields in which `rec` differs from the stored record of its source."""
+        """The own fields `rec` gives otherwise than the stored record of its source. One it
+        leaves out says nothing, and is not named."""
         stored = self.own.get(source(rec), {})
-        return [f for f in own_fields(spec) if norm(rec.get(f)) != stored.get(f)]
+        return [
+            f
+            for f in own_fields(spec)
+            if rec.get(f) is not None and norm(rec.get(f)) != stored.get(f)
+        ]
 
 
 def disagreements(spec: dict, records: Iterable[dict], changed: set[int]) -> list[str]:

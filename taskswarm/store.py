@@ -52,8 +52,8 @@ class WriteResult:
     # of the duplicates, derived ones: the `_id` of the stored record that holds the key
     kept: list[int] = field(default_factory=list)
     # of the duplicates, those whose own fields (outside the key and the value) differ from the
-    # stored record's: (`_id` of the stored record, the fields), which were not kept
-    unkept: list[tuple[int, list[str]]] = field(default_factory=list)
+    # stored record's: `_id` of the stored record -> the fields, which were not kept
+    unkept: dict[int, list[str]] = field(default_factory=dict)
     flagged: list = field(default_factory=list)  # (`_id`, flags) of the accepted that look personal
     # of the records read again later and not stored by this write: (`_id`, what looks personal in the
     # `copy_at` the later reading brought, the record), told by the handler to whoever can act on it
@@ -98,12 +98,15 @@ class WriteResult:
         if self.unkept:
             shown = "; ".join(
                 f"record {i}: {', '.join(f'`{f}`' for f in fields)}"
-                for i, fields in self.unkept[:20]
+                for i, fields in list(self.unkept.items())[:20]
             ) + (" and more" if len(self.unkept) > 20 else "")
+            again = (
+                "with the same key" if self.kept else "from the same source"
+            )  # a derived one has none
             lines.append(
-                f"{len(self.unkept)} of those already there differ from the stored record of their source in "
-                f"fields outside the key and the value ({shown}). Those fields were not kept: the stored "
-                "record has its own. If yours are right, correct the stored record with `store_update`."
+                f"Given again {again}, a record differs from the stored one outside the key and the value "
+                f"({shown}): those fields were not kept, and the stored record keeps its own. If yours are "
+                "right, correct the stored record with `store_update`."
             )
         if self.conflicts:
             lines.append(
@@ -280,7 +283,8 @@ class Store(StoreSchema, StoreDerivations, StoreCopies, StoreCorrections, StoreP
                                 reading |= {"_copy": copy.name, "copy_at": rec["copy_at"]}
                         res.duplicates += 1
                         if differ := group.differs(spec, rec):
-                            res.unkept.append((sid, differ))
+                            fields = res.unkept.setdefault(sid, [])
+                            fields += [f for f in differ if f not in fields]
                         if spec.get("derived"):
                             res.kept.append(sid)
                         if reading:
