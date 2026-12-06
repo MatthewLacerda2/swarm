@@ -65,7 +65,8 @@ async def _plan(run: Run, agent: str, row: sqlite3.Row, closed: bool, inp: dict)
                 "delays you. Your own report still has to cover the whole task."
             )
         return text, not ok, None
-    ok, text = plan.apply(run, inp)
+    planner = run.call_settings(agent)[0] if row["role"] == "planner" else ""
+    ok, text = plan.apply(run, inp, planner=planner)
     if ok and row["role"] == "planner":
         return text + "\nThe lead takes it from here.", False, Outcome("planned")
     if ok:

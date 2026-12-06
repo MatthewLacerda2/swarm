@@ -96,8 +96,10 @@ def depth(task_id: str) -> int:
     return task_id.count(".") + 1
 
 
-def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
+def apply(run: Run, inp: dict, owner: str | None = None, planner: str = "") -> tuple[bool, str]:
     """Apply a `plan` call. `owner` is None for the lead, or the id of the task a worker is splitting.
+    `planner` is the model of the planner whose plan this is: its acceptance (`planned_by`) is
+    written with the plan, so a run killed right after still knows the planner is done.
 
     Returns (ok, message for the caller).
     """
@@ -317,6 +319,8 @@ def apply(run: Run, inp: dict, owner: str | None = None) -> tuple[bool, str]:
         if not owner:
             db.set_meta("goal", goal)
             db.set_meta("done_when", done_when)
+        if planner:
+            db.set_meta("planned_by", planner)
         for tid in cancel + cascade:
             db.update_task(tid, status="cancelled")
         for tid in touched:

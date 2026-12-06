@@ -433,6 +433,57 @@ async def test_a_planner_removed_on_resume_is_not_credited_with_the_leads_plan(m
         resumed.db.conn.close()
 
 
+async def test_a_plan_accepted_just_before_a_kill_is_the_planners_on_resume(make_run):
+    # killed after the gates accepted the planner's plan, before its turn was settled: the
+    # acceptance was written with the plan, so the resumed run goes to the lead, not the planner
+    scripts = {
+        "planner": [[bash("ls /task")]],
+        "lead": lead_script(None),
+        "a": worker(),
+        "b": worker(),
+    }
+    run, fake = make_run(scripts, plan_model="claude-sonnet-5-5")
+    run.db.add_agent("planner", "planner")
+    ok, text = plan.apply(run, GOAL | {"tasks": [task("a"), task("b", ["a"])]}, planner=OPUS)
+    assert ok, text
+    assert await orchestrator.execute(run) == "done"
+    assert "planner" not in fake.calls and "The planner drafted this plan" in fake.seen["lead"][0]
+    # credited to the model that ran, whatever the run is set to now
+    assert (
+        "plan drafted by the planner claude-opus-5-5, lead"
+        in (run.cfg.run_dir / "README.md").read_text()
+    )
+
+
+async def test_a_resumed_planner_whose_money_is_spent_is_not_called(make_run):
+    scripts = {"planner": [[bash("ls /task")]] * 5, "lead": lead_script(None)}
+    run, fake = make_run(
+        scripts, plan_model=OPUS, output_tokens=20_000, run_budget=5.0, planner_budget=0.8
+    )
+    assert await orchestrator.execute(run) == "failed"
+    assert "it spent its money (planner_budget)" in run.db.get_meta("status_reason")
+    run.db.conn.close()
+    fake2 = FakeLLM(scripts)
+    resumed = runmod.open_run(config.RunConfig.from_dict(run.cfg.to_dict()), fake2)
+    assert await orchestrator.execute(resumed) == "failed"
+    assert fake2.calls == [] and resumed.db.find_agent("lead") is None
+    reason = resumed.db.get_meta("status_reason")
+    assert (
+        "what is left of planner_budget (US$ 0.00 of 0.80) is less than one of its calls" in reason
+    )
+    assert "once one of its calls fits: raise planner_budget" in reason
+    assert resumed.db.one("SELECT 1 FROM events WHERE kind = 'planner_refused'")
+    resumed.db.conn.close()
+
+
+def test_a_planner_is_not_told_a_spend_that_rounds_to_nothing(make_run):
+    run, _ = make_run({}, plan_model=OPUS)
+    run.budget.agent_spent["planner"] = 0.004
+    assert "of which" not in planner.planner_resumed(run)
+    run.budget.agent_spent["planner"] = 0.3
+    assert "US$ 0.80 in all, of which US$ 0.30 is spent," in planner.planner_resumed(run)
+
+
 async def test_a_planner_that_never_plans_stops_the_run(make_run):
     run, fake = make_run(
         {

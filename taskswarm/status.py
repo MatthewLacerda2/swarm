@@ -30,17 +30,20 @@ def _meta(db: sqlite3.Connection, key: str, default: Json = None) -> Any:  # noq
 
 def planner_said(db: sqlite3.Connection, cfg: config.RunConfig) -> str:
     """For a run that called a planner, what the planner gave: credited with the plan only when the
-    gates accepted it (its `planner_done` event). A goal is no sign of it: the lead may have set it,
-    on a run that let the lead plan once the planner was gone. "" for a run with no planner."""
+    gates accepted it (`planned_by`, the model that ran, written with the plan). A goal is no sign
+    of it: the lead may have set it, on a run that let the lead plan once the planner was gone.
+    "" for a run with no planner."""
     if db.execute("SELECT 1 FROM agents WHERE id = 'planner'").fetchone() is None:
         return ""
-    # the planner's model, unless a resume set the run to have none of its own
-    model = cfg.plan_model if cfg.plan_model and cfg.plan_model != cfg.lead_model else ""
-    who = f"the planner {model}".rstrip()
-    planned = db.execute(
+    if by := _meta(db, "planned_by"):
+        return f"plan drafted by the planner {by}"
+    # a run from before `planned_by`: its `planner_done` event, and the model set now
+    if db.execute(
         "SELECT 1 FROM events WHERE kind = 'planner_done' AND json_extract(detail, '$.planned')"
-    ).fetchone()
-    return f"plan drafted by {who}" if planned else f"{who}, no plan accepted from it"
+    ).fetchone():
+        return f"plan drafted by the planner {cfg.plan_model}".rstrip()
+    model = cfg.plan_model if cfg.plan_model and cfg.plan_model != cfg.lead_model else ""
+    return f"the planner {model}".rstrip() + ", no plan accepted from it"
 
 
 def render(run_id: str) -> str:

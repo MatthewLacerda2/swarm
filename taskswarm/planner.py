@@ -28,7 +28,7 @@ def _planner_limits(run: Run) -> str:
     cfg = run.cfg
     spent = run.budget.agent_spent.get("planner", 0.0)
     money = f"US$ {cfg.planner_budget:.2f}" + (
-        f" in all, of which US$ {spent:.2f} is spent," if spent else ""
+        f" in all, of which US$ {spent:.2f} is spent," if round(spent, 2) else ""
     )
     team = (
         f" (the team's are {cfg.max_tokens:,}, as Limits says)"

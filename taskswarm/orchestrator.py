@@ -152,6 +152,7 @@ class Orchestrator(TaskJob, FinalReview):
         cfg = self.run.cfg
         if (
             self.db.get_meta("planner_done")
+            or self.db.get_meta("planned_by")  # its plan was accepted before the run was killed
             or not cfg.plan_model
             or cfg.plan_model == cfg.lead_model
         ):
@@ -165,6 +166,16 @@ class Orchestrator(TaskJob, FinalReview):
                 f"than planner_budget (US$ {cfg.planner_budget:.2f}) or a third of the run's budget "
                 f"(US$ {cfg.run_budget / 3:.2f}) allows",
                 "one of its calls fits: lower plan_max_tokens, or raise planner_budget or --budget",
+            )
+            return False
+        left = self.run.budget.agent_left("planner")
+        if self.db.find_agent("planner") is not None and left < worst:
+            self.db.event(None, "planner_refused", {"worst_call": worst, "left": left})
+            self._stop_without_plan(
+                "the run has no plan yet and its planner was not called again: what is left of "
+                f"planner_budget (US$ {max(left, 0):.2f} of {cfg.planner_budget:.2f}) is less than one of "
+                f"its calls can cost (US$ {worst:.2f})",
+                "one of its calls fits: raise planner_budget",
             )
             return False
         if not cfg.planner_fits():
