@@ -5,10 +5,8 @@ from __future__ import annotations
 
 import contextlib
 import io
-import os
 import shutil
 import unittest
-from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -213,23 +211,6 @@ class Clone(GitWorld):
             self.clone.ruleset()  # this `main` has no ruleset file
         self.assertIn(f"has no {repo.RULESET}", str(missing.exception))
         self.assertIn("`CI ok`", str(missing.exception))
-
-    def test_when_main_first_held_a_line_is_when_it_landed_there(self) -> None:
-        told = ".claude/agents/reviewer.md", "Verdict: does not block"
-        self.advance_main(told[0], "Report your findings.\n")
-        self.clone.fetch([])
-        self.assertIsNone(self.clone.since(*told))
-        written = {"GIT_COMMITTER_DATE": "2026-12-06T10:00:00Z"}
-        with mock.patch.dict(os.environ, written):
-            self.branch("docs", told[0], "Report your findings.\nEnd: Verdict: does not block\n")
-        self.advance_main("c.txt", "main moves on meanwhile\n")
-        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2026-12-07T12:00:00Z"}):
-            git(self.work, "merge", "-q", "--no-ff", "origin/docs", "-m", "Merge docs")
-        git(self.work, "push", "-q", "origin", "HEAD:main")
-        self.advance_main(told[0], "Verdict: does not block, said twice: Verdict: does not block\n")
-        self.clone.fetch([])
-        landed = datetime.fromisoformat(self.clone.since(*told) or "")
-        self.assertEqual(landed, datetime(2026, 12, 7, 12, tzinfo=UTC))
 
     def test_the_worktree_of_a_merged_branch_is_freed_only_when_clean(self) -> None:
         head = self.branch("feat", "b.txt", "new\n")

@@ -149,14 +149,6 @@ class Clone:
         done = talk.git("show", f"{rev}:{path}", cwd=self.root)
         return done.stdout if done.returncode == 0 else None
 
-    def since(self, path: str, text: str) -> str | None:
-        """When `main` first held `text` in `path`: the committer time (ISO 8601)
-        of the first of `main`'s first parents that brought it, a merge read
-        against the `main` it landed on; `None` while `main` holds none."""
-        where = ("--first-parent", "--reverse", "--format=%cI", f"-S{text}", UPSTREAM)
-        out = self.ask("log", *where, "--", path)
-        return next(iter(out.split()), None)
-
     def covers(self, reviewed: str, head: str) -> bool:
         """Whether `head` is `reviewed`'s change and nothing else: its tree is
         exactly what replaying `reviewed` onto `head`'s base gives.

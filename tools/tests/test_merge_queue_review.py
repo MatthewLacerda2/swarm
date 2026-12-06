@@ -11,12 +11,10 @@ from tools.merge_queue.review import Record
 HEAD, OLD = "a" * 40, "b" * 40
 CODERS = {"dev"}
 CLEAR = "Verdict: does not block"
-# When `main` first told the reviewer to give a verdict, and a time either side.
-TOLD, BEFORE, AFTER = "2026-12-07T12:00:00+00:00", "2026-12-07T11:59:59Z", "2026-12-07T12:00:01Z"
 
 
-def found(*bodies: str, login: str = "dev", posted: str = "") -> list[Record]:
-    return review.records([(login, body, "OWNER", posted) for body in bodies], CODERS)
+def found(*bodies: str, login: str = "dev") -> list[Record]:
+    return review.records([(login, body, "OWNER") for body in bodies], CODERS)
 
 
 def named(*bodies: str, login: str = "dev") -> list[str]:
@@ -25,10 +23,6 @@ def named(*bodies: str, login: str = "dev") -> list[str]:
 
 def verdict(body: str) -> str:
     return found(body)[0].verdict
-
-
-def never() -> str | None:
-    raise AssertionError("asked when `main` told the reviewer, for a record with a verdict")
 
 
 class TheRecord(unittest.TestCase):
@@ -54,11 +48,6 @@ class TheRecord(unittest.TestCase):
     def test_only_the_author_or_an_assignee_writes_one(self) -> None:
         self.assertEqual(named(f"## Independent review\nReviewed head: {HEAD}", login="x"), [])
 
-    def test_it_carries_when_it_was_posted(self) -> None:
-        record = f"## Independent review\nReviewed head: {HEAD}\n{CLEAR}"
-        self.assertEqual(found(record, posted=AFTER), [Record(HEAD, "does not block", AFTER)])
-        self.assertEqual(review.records([("dev", record)], CODERS)[0].posted, "")
-
 
 class TheVerdict(unittest.TestCase):
     def test_either_verdict_on_the_line_under_the_head(self) -> None:
@@ -80,8 +69,8 @@ class TheVerdict(unittest.TestCase):
 
 
 class DoesItCoverTheHead(unittest.TestCase):
-    def stands(self, records, covers=lambda sha: False, told=never):
-        return review.stands(records, HEAD, covers, told)
+    def stands(self, records, covers=lambda sha: False):
+        return review.stands(records, HEAD, covers)
 
     def test_a_record_naming_the_head_covers_it(self) -> None:
         records = [Record(OLD, "blocks"), Record(HEAD, "does not block")]
@@ -106,42 +95,38 @@ class DoesItCoverTheHead(unittest.TestCase):
 class AVerdictIsOwed(unittest.TestCase):
     """The case the check must refuse, and the ones it must pass."""
 
-    def stands(self, *records: Record, told: str | None = TOLD, covers=lambda sha: False):
-        return review.stands(list(records), HEAD, covers, lambda: told)
+    def stands(self, *records: Record, covers=lambda sha: False):
+        return review.stands(list(records), HEAD, covers)
 
     def test_a_record_without_a_verdict_is_refused_and_told_the_line(self) -> None:
-        ok, why = self.stands(Record(HEAD, "", AFTER))
+        ok, why = self.stands(Record(HEAD, ""))
         self.assertFalse(ok)
         self.assertIn(f"naming {HEAD} carries no verdict", why[0])
         self.assertIn("`Verdict: blocks` or `Verdict: does not block`", why[0])
-        self.assertIn("an edit of the comment is enough", why[1])
+        self.assertIn("a report that ends with none: `Verdict: blocks` when", why[1])
+        self.assertIn("An edit of the comment is enough", why[1])
+
+    def test_an_old_record_is_held_to_it_too(self) -> None:
+        old = f"## Independent review\nReviewed head: {HEAD}\n\nNo findings."
+        posted = [("dev", old, "OWNER", "2026-12-01T00:00:00Z")]
+        self.assertFalse(review.stands(review.records(posted, CODERS), HEAD, lambda sha: False)[0])
 
     def test_a_record_with_either_verdict_passes(self) -> None:
         for said in ("blocks", "does not block"):
-            self.assertEqual(self.stands(Record(HEAD, said, AFTER)), (True, []), said)
+            self.assertEqual(self.stands(Record(HEAD, said)), (True, []), said)
 
     def test_the_newest_record_for_the_head_is_the_one_judged(self) -> None:
-        self.assertFalse(self.stands(Record(HEAD, "blocks", AFTER), Record(HEAD, "", AFTER))[0])
-        self.assertTrue(self.stands(Record(HEAD, "", AFTER), Record(HEAD, "blocks", AFTER))[0])
+        self.assertFalse(self.stands(Record(HEAD, "blocks"), Record(HEAD, ""))[0])
+        self.assertTrue(self.stands(Record(HEAD, ""), Record(HEAD, "blocks"))[0])
 
     def test_a_clean_rebase_carries_the_reviewed_heads_verdict(self) -> None:
         def same(sha: str) -> bool:
             return sha == OLD
 
-        self.assertTrue(self.stands(Record(OLD, "does not block", AFTER), covers=same)[0])
-        ok, why = self.stands(Record(OLD, "", AFTER), covers=same)
+        self.assertTrue(self.stands(Record(OLD, "does not block"), covers=same)[0])
+        ok, why = self.stands(Record(OLD, ""), covers=same)
         self.assertFalse(ok)
         self.assertIn(f"naming {OLD} carries no verdict", why[0])
-
-    def test_a_record_posted_before_main_told_the_reviewer_needs_none(self) -> None:
-        self.assertTrue(self.stands(Record(HEAD, "", BEFORE))[0])
-
-    def test_none_is_owed_while_main_has_not_told_the_reviewer(self) -> None:
-        self.assertTrue(self.stands(Record(HEAD, "", AFTER), told=None)[0])
-        self.assertTrue(self.stands(Record(HEAD, ""), told=None)[0])
-
-    def test_a_record_of_unknown_time_is_held_to_it(self) -> None:
-        self.assertFalse(self.stands(Record(HEAD, ""))[0])
 
 
 if __name__ == "__main__":

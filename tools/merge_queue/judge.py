@@ -111,12 +111,7 @@ class Judge:
             return []
         coders = {pull.get("author", ""), *pull.get("assignees", [])} - {""}
         found = review.records(self.hub.comments(pull["number"]), coders)
-        ok, why = review.stands(
-            found,
-            head,
-            lambda sha: self.clone.covers(sha, head),
-            lambda: self.clone.since(*review.TOLD),
-        )
+        ok, why = review.stands(found, head, lambda sha: self.clone.covers(sha, head))
         if ok:
             self.reviewed.add(head)
             return []

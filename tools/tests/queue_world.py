@@ -59,8 +59,7 @@ class FakeHub:
         self.repo = "o/r"
         self.pulls: dict[int, dict] = {}
         self.issues: dict[int, dict] = {}
-        # Each PR's comments: (login, body), or (login, body, author_association,
-        # created_at).
+        # Each PR's comments: (login, body), or (login, body, author_association).
         self.notes: dict[int, list[tuple[str, ...]]] = {}
         self.messages: dict[int, list[str]] = {}
         self.settings = ("MERGE_MESSAGE", "PR_TITLE")
@@ -146,7 +145,6 @@ class FakeClone:
         self.files: dict[str, str] = {}  # what `main` has at a path
         self.at: dict[tuple[str, str], str] = {}  # (commit, path): what that commit has there
         self.bases: dict[str, str] = {}  # head -> its merge base, `main` when not named
-        self.told: dict[tuple[str, str], str] = {}  # (path, text): when `main` first held it
 
     def fetch(self, heads):
         pass
@@ -159,9 +157,6 @@ class FakeClone:
 
     def file(self, rev, path):
         return self.at.get((rev, path), self.files.get(path))
-
-    def since(self, path, text):
-        return self.told.get((path, text))
 
     def covers(self, reviewed, head):
         return reviewed == head or frozenset((reviewed, head)) in self.same

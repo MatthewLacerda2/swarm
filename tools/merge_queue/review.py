@@ -31,9 +31,9 @@ may follow further down, for people; the queue reads that line only, and
 takes either value: a `blocks` round whose fixes added no logic ends the
 review (`independent-review`, *Answering the findings*), and whether its
 findings were fixed is the record's own word, which a second line in another
-format would not make truer. A record without the line is refused, unless it
-was posted before `main` told the reviewer to give one ([`TOLD`]): a review
-answered before that has no verdict to copy.
+format would not make truer. A record without the line is refused, however
+old: a report that ended with no verdict still had an outcome, and the
+record states it.
 
 The record is a process guard, not a permission boundary: anyone with write
 access can merge by hand. It keeps an honest pipeline from merging a review
@@ -45,7 +45,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
-from datetime import datetime
 
 
 def heading(title: str) -> re.Pattern[str]:
@@ -73,11 +72,6 @@ BLOCKS, CLEAR = "blocks", "does not block"
 VERDICT = re.compile(
     rf"^[*_`\s]*verdict[*_`\s]*:[*_`\s]*({BLOCKS}|{CLEAR})[*_`\s.]*$", re.IGNORECASE
 )
-# Where `main` tells the reviewer to end its report with a verdict, and the
-# words that tell it: a record posted before `main` first held them is taken
-# without one. Once no open pull request holds such a record, this and
-# [`predates`] can go.
-TOLD = (".claude/agents/reviewer.md", f"Verdict: {CLEAR}")
 
 MISSING = (
     "it hits an `independent-review` trigger and has no `Independent review` comment"
@@ -111,17 +105,16 @@ class Record:
 
     head: str  # the head it names; `""` when its line names none
     verdict: str  # [`BLOCKS`] or [`CLEAR`]; `""` when the line after the head is not one
-    posted: str = ""  # when GitHub says it was posted (ISO 8601); `""` when not known
 
 
 def records(comments: Iterable[tuple[str, ...]], coders: Collection[str]) -> list[Record]:
     """The coders' `Independent review` records, oldest first.
 
-    `comments` are `(login, body, association, posted)` tuples, the last two
-    optional; `coders` the pull request's author and assignees.
+    `comments` are `(login, body, ...)` tuples; `coders` the pull request's
+    author and assignees.
     """
     found = []
-    for login, body, *more in comments:
+    for login, body, *_ in comments:
         first, second, third = top(body, 3)
         if login not in coders or not HEADING.match(first):
             continue
@@ -130,7 +123,6 @@ def records(comments: Iterable[tuple[str, ...]], coders: Collection[str]) -> lis
             Record(
                 head.group(1).lower() if head else "",
                 verdict.group(1).lower() if verdict else "",
-                more[1] if len(more) > 1 else "",
             )
         )
     return found
@@ -150,28 +142,12 @@ def covered(heads: list[str], head: str, covers: Callable[[str], bool]) -> tuple
     return bool(last) and covers(last), last
 
 
-def predates(posted: str, told: str | None) -> bool:
-    """Whether a record posted at `posted` came before `main` told the
-    reviewer to give a verdict, at `told` (`None`: it has not yet). A record
-    whose time is not known never does."""
-    if told is None:
-        return True
-    return bool(posted) and datetime.fromisoformat(posted) < datetime.fromisoformat(told)
-
-
-def stands(
-    found: list[Record],
-    head: str,
-    covers: Callable[[str], bool],
-    told: Callable[[], str | None],
-) -> tuple[bool, list[str]]:
+def stands(found: list[Record], head: str, covers: Callable[[str], bool]) -> tuple[bool, list[str]]:
     """Whether the records cover `head` ([`covered`]) with a verdict, and, when
     not, why and what to do.
 
     The record judged is the newest naming `head`, or else the newest naming
-    a head, when `covers` says `head` is that head's change. `told()` is when
-    `main` first held [`TOLD`] ([`predates`]); it is asked only of a record
-    without a verdict.
+    a head, when `covers` says `head` is that head's change.
     """
     head = head.lower()
     if not found:
@@ -194,12 +170,13 @@ def stands(
             " *Answering the findings*).",
         ]
     judged = next(r for r in reversed(found) if r.head == (last or head))
-    if judged.verdict or predates(judged.posted, told()):
+    if judged.verdict:
         return True, []
     return False, [
         f"{record} naming {judged.head} carries no verdict: its line under"
         f" `Reviewed head:` is not `Verdict: {BLOCKS}` or `Verdict: {CLEAR}`.",
         "Put the last review round's verdict there, the line the reviewer's report"
-        " ends with: an edit of the comment is enough (`independent-review`,"
-        " *Answering the findings*).",
+        f" ends with; a report that ends with none: `Verdict: {BLOCKS}` when the round"
+        f" found something to fix before the merge, else `Verdict: {CLEAR}`. An edit"
+        " of the comment is enough (`independent-review`, *Answering the findings*).",
     ]
