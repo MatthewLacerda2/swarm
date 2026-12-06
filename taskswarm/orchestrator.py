@@ -74,7 +74,7 @@ class Orchestrator(TaskJob, FinalReview):
             )
         elif self._use_planner():
             self._start("planner", self._planner_job())
-        else:
+        elif db.get_meta("status") == "running":  # not stopped by `_use_planner`
             self._start_lead(
                 planned=bool(db.get_meta("goal"))
             )  # a plan the user gave is already set
@@ -143,7 +143,10 @@ class Orchestrator(TaskJob, FinalReview):
     # --- the plan's first draft --------------------------------------------------------------
 
     def _use_planner(self) -> bool:
-        """The planner runs when one is set and one of its calls, at worst, fits the budget."""
+        """The planner runs when one is set and one of its calls, at worst, fits the budget.
+
+        A planner that fits no more on a resumed run (its settings or the budget were changed)
+        stops the run instead: one that already started never leaves the lead to plan alone."""
         cfg = self.run.cfg
         if (
             self.db.get_meta("planner_done")
@@ -152,6 +155,14 @@ class Orchestrator(TaskJob, FinalReview):
         ):
             return False  # no planner, or the lead is the same model and plans itself
         worst = config.worst_call(cfg.plan_model, cfg.plan_max_tokens)
+        if not cfg.planner_fits() and self.db.find_agent("planner") is not None:
+            self._stop_without_plan(
+                f"its next call can cost up to US$ {worst:.2f} ({cfg.plan_max_tokens:,}-token replies on "
+                f"{cfg.plan_model}), more than planner_budget (US$ {cfg.planner_budget:.2f}) or a third "
+                f"of the run's budget (US$ {cfg.run_budget / 3:.2f}) allows",
+                "one of its calls fits: lower plan_max_tokens, or raise planner_budget or --budget",
+            )
+            return False
         if not cfg.planner_fits():
             log.info(
                 "no planner: one %s call can cost up to US$ %.2f, too much for this budget; the lead plans",
@@ -185,12 +196,18 @@ class Orchestrator(TaskJob, FinalReview):
         else:
             self._stop_without_plan(PLANNER_STOPS.get(out.reason, out.reason or out.kind))
 
-    def _stop_without_plan(self, why: str) -> None:
+    def _stop_without_plan(self, why: str, change: str = "") -> None:
+        """Stop a run whose planner gave no plan, saying why and what `resume` needs (`change`)."""
         cfg = self.run.cfg
+        then = (
+            f"another turn once {change}"
+            if change
+            else f"another {cfg.plan_max_calls} calls, with what is left of its money: raise "
+            "planner_budget with --set if that ran out"
+        )
         reason = (
             f"the planner ended without a plan the gates accepted: {why}. No lead was started. "
-            f"`task-swarm resume {cfg.run_id}` gives the planner another {cfg.plan_max_calls} calls, "
-            "with what is left of its money: raise planner_budget with --set if that ran out"
+            f"`task-swarm resume {cfg.run_id}` gives the planner {then}"
         )
         log.info("the run stops: %s", reason)
         self.db.set_meta("status", "failed")

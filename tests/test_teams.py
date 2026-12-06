@@ -352,6 +352,37 @@ async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run
     run2.db.conn.close()
 
 
+async def test_a_resumed_planner_that_no_longer_fits_stops_the_run(make_run):
+    scripts = {
+        "planner": [CUT, planned()],
+        "lead": lead_script(GOAL | {"tasks": [task("x")]}),
+        "a": worker(),
+        "b": worker(),
+    }
+    run, _ = make_run(scripts, plan_model=OPUS, plan_max_calls=1)
+    assert await orchestrator.execute(run) == "failed"
+    run.db.conn.close()
+
+    # resumed with longer replies, one Opus call no longer fits planner_budget: the lead never plans alone
+    for change in ({"plan_max_tokens": 32_000}, {"run_budget": 1.9}):
+        cfg = config.RunConfig.from_dict(run.cfg.to_dict() | change)
+        db = DB(cfg.run_dir / "run.db")
+        db.set_meta("config", cfg.to_dict())  # as `resume --set` stores it
+        db.conn.close()
+        fake = FakeLLM(scripts)
+        resumed = runmod.open_run(cfg, fake)
+        assert await orchestrator.execute(resumed) == "failed"
+        assert fake.calls == [] and resumed.db.find_agent("lead") is None
+        reason = resumed.db.get_meta("status_reason")
+        assert "its next call can cost up to US$ " in reason
+        assert (
+            "gives the planner another turn once one of its calls fits: lower plan_max_tokens"
+            in reason
+        )
+        assert not resumed.db.get_meta("planner_done")
+        resumed.db.conn.close()
+
+
 async def test_a_planner_that_never_plans_stops_the_run(make_run):
     run, fake = make_run(
         {
