@@ -8,11 +8,12 @@ import contextlib
 import io
 import os
 from argparse import Namespace
+from collections.abc import Callable
 from typing import IO
 from unittest import mock
 
 from tools.merge_queue import __main__ as cli
-from tools.merge_queue import aftermath, checks, github, queue, repo, update
+from tools.merge_queue import aftermath, checks, github, queue, repo, talk, update
 from tools.merge_queue.state import LOCK, Held, acquire
 from tools.tests.git_world import GitWorld, git
 from tools.tests.queue_world import CI_OK, FakeHub
@@ -77,6 +78,10 @@ class Checkout(GitWorld):
         assert changed is not None
         self.assertIn("has changes to files git tracks", changed[0])
         self.assertEqual(changed[1], f"git -C {self.work} pull --ff-only origin main")
+        git(self.work, "checkout", "-q", "-b", "feat")  # dirty on a branch: still dirty first
+        self.assertEqual(
+            update.checkout(self.main), (changed[0], f"git -C {self.work} rebase origin/main")
+        )
 
     def test_a_main_with_commits_origin_lacks_is_not_moved(self) -> None:
         self.behind_on_main()
@@ -148,8 +153,19 @@ class SelfUpdate(GitWorld):
             (aftermath.Aftermath, "run", lambda _, pull: (True, ["cleaned."])),
             (queue, "IDLE_SECONDS", 0.1),
             (update, "restart", exec_here),
+            (cli, "lock", self.closed_at_the_end(cli.lock)),
         ):
             self.enterContext(mock.patch.object(target, name, value))
+
+    def closed_at_the_end(self, lock: Callable[..., IO[str]]) -> Callable[..., IO[str]]:
+        """The lock as each run takes it, closed when the test ends as the process would."""
+
+        def taken(*args: object) -> IO[str]:
+            handle = lock(*args)
+            self.addCleanup(handle.close)
+            return handle
+
+        return taken
 
     def head(self) -> str:
         return git(self.work, "rev-parse", "HEAD")
@@ -188,3 +204,26 @@ class SelfUpdate(GitWorld):
         self.assertIn("exit 6: `main` changed the queue's own code;", said)
         self.assertNotIn("GitHub, the network", said)
         self.assertIn('watch: resume: make queue ARGS="--watch --for 0.05"', said)
+
+    def test_a_machine_that_fails_during_the_update_stops_as_a_machine_does(self) -> None:
+        hub, loaded, _ = self.world()
+        down = talk.MachineDown("git status: No space left on device")
+        self.enterContext(mock.patch.object(update, "checkout", side_effect=down))
+        out = io.StringIO()
+        status = runs(["--watch", "--for", "0.05", "--root", str(self.work)], out)
+        self.assertEqual((status, hub.merges, self.head()), (cli.DOWN_STATUS, [1], loaded))
+        said = out.getvalue()
+        self.assertIn("queue: stopped: git status: No space left on device", said)
+        self.assertIn('watch: resume: make queue ARGS="--watch --for 0.05"', said)
+
+    def test_a_watch_that_cannot_start_again_still_gives_its_resume_line(self) -> None:
+        _, _, own = self.world()
+        git(self.work, "push", "-q", "origin", f"{own}:main")  # changed before it starts
+        no_memory = OSError(12, "Cannot allocate memory")
+        self.enterContext(mock.patch.object(update, "restart", side_effect=no_memory))
+        out = io.StringIO()
+        status = runs(["--watch", "--for", "0.05", "--root", str(self.work)], out)
+        self.assertEqual((status, self.head()), (cli.OLD_STATUS, own))
+        said = out.getvalue()
+        self.assertIn("queue: stopped: the watch could not start again:", said)
+        self.assertTrue(said.endswith('watch: resume: make queue ARGS="--watch --for 0.05"\n'))

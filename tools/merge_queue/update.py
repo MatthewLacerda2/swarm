@@ -56,15 +56,15 @@ def checkout(main: str) -> tuple[str, str] | None:
     root = repo.CODE_ROOT
     rebase = f"git -C {root} rebase {repo.UPSTREAM}"
     on = talk.git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=str(root)).stdout.strip()
+    status = talk.git("status", "--porcelain", "--untracked-files=no", cwd=str(root))
+    if status.returncode != 0 or status.stdout.strip():  # first: git rebases no dirty tree
+        return (
+            f"{root} has changes to files git tracks, somebody's work: commit or stash them",
+            pull_command() if on == repo.BASE else rebase,
+        )
     if on != repo.BASE:
         where = f"on `{on}`" if on else "on a detached HEAD"
         return f"{root} is {where}, not `{repo.BASE}`", rebase
-    status = talk.git("status", "--porcelain", "--untracked-files=no", cwd=str(root))
-    if status.returncode != 0 or status.stdout.strip():
-        return (
-            f"{root} has changes to files git tracks, somebody's work: commit or stash them",
-            pull_command(),
-        )
     behind = talk.git("merge-base", "--is-ancestor", "HEAD", main, cwd=str(root))
     if behind.returncode != 0:
         return f"{root}'s `{repo.BASE}` is not behind {main[:7]} by a fast-forward", rebase

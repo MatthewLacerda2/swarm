@@ -77,10 +77,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--mergeable", type=int, metavar="PR", help="judge one PR, read-only")
     parser.add_argument("--root", default=".", help="the checkout to work from")
     # What a watch started again from new code carries over (`update.py`): when
-    # it ends, the lock's open file, and whether it had handed something back.
+    # it ends, the lock's open file, and what it had handed back and still has.
+    # The old code writes this command line and `main`'s new code reads it, so
+    # these options stay accepted, with these meanings, in every later version.
     parser.add_argument("--until", type=float, help=argparse.SUPPRESS)
     parser.add_argument("--lock-fd", type=int, help=argparse.SUPPRESS)
-    parser.add_argument("--handed", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--handed", type=int, action="append", default=[], help=argparse.SUPPRESS)
     opts = parser.parse_args(argv)
     if opts.mergeable is not None and (opts.prs or opts.watch):
         parser.error("--mergeable judges one pull request on its own.")
@@ -92,7 +94,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return opts
 
 
-def resume(opts: argparse.Namespace, queue: Queue) -> str:
+def resume(opts: argparse.Namespace, queue: Queue | None) -> str:
     """The command that carries on where this run stopped; empty when nothing is left.
 
     A named run resumes every name whose turn is not over, not only those
@@ -100,7 +102,8 @@ def resume(opts: argparse.Namespace, queue: Queue) -> str:
     """
     if opts.watch:
         return f'watch: resume: make queue ARGS="--watch --for {opts.watch_for:g}"'
-    left = [n for n in dict.fromkeys(opts.prs) if n not in queue.ended]
+    ended = queue.ended if queue is not None else set()
+    left = [n for n in dict.fromkeys(opts.prs) if n not in ended]
     return f'queue: resume: make queue PRS="{" ".join(map(str, left))}"' if left else ""
 
 
@@ -158,15 +161,19 @@ def run(opts: argparse.Namespace) -> tuple[int, str]:
         if opts.mergeable is not None:
             return mergeable(hub, clone, judged, opts.mergeable), ""
         queue = Queue(opts, hub, clone, memory, judged)
+        for number in opts.handed:  # before the watch started again from new code
+            queue.handed.setdefault(number, "handed back before the watch started again")
         queue.watch() if opts.watch else queue.named(opts.prs)
     except talk.AuthFailed as refused:
         talk.say(f"stopped: {refused}", "The credentials were refused; renew them first.")
         return AUTH_STATUS, stopped(opts, queue)
     except repo.OldCode as old:
-        return old_code(opts, clone, queue, old, held)
+        try:
+            return old_code(opts, clone, queue, old, held)
+        except talk.MachineDown as down:  # the git of the self-update: the disk, the memory
+            return machine_down(opts, queue, down)
     except (talk.Unreachable, talk.MachineDown) as down:
-        talk.say(f"stopped: {down}", "Nothing was decided past this point; run it again.")
-        return DOWN_STATUS, stopped(opts, queue)
+        return machine_down(opts, queue, down)
     except (talk.Refused, ValueError) as answer:
         if opts.mergeable is not None:
             talk.say(f"mergeable #{opts.mergeable}: no", str(answer))
@@ -175,7 +182,7 @@ def run(opts: argparse.Namespace) -> tuple[int, str]:
         return DOWN_STATUS, stopped(opts, queue)
     report(queue)
     last = "" if opts.dry_run else resume(opts, queue)
-    return (HANDED_STATUS if handed(opts, queue) else 0), last
+    return (HANDED_STATUS if queue.handed else 0), last
 
 
 def lock(clone: repo.Clone, opts: argparse.Namespace) -> IO[str]:
@@ -185,9 +192,9 @@ def lock(clone: repo.Clone, opts: argparse.Namespace) -> IO[str]:
     return adopt(opts.lock_fd, path) if opts.lock_fd is not None else acquire(path)
 
 
-def handed(opts: argparse.Namespace, queue: Queue | None) -> bool:
-    """Whether this watch handed anything back, before it started again included."""
-    return opts.handed or bool(queue is not None and queue.handed)
+def machine_down(opts: argparse.Namespace, queue: Queue | None, down: Exception) -> tuple[int, str]:
+    talk.say(f"stopped: {down}", "Nothing was decided past this point; run it again.")
+    return DOWN_STATUS, stopped(opts, queue)
 
 
 def old_code(
@@ -205,7 +212,7 @@ def old_code(
         was, failed = update.bring_up(clone.main)
         if not failed:
             return start_again(opts, clone, queue, old, held, was)
-        blocked = failed, update.pull_command()
+        blocked = f"{failed}: clear what it names", update.pull_command()
     why, command = blocked or ("it holds no lock", update.pull_command())
     talk.say(
         f"stopped: {old}",
@@ -243,21 +250,23 @@ def start_again(
 
 
 def carried(opts: argparse.Namespace, queue: Queue | None, held: IO[str]) -> list[str]:
-    """The command line of the same watch started again: its end and its lock
-    carried over, its `--for` kept for the `resume:` line."""
+    """The command line of the same watch started again: its end, its lock and
+    what it has handed back carried over, its `--for` kept for the `resume:` line.
+    A pull request that merges later leaves the hand-backs (`Queue.land`)."""
+    still = queue.handed if queue is not None else dict.fromkeys(opts.handed)
     argv = [
         *("--watch", "--for", f"{opts.watch_for:g}", "--label", opts.label),
         *("--poll", f"{opts.poll:g}", "--root", str(Path(opts.root).resolve())),
         *("--until", repr(opts.until), "--lock-fd", str(held.fileno())),
     ]
-    return [*argv, "--handed"] if handed(opts, queue) else argv
+    return [*argv, *(arg for number in still for arg in ("--handed", str(number)))]
 
 
 def stopped(opts: argparse.Namespace, queue: Queue | None) -> str:
-    """The report and the `resume:` line of a run that stopped on a failure."""
-    if queue is None:
-        return ""
-    report(queue)
+    """The report and the `resume:` line of a run that stopped on a failure: a
+    run that stopped before its first pass resumes as it was started."""
+    if queue is not None:
+        report(queue)
     return "" if opts.dry_run else resume(opts, queue)
 
 

@@ -81,12 +81,20 @@ class StartAgain(unittest.TestCase):
         argv = cli.carried(opts, queue, lock)
         again = cli.parse(argv)
         self.assertEqual((again.watch_for, again.poll, again.label), (30, 5, "queue"))
-        self.assertEqual((again.until, again.lock_fd, again.handed), (1234.5, 7, False))
-        queue.handed[4] = "CI failed"
-        self.assertTrue(cli.parse(cli.carried(opts, queue, lock)).handed)
+        self.assertEqual((again.until, again.lock_fd, again.handed), (1234.5, 7, []))
         self.assertEqual(
             cli.resume(again, queue), 'watch: resume: make queue ARGS="--watch --for 30"'
         )
+
+    def test_what_is_still_handed_back_is_carried_and_a_merge_drops_it(self) -> None:
+        opts = cli.parse(["--watch", "--until", "1", "--handed", "4", "--handed", "9"])
+        lock = mock.Mock(fileno=mock.Mock(return_value=7))
+        self.assertEqual(cli.parse(cli.carried(opts, None, lock)).handed, [4, 9])
+        queue = make_queue(FakeHub(), FakeClone())
+        queue.handed = {4: "CI failed", 5: "a conflict"}  # #9 merged since: not carried
+        self.assertEqual(cli.parse(cli.carried(opts, queue, lock)).handed, [4, 5])
+        queue.handed.clear()
+        self.assertEqual(cli.parse(cli.carried(opts, queue, lock)).handed, [])
 
     def test_the_interpreter_starts_as_it_did(self) -> None:
         started = ["python3.14", "-I", "-X", "dev", "-m", "tools.merge_queue", "--watch"]
