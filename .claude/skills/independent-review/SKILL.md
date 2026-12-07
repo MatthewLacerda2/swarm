@@ -53,7 +53,7 @@ Before the merge, when the pull request hits any **trigger**:
   lists of dependencies changes, or a dependency is added to a list or moved to another:
   a version changed or a dependency removed is no trigger (`gated` in
   `tools/review_triggers.py`). `uv.lock` counts only when a package the project names
-  (its dependencies, extras and groups) resolves to another first version number, 0.x
+  (its dependencies, extras and groups) resolves to a first version number the base did not, 0.x
   included (`lock_gated`); a package it does not name never counts. `.github/` counts whatever
   changes, a new version of an action included: it is new code running in CI.
 - **A refactor**: the `refactor` label, on the pull request or on an issue it closes,

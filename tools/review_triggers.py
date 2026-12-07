@@ -250,7 +250,8 @@ def first_numbers(lock: str) -> tuple[dict[str, set[str]], set[str]]:
 def lock_gated(before: str | None, after: str | None) -> bool:
     """Whether a `uv.lock` change takes a package the project names to a first
     version number the merge base did not resolve it to. A package removed
-    owes nothing; one new to the lock is an addition, which counts.
+    owes nothing; a named package new to the lock is an addition, which counts. A
+    package the project does not name never counts, whatever it becomes.
 
     `before` and `after` as for [`gated`]: a side that is missing, does not
     parse, or is not shaped like uv's lock counts as a change.

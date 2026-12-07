@@ -124,8 +124,8 @@ is a change here.
    word; an update of dependencies alone needs neither, short of a change of the
    `anthropic` version, which the queue holds for a live check (*Feeding the merge
    queue*). Its review is still owed where it hits a trigger: a workflow or an action
-   (`.github/`) always; a dependency added, or a package the project names crossing a
-   major version in `uv.lock` (with or without `pyproject.toml`). A dependency removed,
+   (`.github/`) always; a dependency added, or a package the project names moving to
+   another major version in `uv.lock` (with or without `pyproject.toml`). A dependency removed,
    or a bump inside a major version, hits none.
    Nobody waits to read the code. A pull request the user said to leave alone is not
    labelled.
