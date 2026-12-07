@@ -67,9 +67,9 @@ is a change here.
   A Markdown-only branch still gets `CI ok`, green with `test` skipped.
 - **A draft runs nothing.** Every job is skipped on a draft, so marking a pull request
   ready is the moment anything is checked (`ready_for_review` starts the run); until
-  then the local gates are all you have. Push first, then mark it ready: a push that
-  lands as the pull request turns ready starts a draft's skipped run in the same
-  concurrency group, which can cancel the real one and leave the head with no `CI ok`.
+  then the local gates are all you have. A draft's run takes a concurrency group of its
+  own, so it never cancels the ready run: push and ready, in either order, end with a
+  real run on the head.
 - **A push to a pull request cancels the run it replaced.** Pushes to `main` are never
   cancelled, so every commit on `main` carries a verdict.
 - **Editing the description or the title starts no run**, and neither does retargeting
@@ -114,11 +114,10 @@ is a change here.
    answers. It runs on the **draft**, before step 3: findings are part of being
    finished, and ready means finished. A pull request that hits no trigger skips this
    step.
-3. **Mark it ready** (`gh pr ready <n>`). That is what starts CI. Wait first until the
-   run the last push started has ended (on a draft it ends at once, every job skipped,
-   `gh pr checks <n>`): readied while it is still starting, the pull request can be left
-   with that skipped run as its last and no real one, and the queue waits for a `CI ok`
-   that never comes. `gh pr ready <n> --undo`, then `gh pr ready <n>`, starts one.
+3. **Mark it ready** (`gh pr ready <n>`). That is what starts CI. One case is left: a
+   push's draft run that GitHub starts more than about 20 seconds after the ready one
+   posts its skipped `CI ok` last, and the head reads as having no run (*Reading its
+   hand-backs*); `gh pr ready <n> --undo`, then `gh pr ready <n>`, clears it.
 4. **Label it `queue`, once merging is approved.** `CLAUDE.md`, *Pull Requests*, says
    when: in a batch, starting the batch was the approval; in a conversation, the user's
    word; an update of dependencies alone needs neither, short of a change of the
@@ -167,7 +166,8 @@ spends no tokens.
   GraphQL, which some proxies refuse). The label is the go-ahead, not the proof. Before
   every merge the queue checks it again: every check `.github/rulesets/main.json` on
   `origin/main` requires (`CI ok`) passed on the head commit; the review record names
-  that head when a trigger hits (`independent-review`, *Answering the findings*); what
+  that head and carries the reviewer's verdict when a trigger hits
+  (`independent-review`, *Answering the findings*); what
   the pull request closes may be closed; the `regression` verdict on the head was
   reached for what it closes now (else the job is re-run and waited on); a change of
   the `anthropic` version `uv.lock` resolves has a `Live check` record for the head
@@ -175,17 +175,21 @@ spends no tokens.
   `origin/main`, the queue says so and stops, and `make mergeable` answers no.
 - **One watch per clone, in the background**:
   `make queue ARGS=--watch > <scratchpad>/queue.log 2>&1`, and follow the log for
-  `HANDED BACK|stopped:|resume:` rather than the watch itself. A watch ends after
-  `--for` minutes (70 by default, 110 at most); its last line is the command that
-  resumes it, and the line before says the exit status in words. A watch is a
-  background command, so it also ends with the session or the machine: after either,
-  start it again with its `resume:` line. A second queue on the same clone exits at
-  once (a lock). `make queue PRS="12 14"` takes named pull requests, label or not,
-  until each merged or was handed back.
-- **The queue stops when `main` changed the queue's own code** since the commit it was
-  loaded from, instead of judging with the old: its `stopped:` line says so. Bring the
-  checkout it runs from up to `origin/main`, then start the watch again with its
-  `resume:` line.
+  `HANDED BACK|stopped:|resume:|updated:` rather than the watch itself. A watch ends
+  after `--for` minutes (70 by default, 110 at most); its last line is the command that
+  resumes it, a stop before its first pass included, and the line before says the exit
+  status in words. A watch is a background command, so it also ends with the session or
+  the machine: after either, start it again with its `resume:` line. A second queue on
+  the same clone exits at once (a lock). `make queue PRS="12 14"` takes named pull
+  requests, label or not, until each merged or was handed back.
+- **When `main` changes the queue's own code**, the queue never judges with the old. A
+  watch run from a clean `main` checkout fast-forwards it and starts again from the new
+  code, keeping its lock, its end time and what it handed back, and says so in one
+  `updated:` line: nothing is left to the session. Any other run stops with status 6:
+  from another branch, from a checkout with changes to tracked files or that `main` is
+  not a fast-forward of, after a fast-forward that failed, and always for a dry run,
+  `make mergeable` or `PRS=`. Its `stopped:` line says why and gives the one command
+  that fixes it; run that, then the `resume:` line.
 - **Ask without acting**: `make mergeable PR=<n>` asks every question the queue asks
   before it merges, read-only (a coder can ask it before readying; from a worktree
   whose `tools/` is behind `main`'s it stops like the queue does, so rebase first);
@@ -207,7 +211,9 @@ pass (a push, an edited description, a review record) merges on its own.
 - **The review lane**: no `Independent review` record, or one naming another head. Run
   `independent-review` on what was pushed since, then post a record naming the new
   head. A rebase that resolved nothing needs nothing: the queue replays the reviewed
-  change onto the new base, and an identical tree counts.
+  change onto the new base, and an identical tree counts. A record without the verdict
+  line under `Reviewed head:` is handed back too: copy the last round's verdict there;
+  an edit of the comment is enough.
 - **What it closes**, in the description, the title or a commit message (the merge
   commit keeps them, and `fixes #N` there closes N too): an issue labelled `planning` or
   `human`, a number that is a pull request or a closed issue, or a branch `N-...` whose
@@ -241,12 +247,13 @@ pass (a push, an edited description, a review record) merges on its own.
   own run ran that job and passed it. Fixing it outranks the batch: a `fix` branch cut
   from the current `main`, labelled `queue`, and the line moves once it merges.
 
-The exit status is the most urgent thing to read: 0 nothing to read, 1 something was
-handed back, 3 GitHub, the network or the machine failed (run it again, once what its
-`stopped:` line names is fixed), 4 another
-queue holds this clone's lock, 5 the credentials were refused or missing (no
-`gh auth login`). `make` turns any failure into its own status 2, which is why the
-status is also said in words.
+The exit status is the most urgent thing to read: 0 nothing to read, 1 something
+handed back is still unmerged, 3 GitHub, the network or the machine failed, and only
+that (run it again, once what its `stopped:` line names is fixed), 4 another queue
+holds this clone's lock, 5 the credentials were refused or missing (no
+`gh auth login`), 6 `main` changed the queue's own code and the run could not bring
+itself up to date (run the command under `stopped:`, then run it again). `make` turns
+any failure into its own status 2, which is why the status is also said in words.
 
 ## The regression check
 

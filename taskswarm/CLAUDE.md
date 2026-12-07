@@ -71,6 +71,12 @@ the project is developed is in the `CLAUDE.md` at the root.
   reviewers: a review is not cut short for money. The calls limit is told to whoever is
   spending it and is a hard stop. Without the notices, workers spent every call on
   useful work and never handed any of it in (seen in a real run).
+- **An agent's call fits what is left of its budget and its task's, at worst**
+  (`Budget.reserve`, `agent._reply_limit`). One that does not fit at full length is
+  made with a shorter reply that does, down to `RunConfig.shortest_reply` of the
+  agent's reply limit, and refused below that, so no agent ends past the figure it was
+  told. A compaction is never shortened. Agents are told both. Without it, nine
+  workers each went past their cap by part of their last call (seen in a real run).
 - **Searches are a shared limit, counted outside the sandbox.** The sandbox's search
   port leads to the run's gate (`searches.py`), not to SearXNG, so every search counts
   however it is made and none goes around the count. A run has `max_searches` (100) for
@@ -85,10 +91,14 @@ the project is developed is in the `CLAUDE.md` at the root.
   may change a record follows who owns the task that wrote it; every change is
   all-or-nothing, passes the write gates, leaves the records of one key in agreement,
   and is logged without the old content.
-- **A record is one source's reading; the records of one key are one value.** A second
-  source that gives a stored value is kept as a record of its own (`observations.py`),
-  the same source read again keeps the later `retrieved` as a logged change, and
-  different values for one key are a conflict, kept out of the store. So a count or a
+- **A record is one source's reading; the records of one key are one value.** The
+  value is the collection's `value` fields (every declared field where it names none);
+  any other field, a note worded freely, belongs to the record that carries it. A
+  second source that gives a stored value is kept as a record of its own
+  (`observations.py`). The same source read again keeps the later `retrieved` as a
+  logged change and the stored record's own fields (`source_type`, `self_reported`,
+  `as_of` and `quote` included), and the writer is told which of theirs differed.
+  Different values for one key are a conflict, kept out of the store. So a count or a
   total takes one record per key. Whether the sources of a key are independent is the
   reviewer's to judge, not a gate's: the reviewer is shown them, each with its kind and
   its date.
@@ -113,12 +123,31 @@ the project is developed is in the `CLAUDE.md` at the root.
   has a CPF's length), so a gate that refused would empty whole tables.
 - **A plan the user gives passes the same gates as one an agent sets** (`plan.give`),
   and no planner is called for it.
+- **A `plan` call whose text opens one of `plan`'s parameters is refused**
+  (`<parameter name="…">`, `plan._markup`): the parameter it swallowed never arrives,
+  and nothing else would say so (seen in a real run). A closing tag alone passes: prose
+  names tags.
+- **A run given a planner never goes on without its plan.** A planner that ends
+  without a plan the gates accepted stops the run (`failed`, with why in
+  `status_reason`): no lead starts, no draft is handed on, and `resume` gives the
+  planner another turn, with its limits told again. The acceptance is written with the
+  plan (the meta key `planned_by`), so a run killed right after it resumes to the lead.
+  The lead plans from nothing only when the run has no planner (`--planner none`), its
+  planner is the lead's own model, or the budget can't afford a planner that never
+  started, which is said before any money is spent. A lead on a weaker model planned
+  alone when a planner ran out of calls (seen in a real run).
 - **A data library that fails its check warns and never stops a run** (`library.warning`):
   the library is the user's, and a table described by half is still data. What is held
   to the check is what the tool writes: a card drafted from a table's files
   (`library_draft.py`) carries a placeholder the check refuses in every field a person
   must give or confirm, the period it found included, and is written only where the
   check reads it.
+- **A library holds data and what is true of its sources, never what an earlier run
+  concluded** (`library.TOP`: `README.md`, `data/` and `lessons/` only). A conclusion
+  can be wrong, it biases the next team, and a team handed an answer stops looking.
+  Run folders, reports and a subject's lessons are kept beside the library, in a folder
+  no run is given. Whether a lesson is a source's is the person's to keep: its name
+  can't tell.
 - **A channel post is a tip: it wakes nobody and changes no task.** Posts ride along
   with something an agent is given anyway (a command's result, the text that woke
   it). Anything that needs an answer or changes a task goes by `send_message`.
@@ -127,8 +156,11 @@ the project is developed is in the `CLAUDE.md` at the root.
   default (`--worker`); inside that, the plan may give a task its own `model`
   (`tasks.model`, checked in `plan.apply`), at most its owner's, and only one whose
   calls an agent's budget covers. `Run.call_settings` is the one place that decides
-  which model an agent's calls use. A reviewer runs on the model of the work it checks.
+  which model an agent's calls use, and `Run.max_tokens(agent)` its reply limit
+  (`plan_max_tokens` for the planner, `max_tokens` for everyone else). A reviewer runs
+  on the model of the work it checks.
 - **Splitting is bounded by checks, not by trust**: depth (`max_depth`), width
   (`max_subtasks`, never one piece), money (a sub-team spends its parent task's
-  budget) and scope (only the lead sets the goal and the store's structure). A new
+  budget; working at once, it can pass it by its calls in flight, and the hard stop
+  bounds that) and scope (only the lead sets the goal and the store's structure). A new
   way to hand work down gets the same four bounds.
