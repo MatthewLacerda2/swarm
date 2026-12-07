@@ -171,6 +171,11 @@ change that finds it.
   for a live check. Either way, once
   approved it is labelled `queue` and the merge queue (`make queue`, `ci-merge`)
   merges it when CI is green.
+- **A dependency removed, or updated inside its major version, owes no review**; one
+  added, or a package the project names crossing a major version (1.x to 2.x, 0.x
+  counting by its first number too), owes one (`tools/review_triggers.py` reads it
+  from `uv.lock`). An update known to break something (its changelog says so, or a
+  gate goes red) is a change to the code, whatever its number.
 - **"Do" an issue means the whole chain**, with no asking between steps: assign the
   user, make the worktree, implement, run the gates, push, open the pull request.
 - **If you can't finish**, don't go silent: push what you have, leave the pull request
