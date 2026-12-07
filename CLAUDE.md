@@ -21,7 +21,9 @@ what it does and how to run it.
 - `taskswarm/tools.py`: the tools every agent has. `handlers.py`, `hand_in.py`,
   `store_tools.py`: what each does, and who may do it.
 - `taskswarm/prompts/system.md`: what every agent is told. `prompts.py`,
-  `assignments.py`: the texts built for one agent and one assignment.
+  `assignments.py`: the texts built for one agent and one assignment, the first
+  message of every role but the planner's. `planner.py`: what the planner is told, its
+  assignment and, on a resume, its limits again.
 - `taskswarm/sandbox.py`, `confinement.py`, `safeio.py`: what keeps agents inside their
   folder.
 - `taskswarm/library.py`: the convention of a `--data` library and its check.

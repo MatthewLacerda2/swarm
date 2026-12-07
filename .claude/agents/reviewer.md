@@ -26,7 +26,8 @@ read with `git` does not load it.
   `task-swarm resume`, `make live-check`.
 - **Probe in the scratchpad.** A test of a claim (a throwaway clone, a scratch
   repository, a script written from the shell) lives under the scratchpad and is
-  deleted afterwards. A hook or an installer is run only with `HOME` and every path it
+  deleted afterwards, each file by its name: the scratchpad is shared by every agent of
+  the batch, so a pattern (`tmp*`) deletes theirs too. A hook or an installer is run only with `HOME` and every path it
   installs to pointed there, so nothing lands on this machine. Never push to, or
   delete a ref on, the real `origin`, and make no call to GitHub that writes: no
   re-run, no label.
@@ -38,3 +39,7 @@ read with `git` does not load it.
 Answer with one entry per finding: `file:line`, the defect in one sentence, a concrete
 failure scenario (inputs or state, then the wrong result or crash), and whether it
 must be fixed before merge. An empty list is a valid answer.
+
+End the report, after the findings, with one line on its own: `Verdict: blocks` when a
+finding must be fixed before the merge, else `Verdict: does not block` (an empty list
+included). The coder copies it into the review's record, where the merge queue reads it.

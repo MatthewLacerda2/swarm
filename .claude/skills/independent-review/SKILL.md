@@ -120,6 +120,9 @@ without `--fix`.
 
 Look especially for: <the steering list for each trigger the PR hits, pasted
 whole>.
+
+End the report with its verdict, on a line of its own: `Verdict: blocks` or
+`Verdict: does not block`.
 ```
 
 ### Steering, by trigger
@@ -139,7 +142,8 @@ Paste every list whose trigger the pull request hits.
   gates as a first write; what a finished run left on disk still reads.
 - **The schedule and the money**: every model call reserves its worst-case cost before
   it is made; the budget, the hard stop and each agent's caps are enforced with the
-  numbers agents are told, and those come from `RunConfig`; no one hands work to a
+  numbers agents are told, and those come from `RunConfig`; a call's worst case fits
+  what is left of its agent's budget and of its task's; no one hands work to a
   stronger model than its own; state is written before the next step, so a killed run
   resumes; no search goes around the count; a limit is announced before it stops
   anyone, and the budget is never told to a reviewer.
@@ -185,16 +189,24 @@ be wrong, so every finding is checked against the code first. Then:
    step 2's push>`. The merge queue counts the record for that head only, or for a
    rebase of it that resolved nothing (its tree is exactly the reviewed change replayed
    onto the new base); anything else pushed after it owes a review of the new commits
-   and a new record naming the new head. Post it from the pull request's author or an
-   assignee: nobody else's counts.
-4. When the fixes rework a gate, what agents are told, or the logic substantially, one
-   more reviewer reads the new diff. Otherwise one round is the review. When two rounds
-   have each found a hole in the same mechanism, the third replaces the mechanism
-   rather than patching it again. A new defect is most often in the code an answer
-   added, so the next reviewer is given only the answer's commits (the template's first
-   line names them, and how to read them), and the relay that precedes it says so: the
-   coder keeps the answer in commits of its own, pushes and stops there, and the record
-   and ready wait for the last round. The record then lists every round.
+   and a new record naming the new head. The line right under `Reviewed head:` is the
+   last round's verdict, copied from the last line of its report: `Verdict: blocks` or
+   `Verdict: does not block`. A report that ends with none still had an outcome:
+   `blocks` when the round found something to fix before the merge. Earlier rounds'
+   verdicts go further down, with their rounds. The queue reads only that line and
+   takes either value: whether a `blocks` owes another round is step 4's. Post it from
+   the pull request's author or an assignee: nobody else's counts.
+4. **The verdict decides whether there is another round.** `does not block`: whatever
+   is worth taking is fixed, pushed and recorded, and the review is over. `blocks`: the
+   must-fix findings are fixed, and when the answer added logic (it reworks a gate,
+   what agents are told, or the code substantially) one more reviewer reads it;
+   otherwise one round is the review. When two rounds have each found a hole in the
+   same mechanism, the third replaces the mechanism rather than patching it again. A
+   new defect is most often in the code an answer added, so the next reviewer is given
+   only the answer's commits (the template's first line names them, and how to read
+   them), and the relay that precedes it says so: the coder keeps the answer in commits
+   of its own, pushes and stops there, and the record and ready wait for the last
+   round. The record then lists every round.
 
 Then the pull request carries on along `ci-merge` to merged. The review runs alongside
 the gates and CI; it never replaces them.

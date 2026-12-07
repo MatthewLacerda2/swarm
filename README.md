@@ -124,8 +124,9 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   `aggregator`, `forum` or `other`), `self_reported` (the subject speaking about
   itself) and `as_of` (the date the information refers to, or `unknown`). These are
   facts a reviewer can check against the page, not a grade of how reliable it is.
-  Two records with the same key and different values are a
-  conflict: the first is kept and both are logged as a signal.
+  Two records with the same key that differ in the collection's `value` fields (every
+  declared field, where it names none) are a conflict: the first is kept, and the one
+  not stored is logged as a signal (`signals.jsonl`).
 - **A stored record can be corrected or removed** (`store_update`, `store_delete`), by
   the agent that wrote it or by the owner of its task; the lead can change any. The
   corrected record passes the same checks, a change is applied whole or not at all,
