@@ -351,22 +351,6 @@ async def test_an_agent_never_ends_past_the_budget_it_was_told(make_run):
     books_balance(run)
 
 
-async def test_a_task_counts_what_its_agents_have_reserved(make_run):
-    """Agents of one task working at once: each call's worst case is held against the
-    task's budget until it is settled, so together they can't pass it either."""
-    run, _ = make_run({}, task_budget=0.05)
-    for agent, tree in (("big.x", "big.x"), ("big.y", "big.y"), ("other", "other")):
-        run.db.add_agent(agent, "worker", tree)
-    held = run.budget.reserve("big.x", 0.03)
-    assert isinstance(held, llm.Reservation) and held.tree == "big"
-    assert run.budget.tree_left("big.y") == pytest.approx(0.02)
-    assert run.budget.tree_left("other") == pytest.approx(0.05)
-    assert run.budget.reserve("big.y", 0.03) == "task_budget"
-    run.budget.release(held)
-    assert run.budget.tree_left("big.y") == pytest.approx(0.05)
-    assert isinstance(run.budget.reserve("big.y", 0.03), llm.Reservation)
-
-
 async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_it(
     make_run, monkeypatch
 ):

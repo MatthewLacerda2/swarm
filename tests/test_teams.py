@@ -198,7 +198,8 @@ async def test_a_sub_team_spends_its_task_budget(make_run):
     )
     assert await orchestrator.execute(run) == "done"
     assert run.db.task("big")["status"] == "failed" and run.db.task("other")["status"] == "done"
-    assert run.db.tree_spent("big") <= 0.035
+    # each call fits what the task has settled; calls in flight at once may pass it together
+    assert run.db.tree_spent("big") < 0.035 + 0.011
     assert any("used up the task's budget" in (t["findings"] or "") for t in run.db.tasks())
     assert all(t["status"] in ("failed", "cancelled", "done") for t in run.db.descendants("big"))
 

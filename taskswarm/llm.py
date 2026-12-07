@@ -161,18 +161,21 @@ def fitting_reply(
 class Reservation:
     amount: float
     agent: str
-    tree: str | None = None  # the top-level task whose budget the agent spends
 
 
 class Budget:
     """Run budget (the wind-down starts there), hard stop, per-agent and per-task budgets.
 
     Every call reserves its worst case first (`worst_case_cost`), and is refused unless
-    that fits what is left of the run before its hard stop, of the agent's own budget and
-    of its task's, what the task's other agents have reserved counted. So neither
-    parallel agents nor one agent's last call push spending past a limit, unless a prompt
-    is well over its estimate and mostly written to the cache; a long-prompt price is
-    always reserved for a prompt that could cross its line. Nothing here awaits, so no
+    that fits what is left of the run before its hard stop (what every call in flight has
+    reserved counted), of the agent's own budget and of its task's (what is settled). So
+    parallel agents can't push spending past the hard stop, nor one agent's last call past
+    its own budget, unless a prompt is well over its estimate and mostly written to the
+    cache; a long-prompt price is always reserved for a prompt that could cross its line.
+    A task's budget counts only what is settled: the calls in flight of its sub-team can
+    pass it together by their worst cases, which the hard stop still bounds. Holding them
+    against it instead would refuse a piece for its siblings' worst cases, which are many
+    times what they cost, and that refusal fails the task. Nothing here awaits, so no
     lock is needed.
     """
 
@@ -182,7 +185,6 @@ class Budget:
         self.hard_stop = cfg.hard_stop
         self.spent = db.total_spent()
         self.reserved = 0.0
-        self.tree_reserved: dict[str, float] = {}
         self.agent_spent: dict[str, float] = {r["id"]: r["spent"] for r in db.agents()}
         self.hard_stopped = False
 
@@ -202,22 +204,16 @@ class Budget:
     def agent_left(self, agent: str) -> float:
         return self.agent_limit(agent) - self.agent_spent.get(agent, 0.0)
 
-    def _tree(self, agent: str) -> str | None:
-        row = self.db.find_agent(agent)
-        return row["task"].split(".")[0] if row is not None and row["task"] else None
-
     def tree_left(self, agent: str) -> float:
-        """What is left of the budget of the top-level task this agent works under, less
-        what the calls in flight under it have reserved.
+        """What is left of the budget of the top-level task this agent works under.
 
         A sub-team spends its parent task's money: splitting a task buys parallel
         work and fresh memories, never more budget.
         """
-        tree = self._tree(agent)
-        if tree is None:
+        row = self.db.find_agent(agent)
+        if row is None or not row["task"]:
             return math.inf
-        spent = self.db.tree_spent(tree) + self.tree_reserved.get(tree, 0.0)
-        return self.cfg.task_budget - spent
+        return self.cfg.task_budget - self.db.tree_spent(row["task"].split(".")[0])
 
     def room(self, agent: str) -> float:
         """The most this agent's next call may cost: what is left of its own budget and of
@@ -237,18 +233,10 @@ class Budget:
             self.db.event(agent, "hard_stop", {"spent": self.spent, "reserved": self.reserved})
             return "hard_stop"
         self.reserved += amount
-        tree = self._tree(agent)
-        if tree is not None:
-            self.tree_reserved[tree] = self.tree_reserved.get(tree, 0.0) + amount
-        return Reservation(amount, agent, tree)
-
-    def _unhold(self, res: Reservation) -> None:
-        self.reserved -= res.amount
-        if res.tree is not None:
-            self.tree_reserved[res.tree] -= res.amount
+        return Reservation(amount, agent)
 
     def settle(self, res: Reservation, actual: float) -> None:
-        self._unhold(res)
+        self.reserved -= res.amount
         self.spent += actual
         self.agent_spent[res.agent] = self.agent_spent.get(res.agent, 0.0) + actual
         self.db.execute(
@@ -257,7 +245,7 @@ class Budget:
         )
 
     def release(self, res: Reservation) -> None:
-        self._unhold(res)
+        self.reserved -= res.amount
 
     def crossed(self) -> int | None:
         """The highest notice mark passed since the last call, if any; remembered in the database."""
