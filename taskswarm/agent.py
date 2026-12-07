@@ -362,7 +362,9 @@ async def _compact(
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
         prices, ceiling = config.prices(model), _ceiling(run, messages, est)
-        reply = _reply_limit(run, agent, prices, est + FRAMING, ceiling)
+        # Never shortened: a summary cut short is paid for and fails, and the task with it
+        # for its memory, not its money. One that does not fit is refused like any call.
+        reply = run.max_tokens(agent)
         res = run.budget.reserve(agent, llm.worst_case_cost(prices, est + FRAMING, reply, ceiling))
         if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
             run.db.event(agent, "stopped", {"reason": res})

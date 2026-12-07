@@ -351,6 +351,18 @@ async def test_an_agent_never_ends_past_the_budget_it_was_told(make_run):
     books_balance(run)
 
 
+async def test_a_compaction_is_never_shortened_and_is_refused_for_the_money(make_run):
+    """Money for a shortened reply is not money for a summary: a compaction that does not
+    fit at its full length is refused before it is sent."""
+    run, fake = make_run({"lead": ["Waiting."]})
+    messages = lead_said()
+    ceiling = agentmod._ceiling(run, messages, 3000)
+    worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 0.001  # 10,000 tokens fit
+    assert await agentmod._compact(run, "lead", messages, 3000) == (None, 3000, "agent_budget")
+    assert fake.compactions == 0
+
+
 async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_it(
     make_run, monkeypatch
 ):
