@@ -385,3 +385,12 @@ def test_the_planner_has_replies_of_its_own():
         k: v for k, v in config.RunConfig(run_id="x").to_dict().items() if k != "plan_max_tokens"
     }
     assert config.RunConfig.from_dict(old | {"max_tokens": 9_000}).plan_max_tokens == 9_000
+
+
+@pytest.mark.parametrize("share", [0, -0.1, 1.5])
+def test_a_reply_is_shortened_by_a_share_of_its_limit(share):
+    """0 would send a call with no room for a reply; over 1 would refuse every short call."""
+    assert config.RunConfig(run_id="x").problems() == []
+    assert config.RunConfig(run_id="x", shortest_reply=1).problems() == []
+    problems = config.RunConfig(run_id="x", shortest_reply=share).problems()
+    assert any(f"shortest_reply is {share}: it is the share" in p for p in problems), problems

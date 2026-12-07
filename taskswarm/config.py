@@ -170,6 +170,10 @@ class RunConfig:
     # Calls
     concurrency: int = 8
     max_tokens: int = 12_000
+    # A reply shortened to fit what is left of an agent's money (agent._reply_limit) is made only
+    # down to this share of the agent's reply limit: shorter, it is mostly thinking cut off and
+    # paid for nothing, so the call is refused for the money instead.
+    shortest_reply: float = 0.25
     output_chars: int = 4_000
     max_calls: int = 150  # model calls one agent may make on one assignment
     max_searches: int = 100  # web searches in the whole run, everyone's together; 0 = no limit
@@ -261,6 +265,12 @@ class RunConfig:
                     f"to US$ {need / 3:.2f}. Set {name} to at least US$ {need:.2f} (--set {name}=...), or "
                     "raise --budget, which the caps grow with."
                 )
+        if not 0 < self.shortest_reply <= 1:
+            out.append(
+                f"shortest_reply is {self.shortest_reply}: it is the share of an agent's reply limit a reply "
+                "may be shortened to near the end of its money, more than 0 and at most 1. Leave it at 0.25, "
+                "its default, or set another (--set shortest_reply=...)."
+            )
         if self.data_dir and not Path(self.data_dir).is_dir():
             out.append(f"data_dir {self.data_dir!r} is not a folder")
         return out

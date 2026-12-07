@@ -6,6 +6,9 @@ worst case (`worst_case_cost`): the estimated prompt all written to the 1-hour c
 the full output, +20%, at the long-prompt price whenever the prompt could be over that
 line (its ceiling, agent.py: the estimate, with a token for every byte it guessed at and
 a margin for what the API adds).
+The worst case must fit what is left of the agent's own budget and of its task's: a call
+that would not is made with a shorter reply that fits (`fitting_reply`, agent.py's
+`_reply_limit`), or refused when that reply would be too short to do anything.
 `Budget.settle` then books what the call really cost; a call that ended without its
 response books what is known of it (`Unfinished`), and one the API never accepted books
 nothing. So a call costs more than was reserved for it only when its prompt is well over
@@ -136,6 +139,21 @@ def worst_case_cost(
     return mult * (prompt_tokens * prices.cache_write_1h + max_tokens * prices.output) / 1e6 * 1.2
 
 
+def fitting_reply(
+    prices: config.Prices, prompt_tokens: int, max_tokens: int, ceiling: int, room: float
+) -> int:
+    """The longest reply, up to `max_tokens`, whose call costs at most `room` at worst
+    (`worst_case_cost`); 0 when not even the prompt fits."""
+    base = worst_case_cost(prices, prompt_tokens, 0, ceiling)
+    per_token = worst_case_cost(prices, prompt_tokens, 1, ceiling) - base
+    if room < base:
+        return 0
+    n = min(max_tokens, math.floor((room - base) / per_token))
+    while n > 0 and worst_case_cost(prices, prompt_tokens, n, ceiling) > room:
+        n -= 1  # the division's rounding, never more than a token or two
+    return n
+
+
 # --- the budget ------------------------------------------------------------------------
 
 
@@ -146,12 +164,19 @@ class Reservation:
 
 
 class Budget:
-    """Run budget (the wind-down starts there), hard stop, per-agent budgets.
+    """Run budget (the wind-down starts there), hard stop, per-agent and per-task budgets.
 
-    Every call reserves its worst case first (`worst_case_cost`), so parallel agents
-    can't push spending past the hard stop unless a prompt is well over its estimate and
-    mostly written to the cache; a long-prompt price is always reserved for a prompt that
-    could cross its line. Nothing here awaits, so no lock is needed.
+    Every call reserves its worst case first (`worst_case_cost`), and is refused unless
+    that fits what is left of the run before its hard stop (what every call in flight has
+    reserved counted), of the agent's own budget and of its task's (what is settled). So
+    parallel agents can't push spending past the hard stop, nor one agent's last call past
+    its own budget, unless a prompt is well over its estimate and mostly written to the
+    cache; a long-prompt price is always reserved for a prompt that could cross its line.
+    A task's budget counts only what is settled: the calls in flight of its sub-team can
+    pass it together by their worst cases, which the hard stop still bounds. Holding them
+    against it instead would refuse a piece for its siblings' worst cases, which are many
+    times what they cost, and that refusal fails the task. Nothing here awaits, so no
+    lock is needed.
     """
 
     def __init__(self, db: DB, cfg: config.RunConfig) -> None:
@@ -190,13 +215,18 @@ class Budget:
             return math.inf
         return self.cfg.task_budget - self.db.tree_spent(row["task"].split(".")[0])
 
+    def room(self, agent: str) -> float:
+        """The most this agent's next call may cost: what is left of its own budget and of
+        its task's."""
+        return min(self.agent_left(agent), self.tree_left(agent))
+
     def reserve(self, agent: str, amount: float) -> Reservation | str:
-        """A reservation, or the reason the call can't be made."""
+        """A reservation, or the reason the call can't be made: its worst case does not fit."""
         if self.hard_stopped:
             return "hard_stop"
-        if self.agent_left(agent) <= 0:
+        if amount > self.agent_left(agent):
             return "agent_budget"
-        if self.tree_left(agent) <= 0:
+        if amount > self.tree_left(agent):
             return "task_budget"
         if self.spent + self.reserved + amount > self.hard_stop:
             self.hard_stopped = True

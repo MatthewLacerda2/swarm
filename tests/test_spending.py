@@ -14,7 +14,7 @@ from anthropic.types.beta import BetaMessage
 from conftest import GOAL, PRICES, bash, broken, call, lead_script, task, tool_calls
 
 from taskswarm import agent as agentmod
-from taskswarm import config, llm, orchestrator, status
+from taskswarm import config, llm, orchestrator, outcome, planner, prompts, status
 
 
 def usage_rows(run, agent: str) -> list:
@@ -302,3 +302,89 @@ async def test_a_prompt_estimated_under_the_line_and_billed_over_it_stays_in_the
     assert run.db.task("a")["status"] == "running"  # kept for `resume`, not failed
     assert run.db.agent("a")["context_est"] < 100_000  # the estimate was under the line
     books_balance(run)
+
+
+# --- an agent's last call fits its own budget (issue 80) -------------------------------------
+
+
+def lead_said() -> list[dict]:
+    return [{"role": "user", "content": [{"type": "text", "text": "You are `lead`."}]}]
+
+
+@pytest.mark.parametrize(
+    ("over", "reply"),
+    [(0.0, 12_000), (0.0036, 6_000), (0.0055, None)],
+    ids=["fits", "shortened", "refused"],
+)
+async def test_a_call_whose_worst_case_does_not_fit_the_agents_money_is_shortened_or_refused(
+    make_run, over, reply
+):
+    """Left with less than one worst-case call, an agent's call gets the longest reply its
+    money covers at worst; too short to do anything, it is refused before it is made."""
+    run, fake = make_run({"lead": ["Waiting."]})
+    messages = lead_said()
+    ceiling = agentmod._ceiling(run, messages, 3000)
+    worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + over
+    resp, why, allowed = await agentmod._call(run, "lead", messages, 3000)
+    if reply is None:
+        assert (resp, why, allowed) == (None, "agent_budget", 0) and "lead" not in fake.calls
+        return
+    assert why == "" and allowed == fake.max_tokens["lead"]
+    assert allowed == pytest.approx(reply, abs=10) and allowed >= 12_000 * run.cfg.shortest_reply
+    assert llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, allowed, ceiling) <= (
+        run.cfg.lead_budget - (run.cfg.lead_budget - worst + over)
+    )
+    books_balance(run)
+
+
+async def test_an_agent_never_ends_past_the_budget_it_was_told(make_run):
+    """A worker that never hands in, with replies of its whole limit (about US$ 0.006 each):
+    the old check let its last call start with any money left and end past the budget."""
+    run, fake = make_run(
+        one_task(lambda messages: [bash("true")]), output_tokens=12_000, agent_budget=0.033
+    )
+    await orchestrator.execute(run)
+    assert run.db.task("a")["findings"] == "its agent has not enough budget left for another call"
+    assert run.budget.agent_spent["a"] <= 0.033
+    assert [r["output_tokens"] < 12_000 for r in usage_rows(run, "a")] == [False] * 4 + [True]
+    books_balance(run)
+
+
+async def test_a_compaction_is_never_shortened_and_is_refused_for_the_money(make_run):
+    """Money for a shortened reply is not money for a summary: a compaction that does not
+    fit at its full length is refused before it is sent."""
+    run, fake = make_run({"lead": ["Waiting."]})
+    messages = lead_said()
+    ceiling = agentmod._ceiling(run, messages, 3000)
+    worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 0.001  # 10,000 tokens fit
+    assert await agentmod._compact(run, "lead", messages, 3000) == (None, 3000, "compact_budget")
+    assert fake.compactions == 0
+    assert outcome.STOP_REASONS["compact_budget"] == (
+        "its agent has not enough budget left to compact its memory at full length"
+    )
+    assert (
+        "A compaction of your memory (below) is never shortened: once what is left no longer"
+        in (prompts.system_prompt(run.cfg))
+    )
+
+
+async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_it(make_run):
+    """The share told to the team and to the planner is the run's, and `_reply_limit` uses it."""
+    run, fake = make_run({"lead": ["Waiting."]}, plan_model="claude-opus-5-5", shortest_reply=0.5)
+    assert "your replies are shortened to what it covers, down to 50% of the reply limit" in (
+        prompts.system_prompt(run.cfg)
+    )
+    assert "down to 50% of that limit; under that your money has run out" in (
+        planner.planner_first(run)
+    )
+    assert "the next compaction stops you, and the run with you" in planner.planner_first(run)
+    messages = lead_said()
+    ceiling = agentmod._ceiling(run, messages, 3000)
+    worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)
+    per_token = worst - llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 11_999, ceiling)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 6_100 * per_token
+    assert await agentmod._call(run, "lead", messages, 3000) == (None, "agent_budget", 0)
+    run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 5_900 * per_token
+    assert (await agentmod._call(run, "lead", messages, 3000))[2] == pytest.approx(6_100, abs=2)

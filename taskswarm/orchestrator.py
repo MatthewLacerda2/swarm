@@ -37,7 +37,8 @@ FINISHED = ("done", "done_with_gaps", "done_unverified")
 # Why the planner stopped without a plan, in words for the user (outcome.STOP_REASONS speaks of tasks).
 PLANNER_STOPS = {
     "calls": "it used all its calls (plan_max_calls)",
-    "agent_budget": "it spent its money (planner_budget)",
+    "agent_budget": "it has not enough money left for another call (planner_budget)",
+    "compact_budget": "it has not enough money left to compact its memory at full length (planner_budget)",
     "context": "its memory overflowed",
     "api_error": "the model API kept failing",
     "silent": "it stopped without calling `plan`",
@@ -174,8 +175,9 @@ class Orchestrator(TaskJob, FinalReview):
             self._stop_without_plan(
                 "the run has no plan yet and its planner was not called again: what is left of "
                 f"planner_budget (US$ {max(left, 0):.2f} of {cfg.planner_budget:.2f}) is less than one of "
-                f"its calls can cost (US$ {worst:.2f})",
-                "one of its calls fits: raise planner_budget",
+                f"its calls can cost at full length (US$ {worst:.2f}), so it could make only shortened "
+                "replies, or none",
+                "one of its calls fits at full length: raise planner_budget",
             )
             return False
         if not cfg.planner_fits():

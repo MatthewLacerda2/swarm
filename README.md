@@ -162,7 +162,10 @@ Under it, reused from [swarm](https://github.com/MatthewLacerda2/swarm):
   mostly written to the cache. At the run budget no new task starts and the lead is
   asked to deliver; at the hard stop (1.2 x) the run pauses and can be resumed with
   more. Each agent has its own cap, and so does each top-level task with everything
-  under it.
+  under it. A call whose worst case does not fit what is left of them is made with a
+  shorter reply that fits, or, when that reply would be under a quarter of the agent's
+  limit, not made and the agent stops. So an agent never passes its cap; a sub-team
+  working at once can pass its task's by the calls it has in flight.
 - **Limits are announced.** The lead and the workers at work are told when 80% of the
   run budget is used, then at every 5%, then at every 1% from 95%, and asked to put
   what is left where it is worth most. An agent gets the same notices about its own
