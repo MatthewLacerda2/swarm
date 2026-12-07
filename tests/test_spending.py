@@ -345,7 +345,7 @@ async def test_an_agent_never_ends_past_the_budget_it_was_told(make_run):
         one_task(lambda messages: [bash("true")]), output_tokens=12_000, agent_budget=0.033
     )
     await orchestrator.execute(run)
-    assert run.db.task("a")["findings"] == "its agent ran out of budget"
+    assert run.db.task("a")["findings"] == "its agent has not enough budget left for another call"
     assert run.budget.agent_spent["a"] <= 0.033
     assert [r["output_tokens"] < 12_000 for r in usage_rows(run, "a")] == [False] * 4 + [True]
     books_balance(run)

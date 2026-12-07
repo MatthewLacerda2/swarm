@@ -200,7 +200,10 @@ async def test_a_sub_team_spends_its_task_budget(make_run):
     assert run.db.task("big")["status"] == "failed" and run.db.task("other")["status"] == "done"
     # each call fits what the task has settled; calls in flight at once may pass it together
     assert run.db.tree_spent("big") < 0.035 + 0.011
-    assert any("used up the task's budget" in (t["findings"] or "") for t in run.db.tasks())
+    assert any(
+        "not enough of the task's budget left for another call" in (t["findings"] or "")
+        for t in run.db.tasks()
+    )
     assert all(t["status"] in ("failed", "cancelled", "done") for t in run.db.descendants("big"))
 
 
@@ -464,7 +467,9 @@ async def test_a_resumed_planner_whose_money_is_spent_is_not_called(make_run):
         scripts, plan_model=OPUS, output_tokens=20_000, run_budget=5.0, planner_budget=0.8
     )
     assert await orchestrator.execute(run) == "failed"
-    assert "it spent its money (planner_budget)" in run.db.get_meta("status_reason")
+    assert "it has not enough money left for another call (planner_budget)" in run.db.get_meta(
+        "status_reason"
+    )
     assert run.budget.agent_spent["planner"] <= 0.8  # its last calls were shortened, then refused
     run.db.conn.close()
     fake2 = FakeLLM(scripts)
@@ -473,9 +478,10 @@ async def test_a_resumed_planner_whose_money_is_spent_is_not_called(make_run):
     assert fake2.calls == [] and resumed.db.find_agent("lead") is None
     reason = resumed.db.get_meta("status_reason")
     assert (
-        "what is left of planner_budget (US$ 0.13 of 0.80) is less than one of its calls" in reason
+        "what is left of planner_budget (US$ 0.13 of 0.80) is less than one of its calls can cost at "
+        "full length (US$ 0.65), so it could make only shortened replies, or none" in reason
     )
-    assert "once one of its calls fits: raise planner_budget" in reason
+    assert "once one of its calls fits at full length: raise planner_budget" in reason
     assert resumed.db.one("SELECT 1 FROM events WHERE kind = 'planner_refused'")
     resumed.db.conn.close()
 
