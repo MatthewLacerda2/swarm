@@ -4,7 +4,6 @@ other roles' first messages are in assignments.py."""
 
 from __future__ import annotations
 
-from . import config
 from .prompts import identity
 from .run import Run
 
@@ -43,7 +42,7 @@ def _planner_limits(run: Run) -> str:
         f"- Each of your replies can be at most {cfg.plan_max_tokens:,} tokens, your thinking included{team}. "
         "A `plan` call is one reply, so the whole plan has to fit in it after your thinking. A reply cut off "
         "at the limit does nothing, and is paid for all the same. Near the end of your money a reply is "
-        f"shortened to what is left covers at its worst, down to {config.SHORTEST_REPLY:.0%} of that limit; "
+        f"shortened to what is left covers at its worst, down to {cfg.shortest_reply:.0%} of that limit; "
         "under that your money has run out.\n"
         "- The gates check the plan when you send it. If they refuse it, nothing is set: fix what they list "
         "and call `plan` again.\n"

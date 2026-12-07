@@ -116,11 +116,6 @@ def worst_call(model: str, max_tokens: int, prompt_tokens: int = 8_000) -> float
 DATA_README_CHARS = 8_000  # how much of the data folder's README.md goes in the system prompt
 MESSAGE_CHARS = 4_000  # the longest message one agent can send another, or the store sends for it
 
-# A reply shortened to fit what is left of an agent's money (agent._reply_limit) is made only
-# down to this share of the agent's reply limit: shorter, it is mostly thinking cut off and
-# paid for nothing, so the call is refused for the money instead. Agents are told it.
-SHORTEST_REPLY = 0.25
-
 # % of a limit (the run's budget, an agent's calls) at which whoever is spending it is told:
 # at 80%, then every 5%, then every 1% from 95%.
 NOTICES = (80, 85, 90, 95, 96, 97, 98, 99, 100)
@@ -175,6 +170,10 @@ class RunConfig:
     # Calls
     concurrency: int = 8
     max_tokens: int = 12_000
+    # A reply shortened to fit what is left of an agent's money (agent._reply_limit) is made only
+    # down to this share of the agent's reply limit: shorter, it is mostly thinking cut off and
+    # paid for nothing, so the call is refused for the money instead.
+    shortest_reply: float = 0.25
     output_chars: int = 4_000
     max_calls: int = 150  # model calls one agent may make on one assignment
     max_searches: int = 100  # web searches in the whole run, everyone's together; 0 = no limit

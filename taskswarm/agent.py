@@ -258,11 +258,11 @@ async def _call(
 def _reply_limit(run: Run, agent: str, prices: config.Prices, prompt: int, ceiling: int) -> int:
     """The longest reply the agent's next call may have: its own limit, shortened to what is
     left of its money and of its task's covers at worst (`llm.fitting_reply`), so that no
-    call takes an agent past the budget it was told. Below `config.SHORTEST_REPLY` of its limit
+    call takes an agent past the budget it was told. Below `shortest_reply` of its limit
     the full limit is kept, and `Budget.reserve` refuses the call for the money."""
     full = run.max_tokens(agent)
     fits = llm.fitting_reply(prices, prompt, full, ceiling, run.budget.room(agent))
-    return fits if fits >= full * config.SHORTEST_REPLY else full
+    return fits if fits >= full * run.cfg.shortest_reply else full
 
 
 def _ceiling(run: Run, messages: list[dict], est: int) -> int:

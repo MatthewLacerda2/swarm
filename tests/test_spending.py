@@ -331,7 +331,7 @@ async def test_a_call_whose_worst_case_does_not_fit_the_agents_money_is_shortene
         assert (resp, why, allowed) == (None, "agent_budget", 0) and "lead" not in fake.calls
         return
     assert why == "" and allowed == fake.max_tokens["lead"]
-    assert allowed == pytest.approx(reply, abs=10) and allowed >= 12_000 * config.SHORTEST_REPLY
+    assert allowed == pytest.approx(reply, abs=10) and allowed >= 12_000 * run.cfg.shortest_reply
     assert llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, allowed, ceiling) <= (
         run.cfg.lead_budget - (run.cfg.lead_budget - worst + over)
     )
@@ -363,12 +363,9 @@ async def test_a_compaction_is_never_shortened_and_is_refused_for_the_money(make
     assert fake.compactions == 0
 
 
-async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_it(
-    make_run, monkeypatch
-):
-    """The share told to the team and to the planner is the one `_reply_limit` uses."""
-    monkeypatch.setattr(config, "SHORTEST_REPLY", 0.5)
-    run, fake = make_run({"lead": ["Waiting."]}, plan_model="claude-opus-5-5")
+async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_it(make_run):
+    """The share told to the team and to the planner is the run's, and `_reply_limit` uses it."""
+    run, fake = make_run({"lead": ["Waiting."]}, plan_model="claude-opus-5-5", shortest_reply=0.5)
     assert "your replies are shortened to what it covers, down to 50% of the reply limit" in (
         prompts.system_prompt(run.cfg)
     )

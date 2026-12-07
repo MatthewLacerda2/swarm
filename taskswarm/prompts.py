@@ -64,7 +64,6 @@ def system_prompt(cfg: config.RunConfig) -> str:
     template = (config.PROMPTS / "system.md").read_text()
     values = cfg.to_dict() | {
         "hard_stop": cfg.hard_stop,
-        "shortest_reply": f"{config.SHORTEST_REPLY:.0%}",
         # a short early call and a long late one, on the workers' model
         "call_low": _call_cost(cfg.worker_model, 5_000, 1_000, 400),
         "call_high": _call_cost(cfg.worker_model, 40_000, 4_000, 2_000),
