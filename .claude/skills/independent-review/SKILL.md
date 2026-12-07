@@ -47,11 +47,14 @@ Before the merge, when the pull request hits any **trigger**:
   `taskswarm/library_write.py`, which writes it and keeps it from changing under a run
   that can resume, and `taskswarm/library_draft.py`, which drafts a table's card.
 - **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/`,
-  `pyproject.toml` and `.python-version`; and what Claude Code itself enforces here,
-  `.claude/settings.json` (what may run unasked) and `.claude/hooks/` (what runs after
-  every edit). `pyproject.toml` counts on a branch only when something other than a
-  dependency's version changes there: a version alone is no trigger, a dependency added
-  or removed is one (`gated` in `tools/review_triggers.py`). `.github/` counts whatever
+  `pyproject.toml`, `uv.lock` and `.python-version`; and what Claude Code itself enforces
+  here, `.claude/settings.json` (what may run unasked) and `.claude/hooks/` (what runs
+  after every edit). `pyproject.toml` counts on a branch only when something outside its
+  lists of dependencies changes, or a dependency is added to a list or moved to another:
+  a version changed or a dependency removed is no trigger (`gated` in
+  `tools/review_triggers.py`). `uv.lock` counts only when a package the project names
+  (its dependencies, extras and groups) resolves to a first version number the base did not, 0.x
+  included (`lock_gated`); a package it does not name never counts. `.github/` counts whatever
   changes, a new version of an action included: it is new code running in CI.
 - **A refactor**: the `refactor` label, on the pull request or on an issue it closes,
   or more than 1,000 lines added.

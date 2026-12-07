@@ -177,8 +177,13 @@ class ReviewLane(Pass):
     def test_a_version_bump_in_pyproject_merges_without_a_record(self) -> None:
         one, two = pr(1), pr(2)
         self.clone.files["pyproject.toml"] = '[dependency-groups]\ndev = ["ruff==0.17.3"]\n'
-        self.clone.at[(one["head"], "pyproject.toml")] = '[dependency-groups]\ndev = ["ruff==1"]\n'
+        self.clone.at[(one["head"], "pyproject.toml")] = (
+            '[dependency-groups]\ndev = ["ruff==0.18"]\n'
+        )
         self.clone.at[(two["head"], "pyproject.toml")] = '[dependency-groups]\ndev = ["ty==1"]\n'
+        lock = '[[package]]\nname = "ruff"\nversion = "{}"\n'
+        self.clone.files["uv.lock"] = lock.format("0.17.3")
+        self.clone.at[(one["head"], "uv.lock")] = lock.format("0.18.0")  # inside its major
         for pull in (one, two):
             self.hub.green(pull)
             self.clone.paths[pull["head"]] = ["pyproject.toml", "uv.lock"]
