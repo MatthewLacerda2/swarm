@@ -25,6 +25,8 @@ RESUMED = "[The run was interrupted and has resumed. Carry on from where you wer
 # Tokens a request has beyond the text of its messages: the framing of each block, and
 # for a compaction the summarizing instructions the API adds. A margin, not a measure.
 FRAMING = 2000
+# A compaction refused for the money, under its own reason: it is made only at full length.
+COMPACT_REFUSED = {"agent_budget": "compact_budget", "task_budget": "compact_task_budget"}
 
 
 def _text_block(text: str) -> dict:
@@ -363,13 +365,15 @@ async def _compact(
         model, effort, long_cache = run.call_settings(agent)
         prices, ceiling = config.prices(model), _ceiling(run, messages, est)
         # Never shortened: a summary cut short is paid for and fails, and the task with it
-        # for its memory, not its money. One that does not fit is refused like any call.
+        # for its memory, not its money. One that does not fit is refused, though a shortened
+        # reply might still fit, so its reason says it was the compaction (`COMPACT_REFUSED`).
         reply = run.max_tokens(agent)
         res = run.budget.reserve(agent, llm.worst_case_cost(prices, est + FRAMING, reply, ceiling))
         if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
-            run.db.event(agent, "stopped", {"reason": res})
+            why = COMPACT_REFUSED.get(res, res)
+            run.db.event(agent, "stopped", {"reason": why})
             run.wake.set()
-            return None, est, res
+            return None, est, why
         try:
             async with run.semaphore:
                 resp = await run.llm.compact(run.system, messages, reply, model, effort, long_cache)

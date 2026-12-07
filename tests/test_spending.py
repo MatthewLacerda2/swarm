@@ -14,7 +14,7 @@ from anthropic.types.beta import BetaMessage
 from conftest import GOAL, PRICES, bash, broken, call, lead_script, task, tool_calls
 
 from taskswarm import agent as agentmod
-from taskswarm import config, llm, orchestrator, planner, prompts, status
+from taskswarm import config, llm, orchestrator, outcome, planner, prompts, status
 
 
 def usage_rows(run, agent: str) -> list:
@@ -359,8 +359,15 @@ async def test_a_compaction_is_never_shortened_and_is_refused_for_the_money(make
     ceiling = agentmod._ceiling(run, messages, 3000)
     worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)
     run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 0.001  # 10,000 tokens fit
-    assert await agentmod._compact(run, "lead", messages, 3000) == (None, 3000, "agent_budget")
+    assert await agentmod._compact(run, "lead", messages, 3000) == (None, 3000, "compact_budget")
     assert fake.compactions == 0
+    assert outcome.STOP_REASONS["compact_budget"] == (
+        "its agent has not enough budget left to compact its memory at full length"
+    )
+    assert (
+        "A compaction of your memory (below) is never shortened: once what is left no longer"
+        in (prompts.system_prompt(run.cfg))
+    )
 
 
 async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_it(make_run):
@@ -372,6 +379,7 @@ async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_i
     assert "down to 50% of that limit; under that your money has run out" in (
         planner.planner_first(run)
     )
+    assert "the next compaction stops you, and the run with you" in planner.planner_first(run)
     messages = lead_said()
     ceiling = agentmod._ceiling(run, messages, 3000)
     worst = llm.worst_case_cost(PRICES, 3000 + agentmod.FRAMING, 12_000, ceiling)

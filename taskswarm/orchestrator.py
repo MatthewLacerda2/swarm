@@ -38,6 +38,7 @@ FINISHED = ("done", "done_with_gaps", "done_unverified")
 PLANNER_STOPS = {
     "calls": "it used all its calls (plan_max_calls)",
     "agent_budget": "it has not enough money left for another call (planner_budget)",
+    "compact_budget": "it has not enough money left to compact its memory at full length (planner_budget)",
     "context": "its memory overflowed",
     "api_error": "the model API kept failing",
     "silent": "it stopped without calling `plan`",

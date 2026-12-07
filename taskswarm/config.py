@@ -265,6 +265,12 @@ class RunConfig:
                     f"to US$ {need / 3:.2f}. Set {name} to at least US$ {need:.2f} (--set {name}=...), or "
                     "raise --budget, which the caps grow with."
                 )
+        if not 0 < self.shortest_reply <= 1:
+            out.append(
+                f"shortest_reply is {self.shortest_reply}: it is the share of an agent's reply limit a reply "
+                "may be shortened to near the end of its money, more than 0 and at most 1. Leave it at 0.25, "
+                "its default, or set another (--set shortest_reply=...)."
+            )
         if self.data_dir and not Path(self.data_dir).is_dir():
             out.append(f"data_dir {self.data_dir!r} is not a folder")
         return out

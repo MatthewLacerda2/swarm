@@ -8,7 +8,8 @@ it the owner of those. What keeps that from running away:
   - depth: a sub-task can't be split again (`max_depth`);
   - width: one task splits into at most `max_subtasks` pieces, and never into one;
   - money: a sub-team spends its parent task's budget, so splitting buys parallel
-    work and fresh memories, never more budget (`Budget.tree_left`);
+    work and fresh memories, never more budget (`Budget.tree_left`), save the calls
+    its members have in flight at once, which may pass it by their worst cases;
   - scope: only the lead sets the goal, `done_when` and the store's structure;
   - accountability: the parent hands in its own report for the whole task, and can't
     until its sub-tasks are settled.

@@ -32,6 +32,9 @@ Handler = Callable[[Run, str, sqlite3.Row, bool, dict], Awaitable[Result]]
 STOP_REASONS = {
     "agent_budget": "its agent has not enough budget left for another call",
     "task_budget": "the task and its sub-team have not enough of the task's budget left for another call",
+    "compact_budget": "its agent has not enough budget left to compact its memory at full length",
+    "compact_task_budget": "the task and its sub-team have not enough of the task's budget left for its "
+    "agent to compact its memory at full length",
     "context": "its agent's memory overflowed",
     "api_error": "the model API kept failing",
     "calls": "its agent used all its calls without handing in",
