@@ -21,6 +21,7 @@ from taskswarm import run as runmod
 from taskswarm.__main__ import main
 
 TIMEOUT = 30
+TASK = "Find the companies that make the thing."
 
 
 @pytest.fixture
@@ -35,6 +36,7 @@ def run_cfg(tmp_path, monkeypatch):
     (cfg.run_dir / "store" / "companies.jsonl").write_text("{}\n")
     (cfg.run_dir / "channels" / "tips.jsonl").write_text("{}\n")
     (cfg.run_dir / "run.db").write_text("the orchestrator's database\n")
+    runmod.write_task(cfg.run_dir, TASK)
     return cfg
 
 
@@ -95,6 +97,25 @@ async def test_users_data_folder_is_read_only(run_cfg, tmp_path):
         await box.close()
 
 
+async def test_the_users_task_is_there_and_read_only(sb, run_cfg):
+    """Every agent can read the user's task again after a compaction; none can change it, for
+    itself or for the others."""
+    assert (await sh(sb, "cat /task/task.md")).output == TASK + "\n"
+    for attempt in (
+        "echo pwned > /task/task.md",
+        "echo pwned >> /task/task.md",
+        "truncate -s 0 /task/task.md",
+        "chmod u+w /task/task.md",
+        "rm -f /task/task.md",
+        "mv /task/task.md /tmp/t",
+        "ln -sf /tmp/t /task/task.md",
+        "umount /task/task.md",
+    ):
+        assert (await sh(sb, f"{attempt} 2>&1")).exit_code != 0, attempt
+    assert (await sh(sb, "cat /task/task.md")).output == TASK + "\n"
+    assert (run_cfg.run_dir / "task.md").read_text() == TASK + "\n"
+
+
 async def test_only_the_shared_folders_are_there(sb):
     res = await sh(sb, "ls /task")
     assert set(res.output.split()) <= {
@@ -103,6 +124,7 @@ async def test_only_the_shared_folders_are_there(sb):
         "deliverable",
         "outputs",
         "store",
+        "task.md",
         "tools",
         "work",
     }
@@ -123,6 +145,7 @@ async def test_only_the_shared_folders_are_there(sb):
         "/home/x",
         "/mnt/x",
         "/task/x",
+        "/task/task.md",
         "/task/bin/x",
         "/task/tools/x",
         "/task/outputs/x",

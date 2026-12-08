@@ -87,6 +87,7 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
         db.set_meta("status", "new")
     else:
         cfg = config.RunConfig.from_dict(stored)
+    write_task(cfg.run_dir, db.get_meta("task"))
     run = Run(
         cfg=cfg,
         db=db,
@@ -98,6 +99,18 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
     )
     channels.sync(run)
     return run
+
+
+def write_task(run_dir: Path, task: str) -> None:
+    """The user's task as a file, which every agent's sandbox has read-only, so that an agent
+    can read it again after any number of compactions. Written each time the run opens, from
+    the database, so a run saved before the file existed has it once it resumes."""
+    path, text = run_dir / config.TASK_FILE, task + "\n"
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        return
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
 def work_dir(run: Run, agent: str) -> Path:

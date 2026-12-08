@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+from . import config
 from .copies import MB
 from .derivations import DERIVATION
 from .observations import counted
@@ -68,7 +69,10 @@ def render(run: Run) -> str:
         )
 
     deliverable = db.get_meta("deliverable")
-    where = []
+    where = [
+        f"| `{config.TASK_FILE}` | The task as the user gave it, word for word: every agent reads it at "
+        f"`/task/{config.TASK_FILE}`, where it is read-only |"
+    ]
     if deliverable:
         where.append(f"| `deliverable/{deliverable['file']}` | The result the lead handed in |")
     where += [

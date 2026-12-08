@@ -30,7 +30,7 @@ def _data_section(cfg: config.RunConfig) -> str:
         return ""
     head = (
         "\n# The user's files\n\nThe user gave this run a folder of files, read-only at /task/data. "
-        "Before you download or build something, check whether it is already there."
+        "Before you search for, download or build something, check whether it is already there."
     )
     try:
         text = (Path(cfg.data_dir) / "README.md").read_text(errors="replace").strip()
@@ -104,7 +104,8 @@ def identity(agent: str, role: str) -> str:
 def compacted_note(agent: str, role: str) -> str:
     return (
         f"[Your conversation was compacted into the summary above to save memory. {identity(agent, role)} "
-        "Anything not in the summary is gone, except what you saved in files and in the store. Continue.]"
+        "Anything not in the summary is gone, except what you saved in files and in the store. The user's task, "
+        f"word for word, is still in /task/{config.TASK_FILE}. Continue.]"
     )
 
 

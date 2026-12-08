@@ -32,6 +32,10 @@ API_KEY_FILE = Path(
 
 UV_BINARY = Path.home() / ".local" / "bin" / "uv"
 
+# The user's task, word for word: a file at the top of a run's folder (run.write_task), read-only
+# at /task/task.md in every agent's sandbox (sandbox.agent_spec).
+TASK_FILE = "task.md"
+
 # SearXNG's port on the host. Inside a sandbox the same port leads to the run's search gate
 # (searches.py), which counts each search and passes it on to SearXNG.
 SEARXNG_PORT = 8888
