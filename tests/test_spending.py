@@ -15,6 +15,7 @@ from conftest import GOAL, PRICES, bash, broken, call, lead_script, task, tool_c
 
 from swarm import agent as agentmod
 from swarm import config, llm, orchestrator, outcome, planner, prompts, status
+from swarm import run as runmod
 
 
 def usage_rows(run, agent: str) -> list:
@@ -388,3 +389,138 @@ async def test_agents_are_told_how_far_a_reply_is_shortened_and_the_code_holds_i
     assert await agentmod._call(run, "lead", messages, 3000) == (None, "agent_budget", 0)
     run.budget.agent_spent["lead"] = run.cfg.lead_budget - worst + 5_900 * per_token
     assert (await agentmod._call(run, "lead", messages, 3000))[2] == pytest.approx(6_100, abs=2)
+
+
+# --- what the last call cached is reserved at the cache-read price (issue 94) ----------------
+
+SONNET = config.MODELS["claude-sonnet-5-5"]
+
+
+def reserved(run) -> list[float]:
+    """Each amount the run's budget is asked to reserve, from now on."""
+    amounts: list[float] = []
+    reserve = run.budget.reserve
+
+    def recording(agent, amount):
+        amounts.append(amount)
+        return reserve(agent, amount)
+
+    run.budget.reserve = recording
+    return amounts
+
+
+def go_on(messages: list[dict], resp) -> list[dict]:
+    """The conversation after a call: its reply, then what the agent is given next."""
+    return [
+        *messages,
+        {"role": "assistant", "content": resp.content},
+        {"role": "user", "content": [{"type": "text", "text": "Go on."}]},
+    ]
+
+
+def in_full(run, messages, est) -> float:
+    ceiling = agentmod._ceiling(run, messages, est)
+    return llm.worst_case_cost(SONNET, est + agentmod.FRAMING, 12_000, ceiling)
+
+
+async def long_lead(make_run, monkeypatch, prompt: int = 200_000):
+    """A Sonnet lead one call into a conversation of `prompt` tokens: (run, fake, the
+    amounts reserved from then on, its clock, the conversation, its estimate)."""
+    run, fake = make_run(
+        {"lead": lambda messages: "Waiting."},
+        lead_model="claude-sonnet-5-5",
+        run_budget=20,
+        lead_budget=6,
+    )
+    fake.prompt["lead"] = prompt
+    asked = reserved(run)
+    now = [1000.0]
+    monkeypatch.setattr(agentmod, "_clock", lambda: now[0])
+    messages = lead_said()
+    resp, _, _ = await agentmod._call(run, "lead", messages, 3000)  # the first: nothing cached
+    return run, fake, asked, now, go_on(messages, resp), prompt + 200 + 10
+
+
+async def test_a_long_conversation_is_reserved_near_its_cost_while_its_cache_is_sure(
+    make_run, monkeypatch
+):
+    """A Sonnet lead at 200,000 tokens: its next call reads nearly all of it from the cache,
+    and is reserved so. Reserved in full again once the cache may have expired, and when
+    the turn added more blocks than the cache looks back over."""
+    run, _, asked, now, messages, est = await long_lead(make_run, monkeypatch)
+    resp, _, _ = await agentmod._call(run, "lead", messages, est)
+    ceiling = agentmod._ceiling(run, messages, est)
+    cached = 200_000 - agentmod.FRAMING
+    near = llm.worst_case_cost(SONNET, est + agentmod.FRAMING, 12_000, ceiling, cached)
+    assert asked[-1] == pytest.approx(near)
+    assert asked[-1] < in_full(run, messages, est) / 5  # US$ 0.19 where the full one is 1.11
+    prompt_part = asked[-1] - llm.worst_case_cost(SONNET, 0, 12_000, 0)
+    assert resp is not None
+    assert prompt_part < 3 * resp.usage.cost  # the prompt reserved near what the call cost
+
+    messages, est = go_on(messages, resp), est + 210
+    now[0] += 3600 * agentmod.CACHE_SURE + 1  # a lead woken 48 minutes later
+    resp, _, _ = await agentmod._call(run, "lead", messages, est)
+    assert asked[-1] == pytest.approx(in_full(run, messages, est))
+
+    messages, est = go_on(messages, resp), est + 210
+    await agentmod._call(run, "lead", messages, est)  # read again within the hour: near
+    assert asked[-1] < in_full(run, messages, est) / 5
+    many = [{"type": "text", "text": f"Post {n}."} for n in range(agentmod.LOOKBACK)]
+    long_turn = [*messages, {"role": "user", "content": many}]
+    await agentmod._call(run, "lead", long_turn, est + 100)
+    assert asked[-1] == pytest.approx(in_full(run, long_turn, est + 100))
+
+
+async def test_a_conversation_is_reserved_in_full_after_a_failure_a_compaction_or_a_resume(
+    make_run, monkeypatch
+):
+    """Whatever the last call sent is not counted on once that call failed, once the
+    conversation was compacted (the summary is new; the compaction itself reads the
+    cached conversation), and in a run that resumed."""
+    run, fake, asked, _, messages, est = await long_lead(make_run, monkeypatch, 90_000)
+    fake.scripts["lead"] = [broken(prompt=90_000)] * 10  # the call fails on the way
+    assert (await agentmod._call(run, "lead", messages, est))[1] == "api_error"
+    fake.scripts["lead"] = lambda messages: "Waiting."
+    resp, _, _ = await agentmod._call(run, "lead", messages, est)
+    assert asked[-1] == pytest.approx(in_full(run, messages, est))
+
+    messages, est = go_on(messages, resp), est + 210  # under `refuse_above` (99,000 here)
+    compacted, after_est, _ = await agentmod._compact(run, "lead", messages, est)
+    assert asked[-1] < in_full(run, messages, est) / 3  # it read the cached conversation
+    assert compacted is not None and "lead" not in run.last_call  # the summary is new
+    after = [*compacted, *lead_said()]
+    await agentmod._call(run, "lead", after, after_est)
+    assert asked[-1] == pytest.approx(in_full(run, after, after_est))
+
+    again = runmod.open_run(config.RunConfig(**run.cfg.to_dict()), fake)  # resumed
+    assert again.last_call == {}
+    again.db.conn.close()
+
+
+async def test_an_agent_its_worst_case_used_to_stop_goes_on_inside_its_cap(make_run):
+    """A Sonnet lead with US$ 0.60 and 150,000 tokens of conversation: reserved in full, its
+    next call (US$ 0.87 at worst) was refused, though it costs about 0.02. Read from the
+    cache, it is made with its whole reply, and the lead stays inside its cap."""
+    run, fake = make_run(
+        {"lead": lambda messages: "Waiting."}, lead_model="claude-sonnet-5-5", lead_budget=0.60
+    )
+    fake.prompt["lead"] = 150_000
+    messages = lead_said()
+    resp, _, _ = await agentmod._call(run, "lead", messages, 3000)
+    messages, est = go_on(messages, resp), 150_000 + 200 + 10
+    assert in_full(run, messages, est) > run.budget.agent_left("lead")
+    resp, why, reply = await agentmod._call(run, "lead", messages, est)
+    assert (why, reply) == ("", 12_000)
+    assert run.budget.agent_spent["lead"] <= run.cfg.lead_budget
+    run.last_call.clear()  # as before: nothing counted on from the cache
+    assert (await agentmod._call(run, "lead", go_on(messages, resp), est + 210))[1] == (
+        "agent_budget"
+    )
+    books_balance(run)
+
+
+def test_haikus_price_step_multiplies_what_is_read_from_the_cache_too():
+    cached = lambda ceiling: llm.worst_case_cost(PRICES, 96_000, 12_000, ceiling, 90_000)  # noqa: E731
+    assert cached(101_000) == pytest.approx(5 * cached(0))
+    assert cached(0) == pytest.approx((6_000 * 0.2 + 90_000 * 0.01 + 12_000 * 0.5) / 1e6 * 1.2)

@@ -32,6 +32,10 @@ class Run:
         default_factory=dict
     )  # set when a message for that agent arrives
     search_port: int = config.SEARXNG_PORT  # the search gate's, once the run is going
+    # per agent, its last call that was answered: when it started (time.monotonic), the
+    # prompt it sent, and how many content blocks that prompt had (agent._cached). Kept in
+    # memory only: a run that resumes reserves its first calls in full.
+    last_call: dict[str, tuple[float, int, int]] = field(default_factory=dict)
 
     def send(self, to: str, sender: str, body: str, quiet: bool = False) -> None:
         """Put a message in an agent's inbox. `quiet` waits for its next turn instead of waking it."""

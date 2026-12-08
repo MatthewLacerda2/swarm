@@ -27,6 +27,17 @@ RESUMED = "[The run was interrupted and has resumed. Carry on from where you wer
 FRAMING = 2000
 # A compaction refused for the money, under its own reason: it is made only at full length.
 COMPACT_REFUSED = {"agent_budget": "compact_budget", "task_budget": "compact_task_budget"}
+# How long a cache entry lives, in seconds, by `Run.call_settings`'s keep-for-an-hour flag:
+# from the start of the last request that wrote or read it, and a read restarts it (the
+# API's prompt-caching documentation). The cache is counted on only for `CACHE_SURE` of
+# that, which leaves the rest for clocks and the time between the check and the request.
+CACHE_TTL = {True: 3600, False: 300}
+CACHE_SURE = 0.8
+# How far back a breakpoint looks for the entry before it, in blocks (the documentation:
+# 20 positions, a run of tool calls or of tool results counting as one). Counted here block
+# by block, which over-counts, so a turn that adds as many is reserved in full.
+LOOKBACK = 20
+_clock = time.monotonic  # a test moves it forward
 
 
 def _text_block(text: str) -> dict:
@@ -235,35 +246,64 @@ async def _call(
     longest reply it was allowed) or (None, why not, 0)."""
     model, effort, long_cache = run.call_settings(agent)
     prices, ceiling = config.prices(model), _ceiling(run, messages, est)
-    reply = _reply_limit(run, agent, prices, est + FRAMING, ceiling)
-    res = run.budget.reserve(agent, llm.worst_case_cost(prices, est + FRAMING, reply, ceiling))
-    if isinstance(res, str):
-        run.db.event(agent, "stopped", {"reason": res})
-        run.wake.set()
-        return None, res, 0
-    try:
-        async with run.semaphore:
+    # Reserved once the call holds its place, so the cache is judged just before it starts.
+    async with run.semaphore:
+        cached = _cached(run, agent, messages, long_cache)
+        reply = _reply_limit(run, agent, prices, est + FRAMING, ceiling, cached)
+        worst = llm.worst_case_cost(prices, est + FRAMING, reply, ceiling, cached)
+        res = run.budget.reserve(agent, worst)
+        if isinstance(res, str):
+            run.db.event(agent, "stopped", {"reason": res})
+            run.wake.set()
+            return None, res, 0
+        started = _clock()
+        run.last_call.pop(agent, None)  # until it is answered
+        try:
             resp = await run.llm.sample(run.system, messages, reply, model, effort, long_cache)
-    except asyncio.CancelledError as e:
-        _unanswered(run, agent, res, e, prices, ceiling)
-        raise
-    except Exception as e:  # noqa: BLE001 - an API failure stops this agent, never the run
-        counted = _unanswered(run, agent, res, e, prices, ceiling)
-        cause = _cause(e)
-        detail = {"type": type(cause).__name__, "message": str(cause)[:2000]}
-        run.db.event(agent, "api_error", detail | counted)
-        return None, "api_error", 0
+        except asyncio.CancelledError as e:
+            _unanswered(run, agent, res, e, prices, ceiling)
+            raise
+        except Exception as e:  # noqa: BLE001 - an API failure stops this agent, never the run
+            counted = _unanswered(run, agent, res, e, prices, ceiling)
+            cause = _cause(e)
+            detail = {"type": type(cause).__name__, "message": str(cause)[:2000]}
+            run.db.event(agent, "api_error", detail | counted)
+            return None, "api_error", 0
     _settle(run, agent, res, resp)
+    run.last_call[agent] = (started, resp.usage.prompt_tokens, _blocks(messages))
     return resp, "", reply
 
 
-def _reply_limit(run: Run, agent: str, prices: config.Prices, prompt: int, ceiling: int) -> int:
+def _cached(run: Run, agent: str, messages: list[dict], long_cache: bool) -> int:
+    """Tokens of the next prompt that are certainly read from the cache: the prompt the
+    agent's last call sent, less `FRAMING` for what the cache's breakpoint left out, while
+    that call's cache entry has certainly not expired and the next prompt still reaches it.
+    None after an agent's first call, a compaction, a failed call, a resume or a long wait:
+    those are reserved as if nothing were cached."""
+    last = run.last_call.get(agent)
+    if last is None:
+        return 0
+    started, prompt, blocks = last
+    if _clock() - started > CACHE_TTL[long_cache] * CACHE_SURE:
+        return 0
+    if _blocks(messages) - blocks >= LOOKBACK:
+        return 0
+    return max(0, prompt - FRAMING)
+
+
+def _blocks(messages: list[dict]) -> int:
+    return sum(len(m["content"]) for m in messages)
+
+
+def _reply_limit(
+    run: Run, agent: str, prices: config.Prices, prompt: int, ceiling: int, cached: int = 0
+) -> int:
     """The longest reply the agent's next call may have: its own limit, shortened to what is
     left of its money and of its task's covers at worst (`llm.fitting_reply`), so that no
     call takes an agent past the budget it was told. Below `shortest_reply` of its limit
     the full limit is kept, and `Budget.reserve` refuses the call for the money."""
     full = run.max_tokens(agent)
-    fits = llm.fitting_reply(prices, prompt, full, ceiling, run.budget.room(agent))
+    fits = llm.fitting_reply(prices, prompt, full, ceiling, run.budget.room(agent), cached)
     return fits if fits >= full * run.cfg.shortest_reply else full
 
 
@@ -368,24 +408,27 @@ async def _compact(
         # for its memory, not its money. One that does not fit is refused, though a shortened
         # reply might still fit, so its reason says it was the compaction (`COMPACT_REFUSED`).
         reply = run.max_tokens(agent)
-        res = run.budget.reserve(agent, llm.worst_case_cost(prices, est + FRAMING, reply, ceiling))
-        if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
-            why = COMPACT_REFUSED.get(res, res)
-            run.db.event(agent, "stopped", {"reason": why})
-            run.wake.set()
-            return None, est, why
-        try:
-            async with run.semaphore:
+        async with run.semaphore:  # it reads the cached conversation as a call does
+            cached = _cached(run, agent, messages, long_cache)
+            worst = llm.worst_case_cost(prices, est + FRAMING, reply, ceiling, cached)
+            res = run.budget.reserve(agent, worst)
+            if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
+                why = COMPACT_REFUSED.get(res, res)
+                run.db.event(agent, "stopped", {"reason": why})
+                run.wake.set()
+                return None, est, why
+            run.last_call.pop(agent, None)  # the summary is new: the next call caches nothing
+            try:
                 resp = await run.llm.compact(run.system, messages, reply, model, effort, long_cache)
-        except asyncio.CancelledError as e:
-            _unanswered(run, agent, res, e, prices, ceiling)
-            raise
-        except Exception as e:  # noqa: BLE001
-            counted = _unanswered(run, agent, res, e, prices, ceiling)
-            detail = {"attempt": attempt, "error": str(_cause(e))[:2000]}
-            run.db.event(agent, "compaction_error", detail | counted)
-            raised += 1
-            continue
+            except asyncio.CancelledError as e:
+                _unanswered(run, agent, res, e, prices, ceiling)
+                raise
+            except Exception as e:  # noqa: BLE001
+                counted = _unanswered(run, agent, res, e, prices, ceiling)
+                detail = {"attempt": attempt, "error": str(_cause(e))[:2000]}
+                run.db.event(agent, "compaction_error", detail | counted)
+                raised += 1
+                continue
         _settle(run, agent, res, resp)
         blocks = resp.content
         if (
