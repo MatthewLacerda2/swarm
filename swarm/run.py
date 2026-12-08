@@ -39,6 +39,8 @@ class Run:
     # agents given an assignment by this process: the first one of a resumed run says again
     # when the agent is compacted (agent._loop)
     started: set[str] = field(default_factory=set)
+    # the compactions of agents that went idle, in flight (leaving.py)
+    leaving: set[asyncio.Task] = field(default_factory=set)
 
     def send(self, to: str, sender: str, body: str, quiet: bool = False) -> None:
         """Put a message in an agent's inbox. `quiet` waits for its next turn instead of waking it."""
@@ -90,11 +92,6 @@ class Run:
         five-minute cache is never counted on: each of its calls is paid as if written anew)."""
         model, _, long_cache = self.call_settings(agent)
         return long_cache and config.prices(model).long_multiplier == 1
-
-    def under_task(self, agent: str) -> bool:
-        """Whether an agent spends a task's budget, which others spend too while it waits."""
-        row = self.db.find_agent(agent)
-        return row is not None and bool(row["task"])
 
     def task_model(self, agent: str) -> str:
         """The model of a task's worker or reviewer, by the agent's name or the task's id."""

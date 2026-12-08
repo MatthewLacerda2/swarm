@@ -104,29 +104,23 @@ def identity(run: Run, agent: str, role: str) -> str:
 
 
 def memory(run: Run, agent: str, role: str) -> str:
-    """When an agent's conversation is compacted (`Run.memory_limits`, and
-    `agent._compacts_on_leaving` for when it stops working), from `RunConfig` and its model
-    and role alone. Said again when a run resumes, which may have changed it."""
+    """When an agent's conversation is compacted (`Run.memory_limits`, and `leaving.owed` for
+    when it goes idle), from `RunConfig` and its model and role alone. Said again when a run
+    resumes, which may have changed it."""
     cfg = run.cfg
     compact_at = run.memory_limits(agent)[0]
     said = f"Your conversation is compacted at about {compact_at:,} tokens"
     if run.long_memory(agent) and compact_at > cfg.compaction_trigger:
-        leave = LEAVING.get(role, "end your turn")
-        said += f", and also when you {leave} with more than {cfg.compaction_trigger:,}"
-        if not run.under_task(agent):
+        past = f"with more than {cfg.compaction_trigger:,}"
+        if role == "lead":
             said += (
-                " and what is left of your budget, or of the run's before it stops, would not pay "
-                "to read it all again at full price, as the first call after a long wait does"
+                f", and also when you end your turn or call `finish` {past} and what is left of your "
+                "budget, or of the run's before it stops, would not pay to read it all again at full "
+                "price, as the first call after a long wait does"
             )
+        else:
+            said += f", and also when you end your turn or hand in {past}"
     return said + " (Limits says what that means)."
-
-
-# What an agent does as it stops working that is followed by a compaction past
-# `compaction_trigger` (agent._compact_on_leaving, called from the loop and the jobs).
-LEAVING = {
-    "worker": "end your turn or call `report`",
-    "reviewer": "end your turn or give a `fail` verdict",
-}
 
 
 def compacted_note(run: Run, agent: str, role: str) -> str:

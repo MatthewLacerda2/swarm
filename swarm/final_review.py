@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 
 from . import assignments
-from .agent import compact_on_leaving, run_agent
+from .agent import run_agent
 from .db import DB
 from .outcome import STOP_REASONS, Outcome
 from .run import Run
@@ -73,7 +73,6 @@ class FinalReview:
                 "if it needs them, and call `finish` again. The same reviewer then checks that each of these "
                 "findings is fixed.",
             )
-            await compact_on_leaving(run, reviewer)  # it checks the deliverable that comes back
         log.info("final review %d: %s", n, result)
         run.wake.set()
 

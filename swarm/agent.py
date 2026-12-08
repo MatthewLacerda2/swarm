@@ -22,8 +22,6 @@ from .terminal import _Box, _execute
 from .tools import TOOLS
 
 RESUMED = "[The run was interrupted and has resumed. Carry on from where you were.]"
-# Closes an agent's turn before its conversation is compacted as it starts to wait.
-WAITING = "[You ended your turn, to be woken when there is news.]"
 # Tokens a request has beyond the text of its messages: the framing of each block, and
 # for a compaction the summarizing instructions the API adds. A margin, not a measure.
 FRAMING = 2000
@@ -81,18 +79,23 @@ async def run_agent(run: Run, agent: str, text: str = "", closed: bool = False) 
     `closed` means its assignment is already handed in and it was woken to answer a
     message: it may not hand in again.
     """
+    from . import leaving  # it compacts with this module's calls
+
     lock = run.locks.setdefault(agent, asyncio.Lock())
     async with lock:
         run.active.add(agent)
         box = _Box(run, agent)
         try:
-            return await _loop(run, agent, text, closed, box)
+            out = await _loop(run, agent, text, closed, box)
         except sandbox.SandboxError as e:
             run.db.event(agent, "sandbox_error", str(e)[:2000])
-            return Outcome("failed", reason="sandbox")
+            out = Outcome("failed", reason="sandbox")
         finally:
             run.active.discard(agent)
             await box.close()
+    if out.kind != "failed":  # gone idle, not stopped: compacted while that is cheap
+        leaving.schedule(run, agent)
+    return out
 
 
 async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Outcome:
@@ -112,12 +115,13 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         for b in messages[-1]["content"]:
             if b.get("type") == "tool_use":
                 content.append(_tool_result(b["id"], "Not run: the run was interrupted.", True))
-    left_compacted = messages and _is_compaction(messages[-1])  # as it last stopped working
-    if left_compacted:  # its note tells when it is compacted, as it is now
-        parts.insert(0, prompts.compacted_note(run, agent, role))
-    elif messages and agent not in run.started:  # a resume, which may have changed that
-        parts.append(prompts.memory(run, agent, role))
+    # A resume may have changed when it is compacted: said again, once, unless the note
+    # after a compaction says it.
+    resumed = bool(messages) and agent not in run.started
     run.started.add(agent)
+    if messages and _is_compaction(messages[-1]):  # compacted as it went idle
+        parts.insert(0, prompts.compacted_note(run, agent, role))
+        resumed = False
     content += [_text_block(p) for p in parts]
     est += sum(llm.estimate_tokens(p) for p in parts)
 
@@ -135,6 +139,8 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         if messages is None:
             return Outcome("failed", reason=why)
         content.insert(0, _text_block(prompts.compacted_note(run, agent, role)))
+    elif resumed:
+        content.append(_text_block(prompts.memory(run, agent, role)))
     user = {"role": "user", "content": content}
     messages.append(user)
     db.add_message(agent, "user", content)
@@ -207,7 +213,6 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
             mail = _mail(run, agent)
             if note is None and not mail:
                 if may_wait:
-                    await _compact_on_leaving(run, agent, messages, est)
                     return Outcome("idle")
                 db.event(agent, "stopped", {"reason": "silent"})
                 return Outcome("failed", reason="silent")
@@ -249,7 +254,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         est += sum(llm.estimate_tokens(b.get("content") or b.get("text") or "") for b in blocks)
         _save_est(run, agent, est)
         if outcome is not None:
-            return outcome  # recorded by its job, which compacts it if it can be woken again
+            return outcome
 
 
 def _save_est(run: Run, agent: str, est: int) -> None:
@@ -389,11 +394,12 @@ def _cause(e: Exception) -> BaseException:
 
 
 async def _compact(
-    run: Run, agent: str, messages: list[dict], est: int, leaving: bool = False
+    run: Run, agent: str, messages: list[dict], est: int, leaving: bool = False, unsaved: int = 0
 ) -> tuple[list[dict] | None, int, str]:
     """On-demand compaction: (new history, estimate, ""), or (None, est, why) if the agent must
-    stop. `leaving`: the agent stops working anyway (`_compact_on_leaving`), so one that can't
-    be made is left out, under the event `not_compacted`, and stops nothing."""
+    stop. `leaving`: the agent went idle (`leaving.py`), so one that can't be made is left
+    out, under the event `not_compacted`, and stops nothing. The last `unsaved` messages are
+    stored only with the summary."""
     stopped = "not_compacted" if leaving else "stopped"
     if est > run.memory_limits(agent)[1]:
         run.db.event(agent, stopped, {"reason": "context", "estimate": est})
@@ -434,6 +440,8 @@ async def _compact(
             and len(blocks) == 1
             and blocks[0].get("type") == "compaction"
         ):
+            for m in messages[len(messages) - unsaved :]:
+                run.db.add_message(agent, m["role"], m["content"])
             run.db.add_message(agent, "assistant", blocks, kind="compaction")
             run.db.event(agent, "compacted", {"before": est})
             new_est = llm.estimate_tokens(blocks[0].get("content") or "") + 4000
@@ -444,43 +452,3 @@ async def _compact(
         )
     run.db.event(agent, stopped, {"reason": "compaction_failed", "estimate": est})
     return None, est, "api_error" if raised == 2 else "context"
-
-
-async def compact_on_leaving(run: Run, agent: str) -> None:
-    """For the job that recorded a hand-in after which the agent can be woken again (a
-    report, a review that did not pass): compact it now, where `_compacts_on_leaving` says
-    so, under the agent's lock as any turn of it."""
-    async with run.locks.setdefault(agent, asyncio.Lock()):
-        est = run.db.agent(agent)["context_est"]
-        await _compact_on_leaving(run, agent, run.db.history(agent), est)
-
-
-async def _compact_on_leaving(run: Run, agent: str, messages: list[dict], est: int) -> None:
-    """Compact the conversation of an agent that stops working (ends its turn to wait, or
-    hands in), when `_compacts_on_leaving` says so: now, while it is read from the cache."""
-    if not _compacts_on_leaving(run, agent, est):
-        return
-    if messages[-1]["role"] == "assistant":  # the summary is asked for after a user turn
-        waiting: dict = {"role": "user", "content": [_text_block(WAITING)]}
-        messages.append(waiting)
-        run.db.add_message(agent, "user", waiting["content"])
-    await _compact(run, agent, messages, est, leaving=True)
-
-
-def _compacts_on_leaving(run: Run, agent: str, est: int) -> bool:
-    """Whether an agent that stops working is compacted first. Its cache expires while it is
-    away, so the call that wakes it, or the compaction then, pays its whole conversation at
-    the cache-write price (US$ 1.11 at worst at 200,000 tokens on Sonnet), where now it is
-    read for a tenth of that. Only a long memory past `compaction_trigger` is: under it the
-    agent costs no more than it did before memories grew. Then always under a task's
-    budget, which the rest of the task spends while the agent waits, and otherwise when what
-    is left of the agent's own would not pay for that call, with another reply's worth of
-    tokens for what wakes it."""
-    if not run.long_memory(agent) or est <= run.cfg.compaction_trigger:
-        return False
-    if run.under_task(agent):
-        return True
-    reply = run.max_tokens(agent)
-    prompt = est + reply + FRAMING
-    cold = llm.worst_case_cost(config.prices(run.call_settings(agent)[0]), prompt, reply, prompt)
-    return cold > min(run.budget.agent_left(agent), run.budget.hard_stop_left)
