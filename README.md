@@ -180,8 +180,10 @@ Under it, reused from an earlier project of the same name, whose repository is g
   (`--set max_searches=300` changes it, `0` removes the limit). Every search shows the
   count, `search --left` gives it without searching, the same notices apply, and past
   the limit a search is refused. Reading a page whose address is known is not a search.
-- **Cost:** every agent shares one cached prompt, whatever its role, and
-  conversations are compacted before they reach the 100k-token price tier.
+- **Cost:** every agent shares one cached prompt, whatever its role. A Haiku agent's
+  conversation is compacted at 85,000 tokens, before Haiku's price steps up at 100,000;
+  one on another model at 200,000 (`--set compaction_trigger_flat=...`), or earlier when
+  a compaction there would cost more than half its budget at worst.
 - **Resumable:** all state is in SQLite and plain files, written before each next
   step. A run killed by a crash or a power cut continues with `swarm resume`.
 
