@@ -13,7 +13,7 @@ import urllib.request
 import pytest
 from conftest import COLLECTIONS, GOAL, bash, call, lead_script, task
 
-from taskswarm import config, orchestrator, prompts, readme, searches, status
+from swarm import config, orchestrator, prompts, readme, searches, status
 
 
 @pytest.fixture

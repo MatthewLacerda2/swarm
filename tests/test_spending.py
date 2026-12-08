@@ -13,8 +13,8 @@ import pytest
 from anthropic.types.beta import BetaMessage
 from conftest import GOAL, PRICES, bash, broken, call, lead_script, task, tool_calls
 
-from taskswarm import agent as agentmod
-from taskswarm import config, llm, orchestrator, outcome, planner, prompts, status
+from swarm import agent as agentmod
+from swarm import config, llm, orchestrator, outcome, planner, prompts, status
 
 
 def usage_rows(run, agent: str) -> list:

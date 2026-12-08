@@ -26,9 +26,9 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, orchestrator, prompts
-from taskswarm import run as runmod
-from taskswarm.db import DB
+from swarm import config, orchestrator, prompts
+from swarm import run as runmod
+from swarm.db import DB
 
 
 def find_then_check() -> dict:
@@ -510,7 +510,7 @@ async def test_unverified_when_final_review_never_passes(make_run):
 
 
 def test_no_environment_leaks_into_the_prompt():
-    from taskswarm import prompts
+    from swarm import prompts
 
     text = prompts.system_prompt(config.RunConfig(run_id="x"))
     assert "{" not in text and os.environ.get("USER", "nobody-here") not in text

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import COLLECTIONS, task
 
-from taskswarm import plan, progress
+from swarm import plan, progress
 
 GOAL = {
     "goal": "A list of the companies that make the thing.",

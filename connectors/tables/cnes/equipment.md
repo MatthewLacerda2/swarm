@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-10
 files: equipment-2026-10.parquet
 columns: [co_unidade, cnes, co_equipamento, equipamento, tipo_equipamento, existentes, em_uso]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22
+made_by: connectors/convert.py in the swarm repository, 2026-11-22
 checked: not against another source
 lesson: lessons/cnes.md
 ---

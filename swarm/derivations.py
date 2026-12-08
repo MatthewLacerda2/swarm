@@ -15,7 +15,7 @@ store does not delete on its own. The change says which derived records rested o
 wrote each is told (store_tools.py), and a task's reviewer is shown each derived record of
 the task beside its inputs as they stand now (`derived_of`, `listed_derived`).
 
-A derived record stored before task-swarm asked for its inputs (December 2026) has none
+A derived record stored before swarm asked for its inputs (December 2026) has none
 of the three fields. It reads as before and can be deleted; a correction of it must give
 all three, like any record that lacks a field the gate now asks for.
 """
@@ -265,9 +265,7 @@ def listed_derived(found: Iterable[tuple[str, dict, str, list[str]]]) -> str:
     for name, rec, values, inputs in found[:MAX_DERIVED_LISTED]:
         head = f"- `{name}` record {rec.get('_id')}: {values}"
         if not any(f in rec for f in DERIVATION):
-            out.append(
-                f"{head}\n  It names no inputs: it was stored before task-swarm asked for them."
-            )
+            out.append(f"{head}\n  It names no inputs: it was stored before swarm asked for them.")
             continue
         assumptions = rec.get("assumptions")
         assumptions = assumptions if isinstance(assumptions, list) else []

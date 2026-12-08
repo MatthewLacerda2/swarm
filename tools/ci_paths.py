@@ -13,8 +13,8 @@ they need no answer from here.
 A job's patterns are read in order, the last one a path matches decides
 whether it counts, and a `!` excludes, which is how GitHub reads a workflow's
 `paths:` filter. `*` stops at a `/`, `**` does not. Markdown counts only where
-the code reads it: `taskswarm/prompts/system.md` is what every agent is told,
-and the tests check what agents are told, so everything under `taskswarm/`
+the code reads it: `swarm/prompts/system.md` is what every agent is told,
+and the tests check what agents are told, so everything under `swarm/`
 counts, and `tests/test_connectors.py` reads the connectors' cards and lessons.
 Before excluding a Markdown file, check that no test reads it; a page the
 tests read and this list skips is a change that merges unchecked and turns
@@ -44,7 +44,7 @@ JOBS: dict[str, tuple[str, ...]] = {
     # dependencies or the workflow can break the tests, and only running them
     # shows it.
     "test": (
-        "taskswarm/**",
+        "swarm/**",
         "tests/**",
         "connectors/tables/**",
         "connectors/lessons/**",

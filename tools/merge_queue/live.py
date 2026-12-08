@@ -30,7 +30,7 @@ nobody ran against the API, and the run is owed again.
 **The command it prints** runs the check in a detached worktree of that head
 beside the main checkout, never in a worktree somebody works in. A new
 worktree lacks the gitignored `*.local.*` files, so the command copies the
-main checkout's `taskswarm/config.local.toml` into it (the API key file and
+main checkout's `swarm/config.local.toml` into it (the API key file and
 the runs root are read from there). It reuses a worktree it made before for
 the same head, so pasting it again after a failed run runs again, and it
 removes nothing: a `runs_root` set relative to where the run starts puts the
@@ -103,7 +103,7 @@ def command(number: int, head: str) -> list[str]:
     clone: to the main checkout, a detached worktree of that commit (made once,
     reused after), the main checkout's local config copied in, and the run,
     where `uv run --locked` installs the lock the head carries."""
-    where, config = worktree(number, head), "taskswarm/config.local.toml"
+    where, config = worktree(number, head), "swarm/config.local.toml"
     return [
         'cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && \\',
         f"git fetch origin pull/{number}/head && \\",

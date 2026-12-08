@@ -54,7 +54,7 @@ class Sandbox:
 
     def __init__(self, spec: SandboxSpec) -> None:
         self.spec = spec
-        self.unit = f"taskswarm-{_unit_safe(spec.name)}-{secrets.token_hex(4)}"
+        self.unit = f"swarm-{_unit_safe(spec.name)}-{secrets.token_hex(4)}"
         self.proc: asyncio.subprocess.Process | None = None
         self.stderr_lines: list[str] = []
         self._buf = bytearray()

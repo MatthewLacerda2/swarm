@@ -24,7 +24,7 @@ description is scanned for what it names, and each name is looked up:
 - **What exists** (`core.Tree`): a file git tracks or would track (so a new
   file counts before `git add`, and a deleted one does not), a directory
   holding one, or a path git ignores whose directory exists (`.env`,
-  `taskswarm/config.local.toml`): made on a machine, never committed, so named
+  `swarm/config.local.toml`): made on a machine, never committed, so named
   on purpose.
 - **A `make` target** is read in a code span (`` `make docs-lint` ``), where
   `make` is the command and not the verb, and on a line of a code fence that
@@ -54,7 +54,7 @@ RULE = "named-path"
 # read from the tree, so the names into a folder that is deleted still fail; a
 # new top-level folder is added here.
 ROOTS = frozenset(
-    {"taskswarm", "tests", "tools", "connectors", "agent_bin", "deploy", "services"}
+    {"swarm", "tests", "tools", "connectors", "agent_bin", "deploy", "services"}
     | {".github", ".claude", ".githooks"}
 )
 

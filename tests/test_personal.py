@@ -9,10 +9,10 @@ import json
 import pytest
 from conftest import GOAL, FakeLLM, call, lead_script, record, stores, task
 
-from taskswarm import config, handlers, orchestrator, prompts, readme
-from taskswarm import run as runmod
-from taskswarm.personal import kinds, recognised
-from taskswarm.store import Store
+from swarm import config, handlers, orchestrator, prompts, readme
+from swarm import run as runmod
+from swarm.personal import kinds, recognised
+from swarm.store import Store
 
 CPF, EMAIL, PHONE = "529.982.247-25", "maria.silva@example.com.br", "(11) 98765-4321"
 PEOPLE = {

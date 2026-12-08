@@ -60,10 +60,10 @@ from pathlib import PurePosixPath
 TRIGGERS: dict[str, tuple[str, ...]] = {
     # What keeps an agent inside its folder, and the test that tries to get out.
     "the sandbox and file safety": (
-        "taskswarm/sandbox.py",
-        "taskswarm/confinement.py",
-        "taskswarm/terminal.py",
-        "taskswarm/safeio.py",
+        "swarm/sandbox.py",
+        "swarm/confinement.py",
+        "swarm/terminal.py",
+        "swarm/safeio.py",
         "tests/test_sandbox_escape.py",
         "agent_bin/**",
         "deploy/**",
@@ -72,33 +72,33 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     # enforce who may do what, and the channels (a post wakes nobody and
     # changes no task).
     "the gates on the plan and the store": (
-        "taskswarm/plan.py",
-        "taskswarm/store.py",
-        "taskswarm/observations.py",
-        "taskswarm/corrections.py",
-        "taskswarm/derivations.py",
-        "taskswarm/personal.py",
-        "taskswarm/copies.py",
-        "taskswarm/schema.py",
-        "taskswarm/handlers.py",
-        "taskswarm/hand_in.py",
-        "taskswarm/store_tools.py",
-        "taskswarm/channels.py",
+        "swarm/plan.py",
+        "swarm/store.py",
+        "swarm/observations.py",
+        "swarm/corrections.py",
+        "swarm/derivations.py",
+        "swarm/personal.py",
+        "swarm/copies.py",
+        "swarm/schema.py",
+        "swarm/handlers.py",
+        "swarm/hand_in.py",
+        "swarm/store_tools.py",
+        "swarm/channels.py",
     ),
     # Who runs when, on what model, what it may spend (an agent's calls limit
     # and the reservation before each call among it), and what a killed run
     # resumes from.
     "the schedule and the money": (
-        "taskswarm/orchestrator.py",
-        "taskswarm/agent.py",
-        "taskswarm/task_job.py",
-        "taskswarm/final_review.py",
-        "taskswarm/progress.py",
-        "taskswarm/run.py",
-        "taskswarm/config.py",
-        "taskswarm/llm.py",
-        "taskswarm/searches.py",
-        "taskswarm/db.py",
+        "swarm/orchestrator.py",
+        "swarm/agent.py",
+        "swarm/task_job.py",
+        "swarm/final_review.py",
+        "swarm/progress.py",
+        "swarm/run.py",
+        "swarm/config.py",
+        "swarm/llm.py",
+        "swarm/searches.py",
+        "swarm/db.py",
     ),
     # The system prompt, the tools and the assignments every agent is given,
     # and the head of a data library's generated list of tables, which every
@@ -106,14 +106,14 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     # writes it and keeps it from changing under a run that can still resume;
     # and what drafts a table's card, whose placeholders the check must refuse.
     "what agents are told": (
-        "taskswarm/prompts/**",
-        "taskswarm/prompts.py",
-        "taskswarm/assignments.py",
-        "taskswarm/planner.py",
-        "taskswarm/tools.py",
-        "taskswarm/library.py",
-        "taskswarm/library_write.py",
-        "taskswarm/library_draft.py",
+        "swarm/prompts/**",
+        "swarm/prompts.py",
+        "swarm/assignments.py",
+        "swarm/planner.py",
+        "swarm/tools.py",
+        "swarm/library.py",
+        "swarm/library_write.py",
+        "swarm/library_draft.py",
     ),
     # The workflows and the protection on `main`, the task runner, the
     # repository tools (a gate of their own), the hooks, the project file that

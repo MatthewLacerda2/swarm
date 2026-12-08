@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-09
 files: members-by-municipality-2026-09.parquet
 columns: [mes, registro_ans, cnpj, uf, municipio_ibge6, municipio, cobertura, contratacao, beneficiarios, aderidos_no_mes, cancelados_no_mes]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22
+made_by: connectors/convert.py in the swarm repository, 2026-11-22
 checked: not against another source; its totals were counted from the file, 2026-11-22
 lesson: lessons/ans.md
 ---

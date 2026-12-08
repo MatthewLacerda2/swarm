@@ -9,12 +9,12 @@ from collections.abc import Sequence
 
 from conftest import COLLECTIONS, GOAL, PAGE, FakeLLM, at, lead_script, record, task, worker
 
-from taskswarm import config, handlers, orchestrator, prompts, readme
-from taskswarm import run as runmod
-from taskswarm.observations import READING
-from taskswarm.run import work_dir
-from taskswarm.schema import UNIVERSAL, schema_problems
-from taskswarm.store import Store
+from swarm import config, handlers, orchestrator, prompts, readme
+from swarm import run as runmod
+from swarm.observations import READING
+from swarm.run import work_dir
+from swarm.schema import UNIVERSAL, schema_problems
+from swarm.store import Store
 
 A, B, C = "https://register.example/acme", "https://news.example/acme", "https://blog.example/acme"
 

@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-11-22
 files: fuel-stations-2026-11.parquet
 columns: [cnpj, razao_social, codigo_simp, autorizacao, data_autorizacao, bairro, cep, municipio, uf, bandeira, data_vinculacao]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22
+made_by: connectors/convert.py in the swarm repository, 2026-11-22
 checked: every CNPJ is in the CNPJ register (45,846 of 45,846; 45,803 active there), 2026-11-22
 lesson: none
 ---

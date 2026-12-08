@@ -10,8 +10,8 @@ import json
 
 from conftest import COLLECTIONS, GOAL, call, lead_script, task, worker
 
-from taskswarm import assignments, orchestrator, prompts
-from taskswarm.tools import TOOLS
+from swarm import assignments, orchestrator, prompts
+from swarm.tools import TOOLS
 
 CLAIM = "most makers sell online"
 QUESTION = f"Does the claim that {CLAIM} survive a search for evidence against it?"

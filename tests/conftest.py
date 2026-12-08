@@ -9,8 +9,8 @@ import shlex
 
 import pytest
 
-from taskswarm import config, llm
-from taskswarm import run as runmod
+from swarm import config, llm
+from swarm import run as runmod
 
 _ids = itertools.count()
 PRICES = config.MODELS["claude-haiku-5-5"]

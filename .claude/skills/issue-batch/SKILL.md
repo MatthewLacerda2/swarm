@@ -76,7 +76,7 @@ and CI runs it whenever a change touches what the tests read (`tools/ci_paths.py
 the list; a change to Markdown alone skips it). So any two such branches can break each
 other:
 
-- One branch renames a function in `taskswarm/store.py`, another adds a caller of the
+- One branch renames a function in `swarm/store.py`, another adds a caller of the
   old name. Each is green alone; together the suite fails.
 - One branch changes what a tool returns, another adds a test in `tests/` that reads
   the old shape. Same failure.
@@ -91,9 +91,9 @@ the first landed in**, so its own run re-verifies the pair. Branches whose diffs
 no surface need nothing.
 
 **Keep a rule and its enforcement on one branch.** What agents are told and what the
-code enforces must say the same thing (`taskswarm/CLAUDE.md`: every number an agent is
+code enforces must say the same thing (`swarm/CLAUDE.md`: every number an agent is
 told comes from `RunConfig` and is the one the code enforces). A sentence in
-`taskswarm/prompts/system.md` on one branch and its check in a handler on another can
+`swarm/prompts/system.md` on one branch and its check in a handler on another can
 both be green while a run tells agents something untrue.
 
 ## The files where everything collides
@@ -110,24 +110,24 @@ time is the case to avoid:
   to rebase. Run infrastructure branches that add a target one or two at a time.
 - **`tools/review_triggers.py`**: a file split or added in a guarded area adds its
   paths to a trigger, and the `independent-review` skill's *When* names them too.
-- **`taskswarm/prompts/system.md`**: most behaviour changes add a sentence that agents
+- **`swarm/prompts/system.md`**: most behaviour changes add a sentence that agents
   are told.
-- **`taskswarm/tools.py` and `taskswarm/handlers.py`**: every new tool is a definition
+- **`swarm/tools.py` and `swarm/handlers.py`**: every new tool is a definition
   in `TOOLS`, a line in `ALLOWED` for the roles that get it, and a handler in
   `_HANDLERS`.
-- **`taskswarm/config.py`**: every new number is a `RunConfig` field.
-- **`taskswarm/db.py`**: every new column is a line in `SCHEMA` and a line in the
+- **`swarm/config.py`**: every new number is a `RunConfig` field.
+- **`swarm/db.py`**: every new column is a line in `SCHEMA` and a line in the
   upgrade in `DB.__init__` that adds it to a run saved before, so that run still opens.
   A merge that keeps one and drops the other breaks resuming an old run, which no test
   of a fresh run shows.
-- **`taskswarm/readme.py`**: anything new a run leaves in its folder gets a line in the
+- **`swarm/readme.py`**: anything new a run leaves in its folder gets a line in the
   run's `README.md`.
 - **`tests/conftest.py`**: the scripted model and every shared fixture.
 - **`pyproject.toml` and `uv.lock`**: never hand-merge the lock. Take one side whole and
   run `uv lock`.
 
 **Before starting a second branch, ask whether it lands in any of these.** Three
-branches in `connectors/`, `taskswarm/channels.py` and a workflow file barely touch each
+branches in `connectors/`, `swarm/channels.py` and a workflow file barely touch each
 other. Two branches both adding a tool, or both adding a sentence agents are told,
 collide by construction.
 
@@ -138,7 +138,7 @@ the same file, they are **one branch**, not one each.
 
 Splitting an issue so several agents can run at once optimises the half that was never
 scarce, and manufactures collisions: four sub-issues each adding a tool is four edits
-to `taskswarm/tools.py`, four rebases and four reviews for one coherent change.
+to `swarm/tools.py`, four rebases and four reviews for one coherent change.
 Sub-issues are for work that is genuinely separable in the code, not for work that is
 merely listable.
 
@@ -158,19 +158,19 @@ whatever is on disk.
 What a worktree does **not** isolate:
 
 - **The sandboxes' slice.** Every sandbox on the machine runs in one user unit,
-  `task-swarm.slice`, installed once from `deploy/task-swarm.slice` into
+  `swarm.slice`, installed once from `deploy/swarm.slice` into
   `~/.config/systemd/user/`. Its memory, CPU and task limits are for all sandboxes
   together, so several worktrees' suites share them. A branch that edits
-  `deploy/task-swarm.slice` changes nothing on the machine until someone installs the
+  `deploy/swarm.slice` changes nothing on the machine until someone installs the
   file again.
 - **The machine's cores and memory**: 8 cores, shared by every suite and every agent.
-- **What lives under the home folder.** The API key under `~/.config/task-swarm`, the
-  runs folder under `~/.local/share/task-swarm/runs/`, uv's cache. The tests use
+- **What lives under the home folder.** The API key under `~/.config/swarm`, the
+  runs folder under `~/.local/share/swarm/runs/`, uv's cache. The tests use
   neither the key nor the runs folder (the model is scripted and each test's run lives
   in a temporary folder), which is why parallel suites are safe. A real run is the
   user's to start (*When to hand back*).
 - **What is gitignored in the main checkout.** A new worktree does not have
-  `taskswarm/config.local.toml` or `smoke-log.local.md`: they stay in the main
+  `swarm/config.local.toml` or `smoke-log.local.md`: they stay in the main
   checkout. A coder changing how agents are prompted or scheduled reads the log there
   (`CLAUDE.md`, *Rules*).
 - **The repository config.** Every worktree reads the same `.git/config`, so a

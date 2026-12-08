@@ -26,26 +26,26 @@ restates how to review: that part would go stale here and stay current there.
 
 Before the merge, when the pull request hits any **trigger**:
 
-- **The sandbox and file safety**: `taskswarm/sandbox.py`, `taskswarm/confinement.py`,
-  `taskswarm/terminal.py`, `taskswarm/safeio.py`, `tests/test_sandbox_escape.py`, the
+- **The sandbox and file safety**: `swarm/sandbox.py`, `swarm/confinement.py`,
+  `swarm/terminal.py`, `swarm/safeio.py`, `tests/test_sandbox_escape.py`, the
   agents' commands in `agent_bin/`, and the sandboxes' slice in `deploy/`.
-- **The gates on the plan and the store**: `taskswarm/plan.py`, `taskswarm/store.py`
-  with `taskswarm/observations.py`, `taskswarm/corrections.py`,
-  `taskswarm/derivations.py`, `taskswarm/personal.py` and `taskswarm/copies.py`, `taskswarm/schema.py`,
+- **The gates on the plan and the store**: `swarm/plan.py`, `swarm/store.py`
+  with `swarm/observations.py`, `swarm/corrections.py`,
+  `swarm/derivations.py`, `swarm/personal.py` and `swarm/copies.py`, `swarm/schema.py`,
   the tools that enforce who may do what
-  (`taskswarm/handlers.py`, `taskswarm/hand_in.py`, `taskswarm/store_tools.py`), and
-  `taskswarm/channels.py`, which keeps a post from waking anyone or changing a task.
-- **The schedule and the money**: `taskswarm/orchestrator.py`, `taskswarm/agent.py`
-  (the calls limit and the reservation before each call), `taskswarm/task_job.py`,
-  `taskswarm/final_review.py`, `taskswarm/progress.py`, `taskswarm/run.py`,
-  `taskswarm/config.py`, `taskswarm/llm.py`, `taskswarm/searches.py`, and
-  `taskswarm/db.py`, which holds what a killed run resumes from.
-- **What agents are told**: `taskswarm/prompts/`, `taskswarm/prompts.py`,
-  `taskswarm/assignments.py`, `taskswarm/planner.py`, `taskswarm/tools.py`,
-  `taskswarm/library.py`, which
+  (`swarm/handlers.py`, `swarm/hand_in.py`, `swarm/store_tools.py`), and
+  `swarm/channels.py`, which keeps a post from waking anyone or changing a task.
+- **The schedule and the money**: `swarm/orchestrator.py`, `swarm/agent.py`
+  (the calls limit and the reservation before each call), `swarm/task_job.py`,
+  `swarm/final_review.py`, `swarm/progress.py`, `swarm/run.py`,
+  `swarm/config.py`, `swarm/llm.py`, `swarm/searches.py`, and
+  `swarm/db.py`, which holds what a killed run resumes from.
+- **What agents are told**: `swarm/prompts/`, `swarm/prompts.py`,
+  `swarm/assignments.py`, `swarm/planner.py`, `swarm/tools.py`,
+  `swarm/library.py`, which
   writes the head of a data library's list of tables that agents read, and
-  `taskswarm/library_write.py`, which writes it and keeps it from changing under a run
-  that can resume, and `taskswarm/library_draft.py`, which drafts a table's card.
+  `swarm/library_write.py`, which writes it and keeps it from changing under a run
+  that can resume, and `swarm/library_draft.py`, which drafts a table's card.
 - **CI and the gates**: `.github/`, the `Makefile`, `tools/`, `.githooks/`,
   `pyproject.toml`, `uv.lock` and `.python-version`; and what Claude Code itself enforces
   here, `.claude/settings.json` (what may run unasked) and `.claude/hooks/` (what runs

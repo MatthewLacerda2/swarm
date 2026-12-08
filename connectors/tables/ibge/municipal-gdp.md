@@ -5,7 +5,7 @@ place: Brazil
 period: 2002 to 2023
 files: municipal-gdp-2002-2023.parquet
 columns: [ano, municipio_ibge, municipio, uf, pib, impostos_liquidos, vab, vab_agropecuaria, vab_industria, vab_servicos, vab_administracao_publica]
-made_by: connectors/ibge.py in the task-swarm repository, from IBGE's aggregates API
+made_by: connectors/ibge.py in the swarm repository, from IBGE's aggregates API
 checked: every year and column, the municipalities sum to IBGE's figure for Brazil to rounding (ibge.py stops otherwise)
 lesson: lessons/ibge.md
 ---

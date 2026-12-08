@@ -33,7 +33,7 @@ from .progress import overview
 from .run import Run
 from .tools import TOOLS
 
-log = logging.getLogger("taskswarm")
+log = logging.getLogger("swarm")
 
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 RESERVED = {"lead", "final", "system", "planner"}

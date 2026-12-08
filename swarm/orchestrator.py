@@ -31,7 +31,7 @@ from .run import Run
 from .searches import SearchGate
 from .task_job import TaskJob
 
-log = logging.getLogger("taskswarm")
+log = logging.getLogger("swarm")
 
 FINISHED = ("done", "done_with_gaps", "done_unverified")
 # Why the planner stopped without a plan, in words for the user (outcome.STOP_REASONS speaks of tasks).
@@ -227,9 +227,7 @@ class Orchestrator(TaskJob, FinalReview):
             else f"another {cfg.plan_max_calls} calls, with what is left of its money: raise "
             "planner_budget with --set if that ran out"
         )
-        reason = (
-            f"{why}. No lead was started. `task-swarm resume {cfg.run_id}` gives the planner {then}"
-        )
+        reason = f"{why}. No lead was started. `swarm resume {cfg.run_id}` gives the planner {then}"
         log.info("the run stops: %s", reason)
         self.db.set_meta("status", "failed")
         self.db.set_meta("status_reason", reason)

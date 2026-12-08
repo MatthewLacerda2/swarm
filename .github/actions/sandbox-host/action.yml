@@ -1,6 +1,6 @@
 name: Sandbox host
 description: >-
-  Makes a GitHub ubuntu-24.04 runner able to start task-swarm's sandboxes
+  Makes a GitHub ubuntu-24.04 runner able to start swarm's sandboxes
   (systemd-run --user, pasta, bwrap, nft), the way README.md's Requirements
   ask of a developer's machine. Any job that runs the tests uses it, after
   actions/checkout.
@@ -59,15 +59,15 @@ runs:
       shell: bash
       run: |
         mkdir -p ~/.config/systemd/user
-        cp deploy/task-swarm.slice ~/.config/systemd/user/
+        cp deploy/swarm.slice ~/.config/systemd/user/
         systemctl --user daemon-reload
 
-    # One sandbox the way taskswarm/sandbox.py starts them, minus the rules,
+    # One sandbox the way swarm/sandbox.py starts them, minus the rules,
     # so a runner that cannot start one, or whose sandboxes cannot reach the
     # internet, fails here, with the programs' versions, rather than in every
     # test. This image's /etc/resolv.conf is systemd-resolved's stub, a link
     # into /run naming 127.0.0.53; the sandbox gets the servers the stub
-    # forwards to where that link leads, as taskswarm/confinement.py does.
+    # forwards to where that link leads, as swarm/confinement.py does.
     - name: Start one sandbox
       shell: bash
       run: |
@@ -76,7 +76,7 @@ runs:
         dpkg-query -W passt
         nft --version
         systemctl --version | head -n 1
-        systemd-run --user --scope --quiet --collect --slice=task-swarm.slice -p MemoryMax=1G -- \
+        systemd-run --user --scope --quiet --collect --slice=swarm.slice -p MemoryMax=1G -- \
           pasta --quiet --foreground --config-net --no-map-gw -t none -u none -U none -- \
           bwrap --unshare-user --unshare-pid --die-with-parent --cap-drop ALL \
             --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/lib /lib \

@@ -21,13 +21,11 @@ LOCAL: dict = tomllib.loads(_LOCAL_FILE.read_text()) if _LOCAL_FILE.exists() els
 
 _DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
 RUNS_ROOT = Path(
-    os.environ.get(
-        "TASK_SWARM_RUNS", LOCAL.get("runs_root", str(_DATA_HOME / "task-swarm" / "runs"))
-    )
+    os.environ.get("SWARM_RUNS", LOCAL.get("runs_root", str(_DATA_HOME / "swarm" / "runs")))
 )
 
 API_KEY_FILE = Path(
-    LOCAL.get("api_key_file", str(Path.home() / ".config" / "task-swarm" / "anthropic.key"))
+    LOCAL.get("api_key_file", str(Path.home() / ".config" / "swarm" / "anthropic.key"))
 )
 
 UV_BINARY = Path.home() / ".local" / "bin" / "uv"
@@ -95,9 +93,7 @@ ALIASES = {"haiku": RANK[0], "sonnet": RANK[1], "opus": RANK[2], "fable": RANK[3
 
 def prices(model: str) -> Prices:
     if model not in MODELS:
-        raise SystemExit(
-            f"no prices for model {model!r}: add them to MODELS in taskswarm/config.py"
-        )
+        raise SystemExit(f"no prices for model {model!r}: add them to MODELS in swarm/config.py")
     return MODELS[model]
 
 
@@ -241,7 +237,7 @@ class RunConfig:
         for role, model in roles.items():
             if model and model not in MODELS:
                 out.append(
-                    f"the {role}'s model {model!r} has no prices in taskswarm/config.py; priced models: "
+                    f"the {role}'s model {model!r} has no prices in swarm/config.py; priced models: "
                     f"{', '.join(RANK)} (or haiku, sonnet, opus, fable)"
                 )
         if out:

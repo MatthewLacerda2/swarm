@@ -1,6 +1,6 @@
 use_default_settings: true
 general:
-  instance_name: "task-swarm-search"
+  instance_name: "swarm-search"
 server:
   secret_key: "change-me: openssl rand -hex 32"
   limiter: false

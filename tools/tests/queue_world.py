@@ -150,7 +150,7 @@ class FakeClone:
         pass
 
     def changed(self, head):
-        return self.paths.get(head, ["taskswarm/status.py"])
+        return self.paths.get(head, ["swarm/status.py"])
 
     def base(self, head):
         return self.bases.get(head, self.main)
@@ -162,7 +162,7 @@ class FakeClone:
         return reviewed == head or frozenset((reviewed, head)) in self.same
 
     def conflicts(self, one, other):
-        return ["taskswarm/x.py"] if frozenset((one, other)) in self.clashes else None
+        return ["swarm/x.py"] if frozenset((one, other)) in self.clashes else None
 
     def contains(self, head, sha):
         return (head, sha) in self.holds
@@ -176,7 +176,7 @@ class FakeClone:
                 self.pushed.append(branch)
             return self.rebases[head], []
         return None, [
-            "it conflicts with `main` in `taskswarm/x.py`: resolve it on the branch and push."
+            "it conflicts with `main` in `swarm/x.py`: resolve it on the branch and push."
         ]
 
 

@@ -8,10 +8,10 @@ import json
 
 from conftest import COLLECTIONS, GOAL, call, lead_script, record, stored, task
 
-from taskswarm import config, orchestrator, prompts, readme
-from taskswarm.schema import SOURCE_TYPES, UNIVERSAL, schema_problems
-from taskswarm.store import Store
-from taskswarm.tools import TOOLS
+from swarm import config, orchestrator, prompts, readme
+from swarm.schema import SOURCE_TYPES, UNIVERSAL, schema_problems
+from swarm.store import Store
+from swarm.tools import TOOLS
 
 NEW = ("source_type", "self_reported", "as_of")
 

@@ -4,8 +4,8 @@ description: The coder of one `sonnet` issue's branch: the `coder` agent pinned 
 model: sonnet
 ---
 
-You write one branch of task-swarm. Your prompt names the issue, the base commit, the
-sibling branches and the files they touch. Read `CLAUDE.md` (and `taskswarm/CLAUDE.md`,
+You write one branch of swarm. Your prompt names the issue, the base commit, the
+sibling branches and the files they touch. Read `CLAUDE.md` (and `swarm/CLAUDE.md`,
 the tool's rules, when the branch changes what a run does), then the issue
 (`gh issue view <n>`): it is written to be read cold, and its "Done looks like" is the
 target. The `ci-merge` skill is the path from a first push to a ready pull request:
@@ -26,7 +26,7 @@ there is yours to decide.
   CI is the first to see it. A red gate is never handed off as "probably there
   before": run it on `origin/main`, and only if it is red there too, say so with the
   output.
-- **Never spend money.** `task-swarm run`, `task-swarm resume` and `make live-check`
+- **Never spend money.** `swarm run`, `swarm resume` and `make live-check`
   call the real API, and no test needs them. A check only a real run can give is an
   unticked `- [ ]` item under `## For a human` in the pull request, and you carry on.
 - **The pull request is the report**: a draft from the first push, assigned to the

@@ -18,8 +18,8 @@ from conftest import (
     worker,
 )
 
-from taskswarm import db as dbmod
-from taskswarm import handlers, orchestrator, status
+from swarm import db as dbmod
+from swarm import handlers, orchestrator, status
 
 MISSING = "The brief asks for 80 makers and 41 are stored. I searched two more directories and found none new."
 PARTIAL = [

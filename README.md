@@ -1,11 +1,11 @@
-# task-swarm
+# swarm
 
 Give it a task; a team of Claude agents, organized like a company, finishes it and
 checks its own work. It is the "deep research" idea as a tool you run yourself: a
 lead plans, workers each do one piece in parallel, a reviewer checks every piece, and
 what the team finds goes into a structured store where every record names its source.
 
-"task-swarm" is a working name.
+"swarm" is a working name.
 
 ## How it works
 
@@ -26,7 +26,7 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   when the budget is too small for it (under about US$ 1.96), or with
   `--planner none`; then the lead plans. A run given a planner never goes on without
   its plan: if the planner ends without one the gates accept, the run stops and says
-  why, and `task-swarm resume` gives the planner another turn.
+  why, and `swarm resume` gives the planner another turn.
 - **You choose who runs on what, before the run:** `--planner`, `--lead` and
   `--worker` take `haiku`, `sonnet`, `opus` or `fable`. Price it by how much the task
   matters and how hard it is. One rule is enforced: no one hands work to a stronger
@@ -116,7 +116,7 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   it says but could not be made complete ends the run as `done_with_gaps`, with what
   is missing listed.
 - **The store is structured before the work starts.** The lead declares collections
-  and fields in the plan; every write is checked (`taskswarm/schema.py`). A record
+  and fields in the plan; every write is checked (`swarm/schema.py`). A record
   with an undeclared field or a wrong type is refused with the reason, and so is one
   that doesn't say where it came from and what that is worth: `source` (a URL, or
   `data:<path>` for a table in the `--data` folder, which must be there), `retrieved`
@@ -137,18 +137,18 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
   SendMessage: to the lead or to a task's worker, and an agent that already handed
   in is woken with its memory intact to answer. Results don't travel by message;
   they go in reports and in the store.
-- **Channels carry tips between agents** (`post`, `taskswarm/channels.py`), like
+- **Channels carry tips between agents** (`post`, `swarm/channels.py`), like
   Slack channels: each has a name by theme and a creation time, each post says who
   wrote it and when, and a post is at most 1,000 characters. A worker that finds out
   a site limits requests says so once, and the others are shown it with the result
   of their next command. A post wakes nobody and changes no task. The store is for
   what was found; a channel is for what helps the work along.
-- **The plan's rules are checks, not advice** (`taskswarm/plan.py`): a task without a
+- **The plan's rules are checks, not advice** (`swarm/plan.py`): a task without a
   way to verify it, a brief too short to stand alone, a dependency on a task that
   doesn't exist or a circle of dependencies is refused, and the refusal names every
   problem.
 
-Under it, reused from [swarm](https://github.com/MatthewLacerda2/swarm):
+Under it, reused from an earlier project of the same name, whose repository is gone:
 
 - **Sandbox** (`systemd-run` + `pasta` + `bwrap`): every agent has a terminal with
   internet access, sees the system read-only, and can write only in its own folder.
@@ -178,7 +178,7 @@ Under it, reused from [swarm](https://github.com/MatthewLacerda2/swarm):
 - **Cost:** every agent shares one cached prompt, whatever its role, and
   conversations are compacted before they reach the 100k-token price tier.
 - **Resumable:** all state is in SQLite and plain files, written before each next
-  step. A run killed by a crash or a power cut continues with `task-swarm resume`.
+  step. A run killed by a crash or a power cut continues with `swarm resume`.
 
 ## Requirements
 
@@ -207,24 +207,24 @@ which.
 uv sync
 cp services/searxng/settings.example.yml services/searxng/settings.yml   # set secret_key
 (cd services/searxng && docker compose up -d)
-cp deploy/task-swarm.slice ~/.config/systemd/user/ && systemctl --user daemon-reload
+cp deploy/swarm.slice ~/.config/systemd/user/ && systemctl --user daemon-reload
 
-mkdir -p ~/.config/task-swarm && chmod 700 ~/.config/task-swarm
-# put your API key (only the key) in ~/.config/task-swarm/anthropic.key, then:
-chmod 600 ~/.config/task-swarm/anthropic.key
+mkdir -p ~/.config/swarm && chmod 700 ~/.config/swarm
+# put your API key (only the key) in ~/.config/swarm/anthropic.key, then:
+chmod 600 ~/.config/swarm/anthropic.key
 
 make setup                                     # once per clone: each commit runs the lint
 make check                                     # every gate: lint, tools, the tests (sandbox escapes included)
 
-uv run task-swarm run --budget 0.60 "Market survey of open-source vector databases: ..."
-uv run task-swarm run --budget 5 --lead sonnet --worker haiku --data ~/datasets "..."
-uv run task-swarm status <run>
-uv run task-swarm transcript <run> lead        # or a task id, <task>.review1, final.review1
-uv run task-swarm resume <run> --budget 2      # after an interruption, or to add money
-uv run task-swarm list
+uv run swarm run --budget 0.60 "Market survey of open-source vector databases: ..."
+uv run swarm run --budget 5 --lead sonnet --worker haiku --data ~/datasets "..."
+uv run swarm status <run>
+uv run swarm transcript <run> lead        # or a task id, <task>.review1, final.review1
+uv run swarm resume <run> --budget 2      # after an interruption, or to add money
+uv run swarm list
 
-uv run task-swarm plan <run> > plan.json       # the plan a run started from
-uv run task-swarm run --plan plan.json "..."   # start from your own plan; no planner is called
+uv run swarm plan <run> > plan.json       # the plan a run started from
+uv run swarm run --plan plan.json "..."   # start from your own plan; no planner is called
 ```
 
 A run's exit code is 0 when the final review passed (`done`) or found the result right but
@@ -249,13 +249,13 @@ and the lessons of a subject in a folder beside the library that no run is given
 `runs/` folder, say) as a problem. Hidden files are not checked, and runs are given them.
 
 ```bash
-uv run task-swarm library check ~/library           # what breaks the convention; changes nothing
-uv run task-swarm library check --write ~/library   # and write the lists, once the rest passes
-uv run task-swarm library check --help              # the convention: layout, names, the card's fields
+uv run swarm library check ~/library           # what breaks the convention; changes nothing
+uv run swarm library check --write ~/library   # and write the lists, once the rest passes
+uv run swarm library check --help              # the convention: layout, names, the card's fields
 
-uv run task-swarm library draft ~/library/data/rais/jobs          # a card drafted from the table's Parquet files
-uv run task-swarm library draft --write ~/library data/rais/jobs  # written as that table's README.md
-uv run task-swarm library draft --all --write ~/library           # one for each table without a README.md
+uv run swarm library draft ~/library/data/rais/jobs          # a card drafted from the table's Parquet files
+uv run swarm library draft --write ~/library data/rais/jobs  # written as that table's README.md
+uv run swarm library draft --all --write ~/library           # one for each table without a README.md
 ```
 
 A draft fills in `files` and `columns` from the files and leaves `<fill in: ...>` for the
@@ -265,7 +265,7 @@ rest, which `library check` refuses until you write it; when a column holds date
 run given a library that fails `library check` prints its first problems before it
 starts, and starts all the same.
 
-## Working on task-swarm
+## Working on swarm
 
 One `Makefile` holds every gate, and CI runs those same targets
 (`.github/workflows/ci.yml`), so nothing is checked only in one place.
@@ -291,8 +291,8 @@ puts one in `~/.local/bin`), never on the project's virtualenv.
 
 ## Where results go
 
-Not in this repository. Each run has a folder under `~/.local/share/task-swarm/runs/`
-(change it with `runs_root` in `taskswarm/config.local.toml` or `TASK_SWARM_RUNS`):
+Not in this repository. Each run has a folder under `~/.local/share/swarm/runs/`
+(change it with `runs_root` in `swarm/config.local.toml` or `SWARM_RUNS`):
 
 ```
 <run>/README.md        what the run was and where everything is, written by the tool
@@ -306,7 +306,7 @@ Not in this repository. Each run has a folder under `~/.local/share/task-swarm/r
 ```
 
 Machine-specific settings go in files named `*.local.*`, which git ignores (see
-`taskswarm/config.local.example.toml`).
+`swarm/config.local.example.toml`).
 
 ## What it costs
 
@@ -337,8 +337,8 @@ checking and parallel work.
 - **A very small task isn't split.** The lead may do it alone; it still gets the
   final review.
 - **Built for research, not for writing code together.** There is no shared
-  repository with merges, as swarm had.
-- **Models:** `taskswarm/config.py` has prices for Claude Haiku 5.5, Sonnet 5.5,
+  repository with merges, as the earlier swarm had.
+- **Models:** `swarm/config.py` has prices for Claude Haiku 5.5, Sonnet 5.5,
   Opus 5.5 and Fable 5.2. Run for real so far: Haiku workers, a Haiku or Sonnet lead,
   an Opus planner. Opus or Fable as lead or worker, and Fable as planner (which
   needs a run budget of about US$ 2.20 or more), are covered by scripted tests only.

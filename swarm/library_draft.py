@@ -1,6 +1,6 @@
-"""Drafting a table's card from the table's own files: `task-swarm library draft`.
+"""Drafting a table's card from the table's own files: `swarm library draft`.
 
-A card (`task-swarm library check --help`) has nine fields. Two are read from a table's
+A card (`swarm library check --help`) has nine fields. Two are read from a table's
 Parquet files: `files` and `columns`. The others only a person knows, so the draft leaves
 each of them as `<fill in: ...>`, which `library check` refuses: a drafted card can't
 pass as a finished one. When a column holds dates (a date or timestamp column, or text
@@ -8,10 +8,10 @@ written YYYY-MM or YYYY-MM-DD), the `period` placeholder holds their span and th
 name, for a person to confirm: the first such column may not be the one that says what
 period the rows cover. Below the card, a line says how many rows and files it read.
 
-  task-swarm library draft FOLDER                  print the card of any folder
-  task-swarm library draft --write LIBRARY TABLE   write it as LIBRARY/TABLE/README.md,
+  swarm library draft FOLDER                  print the card of any folder
+  swarm library draft --write LIBRARY TABLE   write it as LIBRARY/TABLE/README.md,
                                                    TABLE being data/<source>/<table>
-  task-swarm library draft --all [--write] LIBRARY every data/<source>/<table>/ without
+  swarm library draft --all [--write] LIBRARY every data/<source>/<table>/ without
                                                    a card
 
 A card is written only where `library check LIBRARY` reads it as one, so writing names
@@ -21,7 +21,7 @@ which agents read, and which folder is the library no name on the disk can tell.
 `--write` writes a README.md only where there is none, not even a symlink: one that
 exists is never written over, card or not. Each is written whole or not at all, and none
 in a folder a run that can still resume was given with `--data`: its agents were told
-the folder has no README.md (`task-swarm library check --help`, on runs that resume).
+the folder has no README.md (`swarm library check --help`, on runs that resume).
 
 It reads Parquet with pyarrow, the tool's `parquet` extra; nothing else in the tool
 imports it.
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 INSTALL = (
     "`library draft` reads Parquet files with pyarrow, which is not installed. It is the "
     "tool's `parquet` extra: `uv sync --extra parquet` in the tool's folder, or "
-    "`pip install 'task-swarm[parquet]'`."
+    "`pip install 'swarm[parquet]'`."
 )
 LISTED = 3  # up to this many files at the top of the folder are named; more, a pattern
 GLOB = ",[]*?"  # what a name in `files` can't hold: the card reads it as a list or a pattern
@@ -117,7 +117,7 @@ class Draft:
         lines = ["---", *(f"{k}: {v}" for k, v in values.items()), "---", ""]
         rows = f"{self.rows:,} row" + "s" * (self.rows != 1)
         files = f" in {library.count(self.count, 'file')}" if self.count > 1 else ""
-        lines.append(f"Drafted by `task-swarm library draft` from its files: {rows}{files}.")
+        lines.append(f"Drafted by `swarm library draft` from its files: {rows}{files}.")
         if self.partial:
             lines.append(f"Only some of the files have {', '.join(self.partial)}.")
         return "\n".join(lines) + "\n"
@@ -258,7 +258,7 @@ def _one(folder: Path, label: str, write: list[Waiting] | None) -> tuple[bool, s
     readme = folder / "README.md"
     there = (
         f"{label}/README.md: already there, and a draft never writes over one; "
-        f"`task-swarm library draft {shlex.quote(str(folder))}` prints the card to put at its head"
+        f"`swarm library draft {shlex.quote(str(folder))}` prints the card to put at its head"
     )
     if write is not None and os.path.lexists(readme):
         return False, there
@@ -321,7 +321,7 @@ def main(folder: str, table: str | None, write: bool, every: bool) -> int:
         # user can say: a folder's place on the disk, or the names above it, can't.
         raise SystemExit(
             "--write names the library and the table, so the card goes where `library check "
-            "LIBRARY` reads it: `task-swarm library draft --write LIBRARY data/<source>/<table>`, "
+            "LIBRARY` reads it: `swarm library draft --write LIBRARY data/<source>/<table>`, "
             "or every table without a card with `--all --write LIBRARY`. Without --write the "
             "draft of any folder is printed."
         )

@@ -19,9 +19,9 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, orchestrator, plan, planner, progress, status
-from taskswarm import run as runmod
-from taskswarm.db import DB
+from swarm import config, orchestrator, plan, planner, progress, status
+from swarm import run as runmod
+from swarm.db import DB
 
 OPUS = "claude-opus-5-5"
 
@@ -346,7 +346,7 @@ async def test_a_run_given_a_planner_stops_without_its_plan_and_resumes(make_run
     assert run.db.tasks() == [] and run.db.get_meta("goal") is None
     reason = run.db.get_meta("status_reason")
     assert "the planner ended without a plan the gates accepted" in reason
-    assert "it used all its calls (plan_max_calls)" in reason and "task-swarm resume t" in reason
+    assert "it used all its calls (plan_max_calls)" in reason and "swarm resume t" in reason
     readme = (run.cfg.run_dir / "README.md").read_text()
     no_plan = "the planner claude-opus-5-5, no plan accepted from it"
     assert reason in readme and f"{no_plan}, lead" in readme
@@ -585,7 +585,7 @@ async def test_an_owner_cannot_wait_inside_a_command(make_run):
 
 
 async def test_a_given_plan_skips_the_planner_and_goes_through_the_same_gates(make_run):
-    from taskswarm import status
+    from swarm import status
 
     first, fake1 = make_run(
         {

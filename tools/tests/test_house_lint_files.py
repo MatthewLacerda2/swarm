@@ -36,9 +36,9 @@ class InAGitWorkTree(unittest.TestCase):
         # Worktrees live in the main checkout, gitignored: a walk of the folder
         # would judge every one of them from the main checkout.
         worktree = self.root / ".claude" / "worktrees" / "feature"
-        (worktree / "taskswarm").mkdir(parents=True)
+        (worktree / "swarm").mkdir(parents=True)
         (worktree / ".git").write_text("gitdir: elsewhere\n")
-        (worktree / "taskswarm" / "big.py").write_text(BIG)
+        (worktree / "swarm" / "big.py").write_text(BIG)
         self.assertEqual(house_lint.scan(self.root), [])
         self.assertEqual(len(house_lint.scan(worktree)), 1, "a walk would have judged it")
 

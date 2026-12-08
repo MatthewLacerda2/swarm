@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-11-16
 files: active-by-activity-and-state-2026-11.parquet
 columns: [cnae_principal, uf, estabelecimentos_ativos, empresas_ativas]
-made_by: connectors/build_chaves.py in the task-swarm repository, 2026-11-24, from data/receita-cnpj/establishment-keys/
+made_by: connectors/build_chaves.py in the swarm repository, 2026-11-24, from data/receita-cnpj/establishment-keys/
 checked: not against another source
 lesson: none
 ---

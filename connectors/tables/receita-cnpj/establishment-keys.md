@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-11-16
 files: establishment-keys-2026-11.parquet
 columns: [cnpj, cnpj_basico, matriz_filial, situacao_cadastral, cnae_principal, uf, municipio]
-made_by: connectors/build_chaves.py in the task-swarm repository, 2026-11-24, from data/receita-cnpj/establishments/
+made_by: connectors/build_chaves.py in the swarm repository, 2026-11-24, from data/receita-cnpj/establishments/
 checked: nothing filtered out: every row of the register's establishments, 74,373,417
 lesson: none
 ---

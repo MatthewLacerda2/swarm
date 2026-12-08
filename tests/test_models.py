@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 from conftest import GOAL, call, lead_script, task, texts_of, tool_calls, worker
 
-from taskswarm import config, confinement, orchestrator, plan, progress, prompts, status
-from taskswarm.__main__ import main
+from swarm import config, confinement, orchestrator, plan, progress, prompts, status
+from swarm.__main__ import main
 
 HAIKU, SONNET, OPUS, FABLE = config.RANK
 

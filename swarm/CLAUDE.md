@@ -1,4 +1,4 @@
-# taskswarm/CLAUDE.md
+# swarm/CLAUDE.md
 
 The rules of the tool itself, each with the reason it exists. They hold for anything
 that changes what a run does: the code here, the prompts, and the tests of both. How
@@ -25,7 +25,7 @@ the project is developed is in the `CLAUDE.md` at the root.
 - **The orchestrator never trusts a path an agent gave it.** Files in agent folders
   are read through `safeio`; the sandbox never mounts the user's home.
 - **A change to the sandbox comes with an escape test.**
-- **Every run folder explains itself.** `taskswarm/readme.py` writes `<run>/README.md`
+- **Every run folder explains itself.** `swarm/readme.py` writes `<run>/README.md`
   from the database and the store each time a run starts or stops: what was asked,
   where each kind of file is, the store's fields. The tool writes it, not an agent.
   Anything new a run leaves in its folder gets a line there.

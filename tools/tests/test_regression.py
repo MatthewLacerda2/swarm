@@ -79,7 +79,7 @@ class WhatRuns(unittest.TestCase):
     def test_helpers_and_other_folders_name_no_target(self) -> None:
         for path in (
             "tests/conftest.py",
-            "taskswarm/test_x.py",
+            "swarm/test_x.py",
             "connectors/test_x.py",
             "tests/test_x.txt",
             "tools/regression.py",
@@ -89,7 +89,7 @@ class WhatRuns(unittest.TestCase):
     def test_helpers_and_fixtures_are_laid_over_too(self) -> None:
         for path in ("tests/conftest.py", "tools/tests/fixtures/human_checks.json"):
             self.assertTrue(laid(path), path)
-        self.assertFalse(laid("taskswarm/store.py"))
+        self.assertFalse(laid("swarm/store.py"))
 
     def test_a_deleted_test_runs_nothing(self) -> None:
         paths = ["tests/test_gone.py", "tests/test_kept.py"]

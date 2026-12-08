@@ -1,4 +1,4 @@
-"""Writing a data library's lists of tables (`task-swarm library check --write`): each
+"""Writing a data library's lists of tables (`swarm library check --write`): each
 file whole, the user's bytes around the list kept, and never under a run that can still
 resume.
 
@@ -75,7 +75,7 @@ def held(root: Path, changing: list[Path], never_resume: tuple[str, ...]) -> lis
     waiting = [w for w in waiting_runs() if w.data_dir is None or w.data_dir.is_relative_to(root)]
     problems = [
         f"--never-resume {run}: no run of that name that can still resume was given this "
-        "library; check the name (`task-swarm list`)"
+        "library; check the name (`swarm list`)"
         for run in never_resume
         if run not in {w.run for w in waiting}
     ]
