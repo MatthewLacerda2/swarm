@@ -196,6 +196,20 @@ async def test_each_agent_is_compacted_at_its_models_size(make_run):
     assert "200,000" not in told and "85,000" not in told
 
 
+async def test_a_sonnet_lead_works_on_past_where_haiku_is_compacted(make_run):
+    """85,000 tokens is Haiku's price step, which Sonnet does not have: a Sonnet lead whose
+    calls carry 150,000 tokens is neither compacted nor stopped for its memory."""
+    run, fake = make_run(
+        {"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker()},
+        lead_model=SONNET,
+        run_budget=20,
+        lead_budget=6,
+    )
+    fake.prompt["lead"] = 150_000
+    assert await orchestrator.execute(run) == "done"
+    assert fake.compactions == 0
+
+
 async def test_a_resumed_run_tells_each_agent_again_when_it_is_compacted(make_run):
     """A resume can change when an agent is compacted (`--set compaction_trigger_flat=`), and
     a run saved before agents were told it gave none: each is told again, once, as it starts
