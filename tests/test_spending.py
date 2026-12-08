@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from types import SimpleNamespace
 
 import anthropic
 import httpx2
@@ -518,6 +520,50 @@ async def test_an_agent_its_worst_case_used_to_stop_goes_on_inside_its_cap(make_
         "agent_budget"
     )
     books_balance(run)
+
+
+async def test_the_planners_five_minute_cache_is_never_counted_on(make_run, monkeypatch):
+    """A minute's margin is a couple of the SDK's retries, each waiting what the API asks:
+    the planner's next call, a second after its last, is reserved as if nothing were cached."""
+    run, fake = make_run(
+        {"planner": lambda messages: "Planning."},
+        plan_model="claude-sonnet-5-5",
+        lead_model="claude-sonnet-5-5",
+        run_budget=20,
+    )
+    fake.prompt["planner"] = 60_000
+    asked = reserved(run)
+    monkeypatch.setattr(agentmod, "_clock", lambda: 1000.0)  # no time passes
+    messages = lead_said()
+    resp, _, _ = await agentmod._call(run, "planner", messages, 3000)
+    assert resp is not None and "planner" in run.last_call
+    messages, est = go_on(messages, resp), 60_000 + 200 + 10
+    _, _, reply = await agentmod._call(run, "planner", messages, est)
+    ceiling = agentmod._ceiling(run, messages, est)
+    assert asked[-1] == pytest.approx(
+        llm.worst_case_cost(SONNET, est + agentmod.FRAMING, reply, ceiling)
+    )
+
+
+async def test_a_cache_entry_ages_while_the_machine_is_suspended(make_run, monkeypatch):
+    """A lead's machine sleeps 70 minutes between two calls: its cache entry expired, though
+    a clock that stops during a suspension (`time.monotonic`) says no time passed."""
+    run, fake = make_run(
+        {"lead": lambda messages: "Waiting."}, lead_model="claude-sonnet-5-5", run_budget=20
+    )
+    fake.prompt["lead"] = 60_000
+    asked = reserved(run)
+    boot, still = [1000.0], time.monotonic()
+    clocks = SimpleNamespace(
+        time=time.time, monotonic=lambda: still, clock_gettime=lambda _: boot[0], CLOCK_BOOTTIME=7
+    )
+    monkeypatch.setattr(agentmod, "time", clocks)
+    messages = lead_said()
+    resp, _, _ = await agentmod._call(run, "lead", messages, 3000)
+    messages, est = go_on(messages, resp), 60_000 + 200 + 10
+    boot[0] += 70 * 60  # suspended
+    await agentmod._call(run, "lead", messages, est)
+    assert asked[-1] == pytest.approx(in_full(run, messages, est))
 
 
 def test_haikus_price_step_multiplies_what_is_read_from_the_cache_too():

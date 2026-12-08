@@ -83,8 +83,9 @@ the project is developed is in the `CLAUDE.md` at the root.
   are told both. Without it, nine workers each went past their cap by part of their
   last call (seen in a real run). The worst case is for what is known: the part of a
   prompt the agent's own last call sent is reserved at the cache-read price while that
-  call's cache entry is surely alive (`agent._cached`: 80% of its lifetime from the
-  call's start, fewer than 20 blocks added, the same process), and everything else at
+  call's cache entry is surely alive (`agent._cached`: 80% of the hour an entry lives
+  from the call's start, never the planner's five-minute entry, fewer than 20 blocks
+  added, the same process), and everything else at
   the cache-write price, as is a first call, the call after a failure, a compaction or
   a resume. So an agent ends past the figure it was told only by one call whose cache
   the API missed, and its next reservation sees what that cost. Reserving every prompt

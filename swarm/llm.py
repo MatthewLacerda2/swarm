@@ -14,7 +14,8 @@ that would not is made with a shorter reply that fits (`fitting_reply`, agent.py
 response books what is known of it (`Unfinished`), and one the API never accepted books
 nothing. So a call costs more than was reserved for it only when its prompt is well over
 its estimate and mostly written to the cache, or when the cache missed what it was sure
-to hold (an entry the API dropped early), never because the estimate fell under a price
+to hold (an entry the API dropped early, or one that expired while the SDK retried the
+request for longer than the margin left), never because the estimate fell under a price
 line. Either is settled at its real cost, which the agent's next reservation sees.
 
 Context: the agent's loop (agent.py) estimates the next prompt after every call (last

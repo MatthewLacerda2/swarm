@@ -32,7 +32,7 @@ class Run:
         default_factory=dict
     )  # set when a message for that agent arrives
     search_port: int = config.SEARXNG_PORT  # the search gate's, once the run is going
-    # per agent, its last call that was answered: when it started (time.monotonic), the
+    # per agent, its last call that was answered: when it started (agent._clock), the
     # prompt it sent, and how many content blocks that prompt had (agent._cached). Kept in
     # memory only: a run that resumes reserves its first calls in full.
     last_call: dict[str, tuple[float, int, int]] = field(default_factory=dict)

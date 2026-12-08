@@ -27,17 +27,24 @@ RESUMED = "[The run was interrupted and has resumed. Carry on from where you wer
 FRAMING = 2000
 # A compaction refused for the money, under its own reason: it is made only at full length.
 COMPACT_REFUSED = {"agent_budget": "compact_budget", "task_budget": "compact_task_budget"}
-# How long a cache entry lives, in seconds, by `Run.call_settings`'s keep-for-an-hour flag:
-# from the start of the last request that wrote or read it, and a read restarts it (the
-# API's prompt-caching documentation). The cache is counted on only for `CACHE_SURE` of
-# that, which leaves the rest for clocks and the time between the check and the request.
-CACHE_TTL = {True: 3600, False: 300}
+# How long a cache entry kept for an hour lives, in seconds: from the start of the last
+# request that wrote or read it, and a read restarts it (the API's prompt-caching
+# documentation). It is counted on only for `CACHE_SURE` of that, which leaves 12 minutes
+# for the time between the check and the request, the SDK's retries inside it included
+# (each waits what the API's `retry-after` asks). The planner's five-minute entry is never
+# counted on: a minute's margin is a couple of retries, and the planner makes few calls.
+CACHE_TTL = 3600
 CACHE_SURE = 0.8
 # How far back a breakpoint looks for the entry before it, in blocks (the documentation:
 # 20 positions, a run of tool calls or of tool results counting as one). Counted here block
 # by block, which over-counts, so a turn that adds as many is reserved in full.
 LOOKBACK = 20
-_clock = time.monotonic  # a test moves it forward
+
+
+def _clock() -> float:
+    """Seconds that also run while the machine is suspended, as a cache entry's lifetime
+    does (`time.monotonic` stops then), and that a change of the clock never moves back."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
 def _text_block(text: str) -> dict:
@@ -279,12 +286,13 @@ def _cached(run: Run, agent: str, messages: list[dict], long_cache: bool) -> int
     agent's last call sent, less `FRAMING` for what the cache's breakpoint left out, while
     that call's cache entry has certainly not expired and the next prompt still reaches it.
     None after an agent's first call, a compaction, a failed call, a resume or a long wait:
-    those are reserved as if nothing were cached."""
+    those are reserved as if nothing were cached, and so is every call on the five-minute
+    cache (`CACHE_TTL`)."""
     last = run.last_call.get(agent)
-    if last is None:
+    if last is None or not long_cache:
         return 0
     started, prompt, blocks = last
-    if _clock() - started > CACHE_TTL[long_cache] * CACHE_SURE:
+    if _clock() - started > CACHE_TTL * CACHE_SURE:
         return 0
     if _blocks(messages) - blocks >= LOOKBACK:
         return 0
