@@ -88,7 +88,9 @@ the project is developed is in the `CLAUDE.md` at the root.
   added, the same process), and everything else at
   the cache-write price, as is a first call, the call after a failure, a compaction or
   a resume. So an agent ends past the figure it was told only by one call whose cache
-  the API missed, and its next reservation sees what that cost. Reserving every prompt
+  was missed (an entry the API dropped early, or one that expired while the SDK's
+  retries of the request waited past the margin), and its next reservation sees what
+  that cost. Reserving every prompt
   as written anew held 20 to 30 times a long call's cost, and stopped agents that could
   pay for their work.
 - **Searches are a shared limit, counted outside the sandbox.** The sandbox's search
