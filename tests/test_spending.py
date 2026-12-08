@@ -657,3 +657,65 @@ async def test_a_compaction_as_an_agent_leaves_never_stops_the_run(make_run):
     assert (await agentmod.run_agent(run, "lead", first)).kind == "idle"
     assert [e["reason"] for e in events(run, "not_compacted")] == ["hard_stop"]
     assert not run.budget.hard_stopped and events(run, "hard_stop") == []
+
+
+async def test_a_hand_in_is_recorded_before_its_compaction_and_a_pass_compacts_nobody(make_run):
+    """A Sonnet worker reports at 150,000 tokens: its report is in the database before it is
+    compacted, so a run killed during that call resumes to the review. Its reviewer and the
+    final reviewer pass at 120,000 and are never woken again: neither is compacted."""
+    statuses = []
+
+    def worker_a(messages):
+        fake.prompt["a"] = 150_000
+        return [call("report", summary="Done.")]
+
+    run, fake = make_run(
+        {"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker_a},
+        lead_model="claude-sonnet-5-5",
+        worker_model="claude-sonnet-5-5",
+        run_budget=20,
+        lead_budget=6,
+        agent_budget=2,
+        task_budget=4,
+    )
+    fake.prompt |= {"a.review1": 120_000, "final.review1": 120_000}
+    compact = fake.compact
+
+    async def recording(system, messages, *args, **kw):
+        statuses.append(run.db.task("a")["status"])
+        return await compact(system, messages, *args, **kw)
+
+    fake.compact = recording
+    assert await orchestrator.execute(run) == "done"
+    assert statuses == ["reviewing"] and fake.compactions == 1
+    assert "final.review1" in fake.seen
+
+
+async def test_a_reviewer_that_does_not_pass_is_compacted_before_the_work_comes_back(make_run):
+    """It checks the rework, maybe much later: at 120,000 tokens under its task's budget, it
+    is compacted once its verdict is recorded."""
+
+    verdicts = []
+
+    def reviewer(messages):
+        fake.prompt["a.review1"] = 120_000
+        verdicts.append("pass" if verdicts else "fail")
+        found = "Opened the output and checked it against the brief."
+        return [call("verdict", result=verdicts[-1], findings=found)]
+
+    run, fake = make_run(
+        {
+            "lead": lead_script(GOAL | {"tasks": [task("a")]}),
+            "a": lambda messages: [call("report", summary="Done.")],
+            "a.review1": reviewer,
+        },
+        lead_model="claude-sonnet-5-5",
+        worker_model="claude-sonnet-5-5",
+        run_budget=20,
+        lead_budget=6,
+        agent_budget=2,
+        task_budget=4,
+    )
+    assert await orchestrator.execute(run) == "done"
+    assert verdicts == ["fail", "pass"]
+    assert [e["before"] for e in events(run, "compacted")] == [120_206]

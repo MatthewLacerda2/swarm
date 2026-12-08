@@ -16,7 +16,7 @@ import logging
 import sqlite3
 
 from . import assignments, progress
-from .agent import run_agent
+from .agent import compact_on_leaving, run_agent
 from .db import DB, OPEN
 from .outcome import STOP_REASONS, Outcome
 from .run import Run
@@ -58,6 +58,7 @@ class TaskJob:
                 )
                 db.event(tid, "report", {"attempt": task["attempts"] + 1})
                 log.info("task %s handed in (report %d)", tid, task["attempts"] + 1)
+                await compact_on_leaving(run, tid)  # a review that does not pass wakes it
                 task = db.task(tid)
 
             reviewer, out = await self._review(tid, task)
@@ -125,6 +126,7 @@ class TaskJob:
                     f"The last reviewer's findings:\n{findings}",
                 )
             db.update_task(tid, status="running", findings=findings)
+            await compact_on_leaving(run, reviewer)  # it checks the work that comes back
             text = (
                 f"The reviewer did not pass your work (failed review {fails} of at most {cfg.max_attempts})."
                 f" Its findings:\n\n{findings}\n\nFix them and call `report` again; the same reviewer then "

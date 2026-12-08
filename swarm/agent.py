@@ -249,8 +249,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         est += sum(llm.estimate_tokens(b.get("content") or b.get("text") or "") for b in blocks)
         _save_est(run, agent, est)
         if outcome is not None:
-            await _compact_on_leaving(run, agent, messages, est)
-            return outcome
+            return outcome  # recorded by its job, which compacts it if it can be woken again
 
 
 def _save_est(run: Run, agent: str, est: int) -> None:
@@ -445,6 +444,15 @@ async def _compact(
         )
     run.db.event(agent, stopped, {"reason": "compaction_failed", "estimate": est})
     return None, est, "api_error" if raised == 2 else "context"
+
+
+async def compact_on_leaving(run: Run, agent: str) -> None:
+    """For the job that recorded a hand-in after which the agent can be woken again (a
+    report, a review that did not pass): compact it now, where `_compacts_on_leaving` says
+    so, under the agent's lock as any turn of it."""
+    async with run.locks.setdefault(agent, asyncio.Lock()):
+        est = run.db.agent(agent)["context_est"]
+        await _compact_on_leaving(run, agent, run.db.history(agent), est)
 
 
 async def _compact_on_leaving(run: Run, agent: str, messages: list[dict], est: int) -> None:
