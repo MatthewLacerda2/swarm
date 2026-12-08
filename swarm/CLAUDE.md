@@ -9,7 +9,9 @@ the project is developed is in the `CLAUDE.md` at the root.
   wrong and what to do. The prompt explains; it is not the enforcement.
 - **Tools and the system prompt are identical for every agent of a run**, whatever
   its role, so they share one cache. Role-specific text goes in the first message;
-  role limits are enforced when a tool is handled.
+  role limits are enforced when a tool is handled. A number that differs by model (the
+  size at which a conversation is compacted) is told in `prompts.identity`, which opens
+  every first message and the note after a compaction.
 - **Every number an agent is told comes from `RunConfig`** and is the number the
   code enforces.
 - **Agents are told every limit that affects them**, in plain words.
@@ -20,6 +22,14 @@ the project is developed is in the `CLAUDE.md` at the root.
   survives any compaction and is never sent again. A lead compacted six times rebuilt
   the brief from its notes and answered other questions than the user's (seen in a
   real run).
+- **A conversation is compacted where its model's price says** (`Run.memory_limits`).
+  Haiku, whose price steps up above 100,000 tokens, is compacted at
+  `compaction_trigger` (85,000) and refused at `refuse_above`. Any other model is
+  compacted at `compaction_trigger_flat` (200,000), or earlier where a compaction there
+  would cost more than half its agent's budget at worst (`run.COMPACTION_SHARE`), never
+  before `compaction_trigger`, and is refused only where a request would no longer fit
+  its context window. A compaction is cheap and carrying a long conversation is not:
+  every call reads all of it again.
 - **State is written before the next step**, so a killed run resumes. Anything new
   that a run needs to continue goes in the database or the run folder, not in memory.
 - **The orchestrator never trusts a path an agent gave it.** Files in agent folders
