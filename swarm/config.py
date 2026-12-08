@@ -50,6 +50,9 @@ class Prices:
     output: float
     long_prompt: int = 100_000  # above this the whole request costs `long_multiplier` times more
     long_multiplier: int = 5
+    # The most input tokens one request may hold. From the API documentation's models table
+    # (December 2026): 1M for every model here.
+    context_window: int = 1_000_000
 
 
 # The budget is only as good as these numbers: a model is usable once its prices are here.
@@ -177,9 +180,18 @@ class RunConfig:
     output_chars: int = 4_000
     max_calls: int = 150  # model calls one agent may make on one assignment
     max_searches: int = 100  # web searches in the whole run, everyone's together; 0 = no limit
-    # Context
+    # Context, in estimated tokens (Run.memory_limits). An agent whose model's price steps up
+    # above `Prices.long_prompt` (Haiku), or whose cache is never counted on (the planner's),
+    # is compacted at `compaction_trigger` and refused above `refuse_above`. Any other is
+    # compacted at `compaction_trigger_flat`: a compaction costs little and carrying a long
+    # conversation costs every call (on Sonnet a call re-reads 200k tokens for about US$ 0.02
+    # from the cache); and also, past `compaction_trigger`, as it goes idle (leaving.owed):
+    # every agent but the lead always, the lead when its money left, or the run's before
+    # the hard stop, would not pay for the first call after a long wait.
+    # Its refusal point follows from its context window.
     compaction_trigger: int = 85_000
     refuse_above: int = 99_000
+    compaction_trigger_flat: int = 200_000
     # Sandbox
     command_timeout: int = 300
     sandbox_memory_gb: int = 3
@@ -207,6 +219,10 @@ class RunConfig:
         data.setdefault("max_searches", 0)  # a run from before searches had a limit keeps none
         # a run from before the planner had replies of its own keeps the team's
         data.setdefault("plan_max_tokens", data.get("max_tokens", cls.max_tokens))
+        # a run from before the limits followed the model compacts every model where it did
+        data.setdefault(
+            "compaction_trigger_flat", data.get("compaction_trigger", cls.compaction_trigger)
+        )
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 

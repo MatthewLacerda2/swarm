@@ -9,7 +9,10 @@ the project is developed is in the `CLAUDE.md` at the root.
   wrong and what to do. The prompt explains; it is not the enforcement.
 - **Tools and the system prompt are identical for every agent of a run**, whatever
   its role, so they share one cache. Role-specific text goes in the first message;
-  role limits are enforced when a tool is handled.
+  role limits are enforced when a tool is handled. What differs by model or role (when
+  a conversation is compacted, `prompts.memory`) is told in `prompts.identity`, which
+  opens every first message and the note after a compaction, and is told again to each
+  agent of a resumed run, whose `--set` may have changed it.
 - **Every number an agent is told comes from `RunConfig`** and is the number the
   code enforces.
 - **Agents are told every limit that affects them**, in plain words.
@@ -20,6 +23,33 @@ the project is developed is in the `CLAUDE.md` at the root.
   survives any compaction and is never sent again. A lead compacted six times rebuilt
   the brief from its notes and answered other questions than the user's (seen in a
   real run).
+- **A conversation is compacted where its price says** (`Run.memory_limits`). One
+  whose model's price steps up above 100,000 tokens (Haiku), or whose cache is never
+  counted on (the planner's), is compacted at `compaction_trigger` (85,000) and refused
+  at `refuse_above`. Any other is compacted at `compaction_trigger_flat` (200,000) and
+  refused only where a request would no longer fit its context window: a compaction is
+  cheap and carrying a long conversation is not, as every call reads all of it again.
+  Past `compaction_trigger` it is also compacted as the agent goes idle, whatever ended
+  its turn, while its cache makes that cheap (`leaving.py`; `leaving.owed`, the one
+  rule): every agent but the lead always, and the lead when what is left of its own
+  budget, or of the run's before the hard stop, would not pay for the first call after a
+  long wait, which reads it all at the cache-write price. Reviewers are told nothing
+  about money, so their rule counts none. No step of a run waits for that compaction
+  but the agent's own next turn, and none is ordered after it: it runs once the turn
+  has returned, holds the agent's lock (a turn that comes for the agent meanwhile waits
+  for it), stores nothing until the summary is back, and is dropped if the agent's next
+  turn gets there first; a run killed during it resumes as if it had not started. Its
+  reservation is optional (`Budget.reserve`): one that does not fit is left out
+  (`not_compacted`) and never sets the hard stop itself. While it is in flight its
+  reservation counts against the room other calls see, like any call's, and it runs
+  alongside the calls of its task (a worker's beside its reviewer's), so a task can end
+  over `task_budget` by that compaction's cost. The run neither ends nor pauses while
+  one is in flight, and one that crashes is logged and recorded (`crash`). What this
+  does not cover: the first call of each agent after a resume is reserved at the cache-write price for its whole conversation
+  (`last_call` is in memory only). Past 85,000 tokens that call reserves more than it
+  did when every model was compacted there (on Sonnet about US$ 1.07 at 190,000, 0.63 at
+  99,000), and an agent with money between the two is stopped (`agent_budget`,
+  `task_budget`) where it would have gone on.
 - **State is written before the next step**, so a killed run resumes. Anything new
   that a run needs to continue goes in the database or the run folder, not in memory.
 - **The orchestrator never trusts a path an agent gave it.** Files in agent folders
@@ -177,6 +207,7 @@ the project is developed is in the `CLAUDE.md` at the root.
   on the model of the work it checks.
 - **Splitting is bounded by checks, not by trust**: depth (`max_depth`), width
   (`max_subtasks`, never one piece), money (a sub-team spends its parent task's
-  budget; working at once, it can pass it by its calls in flight, and the hard stop
-  bounds that) and scope (only the lead sets the goal and the store's structure). A new
+  budget; working at once, it can pass it by its calls in flight, as any task can by a
+  compaction made beside its other calls (`leaving.py`), and the hard stop bounds
+  that) and scope (only the lead sets the goal and the store's structure). A new
   way to hand work down gets the same four bounds.

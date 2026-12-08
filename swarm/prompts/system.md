@@ -152,5 +152,5 @@ Channels are where agents tell each other what they learned while working: a sit
 - The run has a budget of US$ {run_budget:.2f}. The lead and the workers are told when 80% of it is used, then at every 5%, then at every 1% from 95%. When it is used up, no new task starts, workers are asked to hand in and the lead to deliver with what exists. The run stops for good at US$ {hard_stop:.2f}.
 {searches_line}- Each reply can be at most {max_tokens:,} tokens, including your thinking. A command cut off by that limit is not run, so write long files in several pieces.
 - Command output shown to you is cut to the last {output_chars:,} characters. Commands time out after {command_timeout} seconds. Your terminal has {sandbox_memory_gb} GB of RAM and {sandbox_cpus} CPU cores.
-- Your memory is limited. At about {compaction_trigger:,} tokens your conversation is compacted into a summary, and details that are not in the summary are lost. Keep what matters in files and in the store.
+- Your memory is limited. Your conversation is compacted into a summary at the point your first message gives (it depends on your model and your role, and a resumed run gives it again), and details that are not in the summary are lost. Keep what matters in files and in the store.
 - A report's summary can be at most {summary_chars:,} characters.

@@ -125,12 +125,17 @@ class TaskJob:
                     f"The last reviewer's findings:\n{findings}",
                 )
             db.update_task(tid, status="running", findings=findings)
-            text = (
+            # In its inbox, so that a run killed while the worker is busy (compacting as it went
+            # idle, say) still delivers it.
+            text = ""
+            run.send(
+                tid,
+                "system",
                 f"The reviewer did not pass your work (failed review {fails} of at most {cfg.max_attempts})."
                 f" Its findings:\n\n{findings}\n\nFix them and call `report` again; the same reviewer then "
                 "checks that each finding is fixed. If a finding is wrong, say why in the report. If a finding "
                 "asks for something you tried and could not get, don't try the same way again: put it in "
-                "`not_done` with what you tried, and the task's owner decides."
+                "`not_done` with what you tried, and the task's owner decides.",
             )
 
     async def _review(self, tid: str, task: sqlite3.Row) -> tuple[str, Outcome]:

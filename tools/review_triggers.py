@@ -91,6 +91,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     "the schedule and the money": (
         "swarm/orchestrator.py",
         "swarm/agent.py",
+        "swarm/leaving.py",
         "swarm/task_job.py",
         "swarm/final_review.py",
         "swarm/progress.py",

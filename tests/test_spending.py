@@ -403,9 +403,9 @@ def reserved(run) -> list[float]:
     amounts: list[float] = []
     reserve = run.budget.reserve
 
-    def recording(agent, amount):
+    def recording(agent, amount, **how):
         amounts.append(amount)
-        return reserve(agent, amount)
+        return reserve(agent, amount, **how)
 
     run.budget.reserve = recording
     return amounts

@@ -91,19 +91,41 @@ def system_prompt(cfg: config.RunConfig) -> str:
     return template.format(**values)
 
 
-def identity(agent: str, role: str) -> str:
+def identity(run: Run, agent: str, role: str) -> str:
+    """Who an agent is, and when its memory is compacted, which depends on its model and its
+    role: said where the agent starts and again after each compaction."""
     what = {
         "planner": "the planner",
         "lead": "the lead of this team",
         "worker": "a worker",
         "reviewer": "a reviewer",
     }[role]
-    return f"You are `{agent}`, {what}."
+    return f"You are `{agent}`, {what}. {memory(run, agent, role)}"
 
 
-def compacted_note(agent: str, role: str) -> str:
+def memory(run: Run, agent: str, role: str) -> str:
+    """When an agent's conversation is compacted (`Run.memory_limits`, and `leaving.owed` for
+    when it goes idle), from `RunConfig` and its model and role alone. Said again when a run
+    resumes, which may have changed it."""
+    cfg = run.cfg
+    compact_at = run.memory_limits(agent)[0]
+    said = f"Your conversation is compacted at about {compact_at:,} tokens"
+    if run.long_memory(agent) and compact_at > cfg.compaction_trigger:
+        past = f"with more than {cfg.compaction_trigger:,}"
+        if role == "lead":
+            said += (
+                f", and also when you end your turn or call `finish` {past} and what is left of your "
+                "budget, or of the run's before it stops, would not pay to read it all again at full "
+                "price, as the first call after a long wait does"
+            )
+        else:
+            said += f", and also when you end your turn or hand in {past}"
+    return said + " (Limits says what that means)."
+
+
+def compacted_note(run: Run, agent: str, role: str) -> str:
     return (
-        f"[Your conversation was compacted into the summary above to save memory. {identity(agent, role)} "
+        f"[Your conversation was compacted into the summary above to save memory. {identity(run, agent, role)} "
         "Anything not in the summary is gone, except what you saved in files and in the store. The user's task, "
         f"word for word, is still in /task/{config.TASK_FILE}. Continue.]"
     )

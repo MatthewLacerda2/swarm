@@ -36,6 +36,11 @@ class Run:
     # prompt it sent, and how many content blocks that prompt had (agent._cached). Kept in
     # memory only: a run that resumes reserves its first calls in full.
     last_call: dict[str, tuple[float, int, int]] = field(default_factory=dict)
+    # agents given an assignment by this process: the first one of a resumed run says again
+    # when the agent is compacted (agent._loop)
+    started: set[str] = field(default_factory=set)
+    # the compactions of agents that went idle, in flight (leaving.py)
+    leaving: set[asyncio.Task] = field(default_factory=set)
 
     def send(self, to: str, sender: str, body: str, quiet: bool = False) -> None:
         """Put a message in an agent's inbox. `quiet` waits for its next turn instead of waking it."""
@@ -63,6 +68,30 @@ class Run:
         """The longest reply one of an agent's calls may give, thinking included. The planner's
         whole plan is one reply, so it has a limit of its own."""
         return self.cfg.plan_max_tokens if agent == "planner" else self.cfg.max_tokens
+
+    def memory_limits(self, agent: str) -> tuple[int, int]:
+        """(compact at, refuse above): the estimated size of an agent's conversation at which it
+        is compacted while it works, and above which nothing more is sent, a compaction included.
+
+        An agent with a long memory (`long_memory`) is compacted at `compaction_trigger_flat`
+        and refused only where a request would no longer fit its model's context window: room
+        is kept for a full reply and a tenth of the window for what the estimate missed and
+        what a compaction request adds. Any other keeps `compaction_trigger` and
+        `refuse_above`. As it goes idle, an agent with a long memory may be compacted
+        sooner (`leaving.owed`)."""
+        cfg = self.cfg
+        if not self.long_memory(agent):
+            return cfg.compaction_trigger, cfg.refuse_above
+        window = config.prices(self.call_settings(agent)[0]).context_window
+        return cfg.compaction_trigger_flat, window - self.max_tokens(agent) - window // 10
+
+    def long_memory(self, agent: str) -> bool:
+        """Whether an agent's conversation is compacted at `compaction_trigger_flat`: its
+        model's price does not step up for a long prompt (Haiku's does), and its calls count
+        on the hour-long cache, so a long conversation costs little to carry (the planner's
+        five-minute cache is never counted on: each of its calls is paid as if written anew)."""
+        model, _, long_cache = self.call_settings(agent)
+        return long_cache and config.prices(model).long_multiplier == 1
 
     def task_model(self, agent: str) -> str:
         """The model of a task's worker or reviewer, by the agent's name or the task's id."""

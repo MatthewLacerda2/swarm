@@ -27,7 +27,7 @@ from .run import Run
 
 
 def lead_first(run: Run, planned: bool) -> str:
-    parts = [identity("lead", "lead"), f"# The task\n\n{run.db.get_meta('task')}"]
+    parts = [identity(run, "lead", "lead"), f"# The task\n\n{run.db.get_meta('task')}"]
     if planned:
         tasks = []
         for t in run.db.children(None):
@@ -115,7 +115,7 @@ def checkpoint_result(run: Run, task: sqlite3.Row) -> str:
 
 def worker_first(run: Run, task: sqlite3.Row) -> str:
     parts = [
-        identity(task["id"], "worker"),
+        identity(run, task["id"], "worker"),
         f"# The goal of the whole team\n\n{run.db.get_meta('goal')}",
         f"# Your task: {task['title']}\n\n{task['brief']}",
         f"# How your work will be checked\n\n{task['verify']}",
@@ -263,7 +263,7 @@ def _checkpoint_review(task: sqlite3.Row) -> list[str]:
 
 def reviewer_first(run: Run, reviewer: str, task: sqlite3.Row, previous: str | None = None) -> str:
     parts = [
-        identity(reviewer, "reviewer"),
+        identity(run, reviewer, "reviewer"),
         f"# The goal of the whole team\n\n{run.db.get_meta('goal')}",
         f"# The task under review: `{task['id']}`, {task['title']}\n\n{task['brief']}",
         f"# What to check\n\n{task['verify']}",
@@ -327,7 +327,7 @@ def final_first(
     run: Run, reviewer: str, deliverable: str, summary: str, previous: str | None = None
 ) -> str:
     parts = [
-        identity(reviewer, "reviewer"),
+        identity(run, reviewer, "reviewer"),
         "You review the finished work of the whole team.",
         f"# The task the user gave\n\n{run.db.get_meta('task')}",
         f"# The goal the lead set\n\n{run.db.get_meta('goal')}",

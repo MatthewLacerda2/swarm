@@ -12,6 +12,7 @@ what it does and how to run it.
   start and what waits.
 - `swarm/agent.py`: one agent's loop of model calls and tools. `terminal.py`: its
   bash tool and its sandbox's lifetime. `outcome.py`: how an assignment ends.
+  `leaving.py`: the compaction owed to an agent that went idle, which nothing waits for.
 - `swarm/plan.py`: the gates on the plan. `swarm/store.py`, `schema.py`: the
   store, and the gates a record passes. `observations.py`: the records of one key.
   `corrections.py`: `Store.change`. `derivations.py`: what a derived record was

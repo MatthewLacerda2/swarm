@@ -430,7 +430,7 @@ async def test_the_lead_reads_the_users_task_again_after_a_compaction(make_run):
     fake.big.add("lead")  # its first call fills its memory: the next one is compacted first
     assert await orchestrator.execute(run) == "done"
     assert fake.compactions == 1 and "read" in done
-    note = prompts.compacted_note("lead", "lead")
+    note = prompts.compacted_note(run, "lead", "lead")
     assert "/task/task.md" in note and any(note in t for t in fake.seen["lead"])
     assert any(t.startswith(asked) for t in fake.seen["lead"])  # the command's output
     assert "/task/task.md (read-only)" in prompts.system_prompt(run.cfg)

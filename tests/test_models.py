@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 from conftest import GOAL, call, lead_script, task, texts_of, tool_calls, worker
 
+from swarm import agent as agentmod
 from swarm import config, confinement, orchestrator, plan, progress, prompts, status
+from swarm import run as runmod
 from swarm.__main__ import main
 
 HAIKU, SONNET, OPUS, FABLE = config.RANK
@@ -147,6 +150,95 @@ def test_the_data_folders_readme_is_in_every_agents_prompt(tmp_path):
     )
     assert "x" * (config.DATA_README_CHARS + 1) not in cut
     assert "The user's files" not in prompts.system_prompt(config.RunConfig(run_id="x"))
+
+
+async def test_each_agent_is_compacted_at_its_models_size(make_run):
+    """Haiku's price steps up above 100,000 tokens, so a Haiku agent is compacted at 85,000;
+    a Sonnet agent of the same run goes on at 150,000 and is compacted at 200,000. Each is
+    told its own figure, and the system prompt, the same for both, gives none."""
+    then = lead_script(None)
+    calls = {"lead": 0}
+
+    def lead(messages):
+        calls["lead"] += 1
+        fake.prompt["lead"] = {1: 150_000, 2: 205_000}.get(calls["lead"], 3000)
+        if calls["lead"] == 1:
+            return [call("plan", **(GOAL | {"tasks": [task("a")]}))]
+        return then(messages)
+
+    def worker_a(messages):
+        if any(b.get("type") == "compaction" for m in messages for b in m["content"]):
+            fake.prompt["a"] = 3000
+            return [call("report", summary="Done after the compaction.")]
+        fake.prompt["a"] = 90_000
+        return [call("bash", command="echo big")]
+
+    run, fake = make_run(
+        {"lead": lead, "a": worker_a},
+        lead_model=SONNET,
+        worker_model=HAIKU,
+        run_budget=20,
+        lead_budget=6,
+    )
+    assert run.memory_limits("lead") == (200_000, 1_000_000 - 12_000 - 100_000)
+    assert run.memory_limits("a") == (85_000, 99_000)
+    assert await orchestrator.execute(run) == "done"
+    compacted = [
+        (r["agent"], json.loads(r["detail"])["before"])
+        for r in run.db.all("SELECT agent, detail FROM events WHERE kind = 'compacted'")
+    ]
+    assert sorted(a for a, _ in compacted) == ["a", "lead"]
+    assert all(before >= 200_000 for a, before in compacted if a == "lead")
+    assert all(85_000 <= before < 100_000 for a, before in compacted if a == "a")
+    assert "compacted at about 200,000 tokens" in fake.seen["lead"][0]
+    assert "compacted at about 85,000 tokens" in fake.seen["a"][0]
+    told = prompts.system_prompt(run.cfg)
+    assert "200,000" not in told and "85,000" not in told
+
+
+async def test_a_sonnet_lead_works_on_past_where_haiku_is_compacted(make_run):
+    """85,000 tokens is Haiku's price step, which Sonnet does not have: a Sonnet lead whose
+    calls carry 150,000 tokens is neither compacted nor stopped for its memory."""
+    run, fake = make_run(
+        {"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker()},
+        lead_model=SONNET,
+        run_budget=20,
+        lead_budget=6,
+    )
+    fake.prompt["lead"] = 150_000
+    assert await orchestrator.execute(run) == "done"
+    assert fake.compactions == 0
+
+
+async def test_a_resumed_run_tells_each_agent_again_when_it_is_compacted(make_run):
+    """A resume can change when an agent is compacted (`--set compaction_trigger_flat=`), and
+    a run saved before agents were told it gave none: each is told again, once, as it starts
+    again."""
+    run, fake = make_run(
+        {"lead": lambda messages: "Waiting."}, lead_model=SONNET, run_budget=20, lead_budget=6
+    )
+    run.db.add_agent("lead", "lead")
+    await agentmod.run_agent(run, "lead", prompts.identity(run, "lead", "lead"))
+    assert (
+        "compacted at about 200,000 tokens, and also when you end your turn" in fake.seen["lead"][0]
+    )
+    run.db.set_meta("config", run.cfg.to_dict() | {"compaction_trigger_flat": 300_000})
+    again = runmod.open_run(run.cfg, fake)  # as `swarm resume --set` does
+    await agentmod.run_agent(again, "lead")
+    assert "compacted at about 300,000 tokens" in fake.seen["lead"][-1]
+    await agentmod.run_agent(again, "lead", "Task a is done.")
+    assert "compacted at about" not in fake.seen["lead"][-1]
+    again.db.conn.close()
+
+
+def test_a_run_from_before_keeps_its_compaction_for_every_model(make_run):
+    old = config.RunConfig.from_dict({"run_id": "old", "compaction_trigger": 85_000})
+    assert old.compaction_trigger_flat == 85_000
+    assert config.RunConfig(run_id="new").compaction_trigger_flat == 200_000
+    run, _ = make_run({}, lead_model=SONNET, compaction_trigger_flat=85_000)
+    assert run.memory_limits("lead") == (85_000, 888_000)
+    told = "Your conversation is compacted at about 85,000 tokens (Limits says what that means)."
+    assert prompts.memory(run, "lead", "lead") == told
 
 
 async def test_each_role_runs_on_its_model(make_run):

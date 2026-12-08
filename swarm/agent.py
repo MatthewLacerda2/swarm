@@ -79,18 +79,23 @@ async def run_agent(run: Run, agent: str, text: str = "", closed: bool = False) 
     `closed` means its assignment is already handed in and it was woken to answer a
     message: it may not hand in again.
     """
+    from . import leaving  # it compacts with this module's calls
+
     lock = run.locks.setdefault(agent, asyncio.Lock())
     async with lock:
         run.active.add(agent)
         box = _Box(run, agent)
         try:
-            return await _loop(run, agent, text, closed, box)
+            out = await _loop(run, agent, text, closed, box)
         except sandbox.SandboxError as e:
             run.db.event(agent, "sandbox_error", str(e)[:2000])
-            return Outcome("failed", reason="sandbox")
+            out = Outcome("failed", reason="sandbox")
         finally:
             run.active.discard(agent)
             await box.close()
+    if out.kind != "failed":  # gone idle, not stopped: compacted while that is cheap
+        leaving.schedule(run, agent)
+    return out
 
 
 async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Outcome:
@@ -110,10 +115,18 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         for b in messages[-1]["content"]:
             if b.get("type") == "tool_use":
                 content.append(_tool_result(b["id"], "Not run: the run was interrupted.", True))
+    # A resume may have changed when it is compacted: said again, once, unless the note
+    # after a compaction says it.
+    resumed = bool(messages) and agent not in run.started
+    run.started.add(agent)
+    if messages and _is_compaction(messages[-1]):  # compacted as it went idle
+        parts.insert(0, prompts.compacted_note(run, agent, role))
+        resumed = False
     content += [_text_block(p) for p in parts]
     est += sum(llm.estimate_tokens(p) for p in parts)
 
-    if est >= cfg.compaction_trigger and messages:
+    compact_at, refuse_above = run.memory_limits(agent)
+    if est >= compact_at and messages:
         if content[0].get("type") == "tool_result":  # close the open tool calls before summarizing
             closing: dict = {
                 "role": "user",
@@ -125,7 +138,9 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         messages, est, why = await _compact(run, agent, messages, est)
         if messages is None:
             return Outcome("failed", reason=why)
-        content.insert(0, _text_block(prompts.compacted_note(agent, role)))
+        content.insert(0, _text_block(prompts.compacted_note(run, agent, role)))
+    elif resumed:
+        content.append(_text_block(prompts.memory(run, agent, role)))
     user = {"role": "user", "content": content}
     messages.append(user)
     db.add_message(agent, "user", content)
@@ -136,17 +151,17 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
     )  # for this assignment; a hard stop
     seq = db.value("SELECT COUNT(*) FROM commands WHERE agent = ?", (agent,))
     while True:
-        if est >= cfg.compaction_trigger:
+        if est >= compact_at:
             messages, est, why = await _compact(run, agent, messages, est)
             if messages is None:
                 return Outcome("failed", reason=why)
             compacted: dict = {
                 "role": "user",
-                "content": [_text_block(prompts.compacted_note(agent, role))],
+                "content": [_text_block(prompts.compacted_note(run, agent, role))],
             }
             messages.append(compacted)
             db.add_message(agent, "user", compacted["content"])
-        if est > cfg.refuse_above:
+        if est > refuse_above:
             db.event(agent, "stopped", {"reason": "context", "estimate": est})
             return Outcome("failed", reason="context")
         if calls >= limit:
@@ -343,7 +358,7 @@ def _settle(run: Run, agent: str, res: llm.Reservation, resp: llm.LLMResponse) -
     run.budget.settle(res, resp.usage.cost)
     if config.notice_mark(before, run.budget.percent):
         run.wake.set()  # a budget mark was passed: those who are told hear it now
-    _record_usage(run, agent, resp)
+    run.db.record_usage(agent, resp)
 
 
 def _unanswered(
@@ -378,35 +393,16 @@ def _cause(e: Exception) -> BaseException:
     return (e.__cause__ or e) if isinstance(e, llm.Unfinished) else e
 
 
-def _record_usage(run: Run, agent: str, resp: llm.LLMResponse) -> None:
-    u = resp.usage
-    run.db.execute(
-        "INSERT INTO usage(agent, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens,"
-        " prompt_tokens, compaction, cost, latency, stop_reason, raw, created)"
-        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            agent,
-            u.input_tokens,
-            u.cache_write_tokens,
-            u.cache_read_tokens,
-            u.output_tokens,
-            u.prompt_tokens,
-            int(u.compaction),
-            u.cost,
-            resp.latency,
-            resp.stop_reason,
-            json.dumps(resp.raw_usage),
-            time.time(),
-        ),
-    )
-
-
 async def _compact(
-    run: Run, agent: str, messages: list[dict], est: int
+    run: Run, agent: str, messages: list[dict], est: int, leaving: bool = False, unsaved: int = 0
 ) -> tuple[list[dict] | None, int, str]:
-    """On-demand compaction: (new history, estimate, ""), or (None, est, why) if the agent must stop."""
-    if est > run.cfg.refuse_above:
-        run.db.event(agent, "stopped", {"reason": "context", "estimate": est})
+    """On-demand compaction: (new history, estimate, ""), or (None, est, why) if the agent must
+    stop. `leaving`: the agent went idle (`leaving.py`), so one that can't be made is left
+    out, under the event `not_compacted`, and stops nothing. The last `unsaved` messages are
+    stored only with the summary."""
+    stopped = "not_compacted" if leaving else "stopped"
+    if est > run.memory_limits(agent)[1]:
+        run.db.event(agent, stopped, {"reason": "context", "estimate": est})
         return None, est, "context"
     raised = 0  # attempts the API failed, rather than answered without a summary
     for attempt in range(2):
@@ -419,10 +415,10 @@ async def _compact(
         async with run.semaphore:  # it reads the cached conversation as a call does
             cached = _cached(run, agent, messages, long_cache)
             worst = llm.worst_case_cost(prices, est + FRAMING, reply, ceiling, cached)
-            res = run.budget.reserve(agent, worst)
+            res = run.budget.reserve(agent, worst, optional=leaving)
             if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
                 why = COMPACT_REFUSED.get(res, res)
-                run.db.event(agent, "stopped", {"reason": why})
+                run.db.event(agent, stopped, {"reason": why})
                 run.wake.set()
                 return None, est, why
             run.last_call.pop(agent, None)  # the summary is new: the next call caches nothing
@@ -444,6 +440,8 @@ async def _compact(
             and len(blocks) == 1
             and blocks[0].get("type") == "compaction"
         ):
+            for m in messages[len(messages) - unsaved :]:
+                run.db.add_message(agent, m["role"], m["content"])
             run.db.add_message(agent, "assistant", blocks, kind="compaction")
             run.db.event(agent, "compacted", {"before": est})
             new_est = llm.estimate_tokens(blocks[0].get("content") or "") + 4000
@@ -452,5 +450,5 @@ async def _compact(
         run.db.event(
             agent, "compaction_error", {"attempt": attempt, "stop_reason": resp.stop_reason}
         )
-    run.db.event(agent, "stopped", {"reason": "compaction_failed", "estimate": est})
+    run.db.event(agent, stopped, {"reason": "compaction_failed", "estimate": est})
     return None, est, "api_error" if raised == 2 else "context"

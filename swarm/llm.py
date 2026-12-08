@@ -19,14 +19,15 @@ request for longer than the margin left), never because the estimate fell under 
 line. Either is settled at its real cost, which the agent's next reservation sees.
 
 Context: the agent's loop (agent.py) estimates the next prompt after every call (last
-prompt + output + new tool results). At `compaction_trigger` it sends an on-demand
-compaction request (`compact`, beta compact-2026-09-04) before sampling again. Above
-`refuse_above` nothing is sent, a compaction request included, and the agent is
-stopped. The estimate is what is compared, never the real prompt (about 3 characters a
-token, `estimate_tokens`). The defaults set `refuse_above` 1k under
-`Prices.long_prompt`, above which a model with a long-prompt multiplier bills the whole
-request at that multiple, so a prompt larger than its estimate can still cross it: its
-reservation is priced at that multiple whenever its ceiling is over the line.
+prompt + output + new tool results). At the size `Run.memory_limits` gives for the
+agent it sends an on-demand compaction request (`compact`, beta compact-2026-09-04)
+before sampling again. Above the agent's refusal point nothing is
+sent, a compaction request included, and the agent is stopped. The estimate is what is
+compared, never the real prompt (about 3 characters a token, `estimate_tokens`). For a
+model with a long-prompt multiplier the defaults set the refusal point (`refuse_above`)
+1k under `Prices.long_prompt`, above which the whole request is billed at that multiple,
+so a prompt larger than its estimate can still cross it: its reservation is priced at
+that multiple whenever its ceiling is over the line.
 
 Caching: tools + system are identical for every agent of a run, whatever its role,
 with an explicit breakpoint at the end of the system; top-level automatic caching
@@ -231,20 +232,29 @@ class Budget:
         its task's."""
         return min(self.agent_left(agent), self.tree_left(agent))
 
-    def reserve(self, agent: str, amount: float) -> Reservation | str:
-        """A reservation, or the reason the call can't be made: its worst case does not fit."""
+    def reserve(self, agent: str, amount: float, optional: bool = False) -> Reservation | str:
+        """A reservation, or the reason the call can't be made: its worst case does not fit.
+        An `optional` call (a compaction as an agent stops working) that would pass the hard
+        stop is refused without stopping the run: it is left out, and the run goes on."""
         if self.hard_stopped:
             return "hard_stop"
         if amount > self.agent_left(agent):
             return "agent_budget"
         if amount > self.tree_left(agent):
             return "task_budget"
+        if optional and amount > self.hard_stop_left:
+            return "hard_stop"
         if self.spent + self.reserved + amount > self.hard_stop:
             self.hard_stopped = True
             self.db.event(agent, "hard_stop", {"spent": self.spent, "reserved": self.reserved})
             return "hard_stop"
         self.reserved += amount
         return Reservation(amount, agent)
+
+    @property
+    def hard_stop_left(self) -> float:
+        """What the calls not yet reserved may spend before the run stops."""
+        return self.hard_stop - self.spent - self.reserved
 
     def settle(self, res: Reservation, actual: float) -> None:
         self.reserved -= res.amount

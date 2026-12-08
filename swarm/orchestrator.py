@@ -23,7 +23,7 @@ import logging
 from collections.abc import Coroutine
 from typing import Any
 
-from . import assignments, config, planner, progress, prompts, readme
+from . import assignments, config, leaving, planner, progress, prompts, readme
 from .agent import run_agent
 from .final_review import FinalReview
 from .outcome import STOP_REASONS, Outcome
@@ -89,7 +89,7 @@ class Orchestrator(TaskJob, FinalReview):
                 if run.budget.hard_stopped:
                     for name in self.waiting & set(self.jobs):  # idle workers; `resume` wakes them
                         self.jobs[name].cancel()
-                    if not self.jobs:
+                    if not self.jobs and not run.leaving:  # nothing in flight holds money
                         db.set_meta("status", "paused")
                         break
                 else:
@@ -97,18 +97,19 @@ class Orchestrator(TaskJob, FinalReview):
                     self._start_tasks()
                     self._start_final_review()
                     self._deliver_mail()
-                    if not self.jobs and not self._nudge_lead():
+                    if not self.jobs and not run.leaving and not self._nudge_lead():
                         db.set_meta("status", "stalled")
                         break
                 waiter = asyncio.create_task(run.wake.wait())
                 await asyncio.wait(
-                    [waiter, *self.jobs.values()], return_when=asyncio.FIRST_COMPLETED
+                    [waiter, *self.jobs.values(), *run.leaving], return_when=asyncio.FIRST_COMPLETED
                 )
                 waiter.cancel()
         finally:
             for job in self.jobs.values():
                 job.cancel()
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
+            await leaving.pending(run)  # their money is settled before the run says what it spent
             await self.gate.close()
         status = db.get_meta("status")
         db.event(None, "stopped", {"status": status, "spent": run.budget.spent})

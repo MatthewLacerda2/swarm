@@ -11,7 +11,10 @@ import sqlite3
 import time
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from .llm import LLMResponse
 
 # A value json.dumps can write and json.loads gives back.
 type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
@@ -205,6 +208,31 @@ class DB:
         if (row := self.find_agent(agent_id)) is None:
             raise LookupError(f"no agent {agent_id!r} in this run")
         return row
+
+    # --- usage ---------------------------------------------------------------------
+
+    def record_usage(self, agent: str, resp: LLMResponse) -> None:
+        """What one model call used and cost, as it was settled."""
+        u = resp.usage
+        self.execute(
+            "INSERT INTO usage(agent, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens,"
+            " prompt_tokens, compaction, cost, latency, stop_reason, raw, created)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                agent,
+                u.input_tokens,
+                u.cache_write_tokens,
+                u.cache_read_tokens,
+                u.output_tokens,
+                u.prompt_tokens,
+                int(u.compaction),
+                u.cost,
+                resp.latency,
+                resp.stop_reason,
+                json.dumps(resp.raw_usage),
+                time.time(),
+            ),
+        )
 
     # --- messages ------------------------------------------------------------------
 
