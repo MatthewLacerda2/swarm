@@ -9,9 +9,10 @@ the project is developed is in the `CLAUDE.md` at the root.
   wrong and what to do. The prompt explains; it is not the enforcement.
 - **Tools and the system prompt are identical for every agent of a run**, whatever
   its role, so they share one cache. Role-specific text goes in the first message;
-  role limits are enforced when a tool is handled. A number that differs by model (the
-  size at which a conversation is compacted) is told in `prompts.identity`, which opens
-  every first message and the note after a compaction.
+  role limits are enforced when a tool is handled. What differs by model or role (when
+  a conversation is compacted, `prompts.memory`) is told in `prompts.identity`, which
+  opens every first message and the note after a compaction, and is told again to each
+  agent of a resumed run, whose `--set` may have changed it.
 - **Every number an agent is told comes from `RunConfig`** and is the number the
   code enforces.
 - **Agents are told every limit that affects them**, in plain words.
@@ -22,14 +23,19 @@ the project is developed is in the `CLAUDE.md` at the root.
   survives any compaction and is never sent again. A lead compacted six times rebuilt
   the brief from its notes and answered other questions than the user's (seen in a
   real run).
-- **A conversation is compacted where its model's price says** (`Run.memory_limits`).
-  Haiku, whose price steps up above 100,000 tokens, is compacted at
-  `compaction_trigger` (85,000) and refused at `refuse_above`. Any other model is
-  compacted at `compaction_trigger_flat` (200,000), or earlier where a compaction there
-  would cost more than half its agent's budget at worst (`run.COMPACTION_SHARE`), never
-  before `compaction_trigger`, and is refused only where a request would no longer fit
-  its context window. A compaction is cheap and carrying a long conversation is not:
-  every call reads all of it again.
+- **A conversation is compacted where its price says** (`Run.memory_limits`). One
+  whose model's price steps up above 100,000 tokens (Haiku), or whose cache is never
+  counted on (the planner's), is compacted at `compaction_trigger` (85,000) and refused
+  at `refuse_above`. Any other is compacted at `compaction_trigger_flat` (200,000) and
+  refused only where a request would no longer fit its context window: a compaction is
+  cheap and carrying a long conversation is not, as every call reads all of it again.
+  Past `compaction_trigger` it is also compacted when the agent stops working (ends its
+  turn or hands in) while its cache makes that cheap (`agent._compacts_on_leaving`):
+  always under a task's budget, which the rest of the task spends while it waits, and
+  otherwise when what is left of its own would not pay for the first call after a long
+  wait, which reads it all at the cache-write price. So no agent is stopped for a
+  conversation it was let grow where it would have gone on at 85,000. One that can't
+  be made then is left out (`not_compacted`) and stops nothing.
 - **State is written before the next step**, so a killed run resumes. Anything new
   that a run needs to continue goes in the database or the run folder, not in memory.
 - **The orchestrator never trusts a path an agent gave it.** Files in agent folders

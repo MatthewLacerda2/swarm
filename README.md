@@ -182,8 +182,11 @@ Under it, reused from an earlier project of the same name, whose repository is g
   the limit a search is refused. Reading a page whose address is known is not a search.
 - **Cost:** every agent shares one cached prompt, whatever its role. A Haiku agent's
   conversation is compacted at 85,000 tokens, before Haiku's price steps up at 100,000;
-  one on another model at 200,000 (`--set compaction_trigger_flat=...`), or earlier when
-  a compaction there would cost more than half its budget at worst.
+  one on another model at 200,000 (`--set compaction_trigger_flat=...`), and, past
+  85,000, also when it stops working and reading it all again after a long wait could
+  cost more than its money left (always for an agent on a task's budget, which the rest
+  of the task spends meanwhile). The planner, whose cache is never counted on, keeps
+  85,000.
 - **Resumable:** all state is in SQLite and plain files, written before each next
   step. A run killed by a crash or a power cut continues with `swarm resume`.
 

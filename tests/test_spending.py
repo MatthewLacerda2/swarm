@@ -570,3 +570,66 @@ def test_haikus_price_step_multiplies_what_is_read_from_the_cache_too():
     cached = lambda ceiling: llm.worst_case_cost(PRICES, 96_000, 12_000, ceiling, 90_000)  # noqa: E731
     assert cached(101_000) == pytest.approx(5 * cached(0))
     assert cached(0) == pytest.approx((6_000 * 0.2 + 90_000 * 0.01 + 12_000 * 0.5) / 1e6 * 1.2)
+
+
+async def test_a_lead_past_half_its_cap_is_compacted_before_it_waits(make_run, monkeypatch):
+    """A Sonnet lead with US$ 0.25 of its 0.60 left ends its turn at 150,000 tokens. Woken
+    an hour later, it would read them all at the cache-write price, which its money does not
+    cover: so it is compacted as it starts to wait, read from the cache, and goes on."""
+    run, fake = make_run(
+        {"lead": lambda messages: "Waiting."},
+        lead_model="claude-sonnet-5-5",
+        run_budget=20,
+        lead_budget=0.60,
+    )
+    run.db.add_agent("lead", "lead")
+    run.budget.agent_spent["lead"] = 0.35
+    boot = [1000.0]
+    monkeypatch.setattr(agentmod, "_clock", lambda: boot[0])
+    fake.prompt["lead"] = 150_000
+    first = prompts.identity(run, "lead", "lead")
+    assert (await agentmod.run_agent(run, "lead", first)).kind == "idle"
+    cold = llm.worst_case_cost(SONNET, 150_000 + agentmod.FRAMING, 12_000, 150_000)
+    assert cold > run.budget.agent_left("lead")  # what waking at 150,000 would have cost
+    assert [e["before"] for e in events(run, "compacted")] == [150_200]
+
+    fake.prompt["lead"] = 5000
+    boot[0] += 70 * 60
+    assert (await agentmod.run_agent(run, "lead", "Task a is done.")).kind == "idle"
+    assert "was compacted" in fake.seen["lead"][-1] and events(run, "stopped") == []
+    assert run.budget.agent_spent["lead"] <= run.cfg.lead_budget
+
+
+async def test_a_sub_team_whose_task_budget_is_nearly_spent_goes_on_past_where_it_compacted(
+    make_run,
+):
+    """A Sonnet worker at 150,000 tokens with US$ 0.12 of its task's money left: compacted at
+    85,000 it would have been stopped (a compaction is never shortened, and reserves more than
+    that). It goes on with shorter replies and hands in; the compaction it would get as it
+    hands in, which the task's money does not cover, is left out and stops nothing."""
+    workers = {"a": 0}
+
+    def worker_a(messages):
+        workers["a"] += 1
+        if workers["a"] == 1:
+            fake.prompt["a"] = 150_000
+            left = run.cfg.task_budget - run.db.tree_spent("a")
+            run.db.execute("UPDATE agents SET spent = spent + ? WHERE id = 'a'", (left - 0.12,))
+            return "Reading what I found."
+        return [call("report", summary="Done.")]
+
+    run, fake = make_run(
+        {"lead": lead_script(GOAL | {"tasks": [task("a")]}), "a": worker_a},
+        lead_model="claude-sonnet-5-5",
+        worker_model="claude-sonnet-5-5",
+        run_budget=20,
+        lead_budget=6,
+        agent_budget=2,
+    )
+    assert await orchestrator.execute(run) == "done"
+    at_85k = llm.worst_case_cost(SONNET, 85_000 + agentmod.FRAMING, 12_000, 0, 83_000)
+    assert at_85k > 0.12
+    assert "hand in with more than 85,000 (Limits" in fake.seen["a"][0]
+    assert [e["reason"] for e in events(run, "not_compacted")] == ["compact_task_budget"]
+    assert [e for e in events(run, "stopped") if "reason" in e] == []
+    assert events(run, "compacted") == []

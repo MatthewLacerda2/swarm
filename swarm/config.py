@@ -180,13 +180,14 @@ class RunConfig:
     output_chars: int = 4_000
     max_calls: int = 150  # model calls one agent may make on one assignment
     max_searches: int = 100  # web searches in the whole run, everyone's together; 0 = no limit
-    # Context, in estimated tokens (Run.memory_limits). A model whose price steps up above
-    # `Prices.long_prompt` (Haiku) is compacted at `compaction_trigger` and refused above
-    # `refuse_above`, both under the step. Any other model is compacted at
-    # `compaction_trigger_flat`: a compaction costs little and carrying a long conversation
-    # costs every call, so not much later (on Sonnet a call re-reads 200k tokens for about
-    # US$ 0.02 from the cache); earlier where its agent's budget can't afford it there
-    # (run.COMPACTION_SHARE). Its refusal point follows from its context window.
+    # Context, in estimated tokens (Run.memory_limits). An agent whose model's price steps up
+    # above `Prices.long_prompt` (Haiku), or whose cache is never counted on (the planner's),
+    # is compacted at `compaction_trigger` and refused above `refuse_above`. Any other is
+    # compacted at `compaction_trigger_flat`: a compaction costs little and carrying a long
+    # conversation costs every call (on Sonnet a call re-reads 200k tokens for about US$ 0.02
+    # from the cache); and also, past `compaction_trigger`, when it stops working and its
+    # cache would expire before what it costs could be paid (agent._compacts_on_leaving).
+    # Its refusal point follows from its context window.
     compaction_trigger: int = 85_000
     refuse_above: int = 99_000
     compaction_trigger_flat: int = 200_000

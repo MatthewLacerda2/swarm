@@ -92,19 +92,32 @@ def system_prompt(cfg: config.RunConfig) -> str:
 
 
 def identity(run: Run, agent: str, role: str) -> str:
-    """Who an agent is, and the size at which its memory is compacted, which depends on its
-    model: said where the agent starts and again after each compaction."""
+    """Who an agent is, and when its memory is compacted, which depends on its model and its
+    role: said where the agent starts and again after each compaction."""
     what = {
         "planner": "the planner",
         "lead": "the lead of this team",
         "worker": "a worker",
         "reviewer": "a reviewer",
     }[role]
+    return f"You are `{agent}`, {what}. {memory(run, agent)}"
+
+
+def memory(run: Run, agent: str) -> str:
+    """When an agent's conversation is compacted (`Run.memory_limits`, and
+    `agent._compacts_on_leaving` for when it stops working), from `RunConfig` and its model
+    and role alone. Said again when a run resumes, which may have changed it."""
+    cfg = run.cfg
     compact_at = run.memory_limits(agent)[0]
-    return (
-        f"You are `{agent}`, {what}. Your conversation is compacted at about {compact_at:,} tokens "
-        "(Limits says what that means)."
-    )
+    said = f"Your conversation is compacted at about {compact_at:,} tokens"
+    if run.long_memory(agent) and compact_at > cfg.compaction_trigger:
+        said += f", and also when you end your turn or hand in with more than {cfg.compaction_trigger:,}"
+        if not run.under_task(agent):
+            said += (
+                " and what is left of your budget would not pay to read it all again at full price, "
+                "as the first call after a long wait does"
+            )
+    return said + " (Limits says what that means)."
 
 
 def compacted_note(run: Run, agent: str, role: str) -> str:

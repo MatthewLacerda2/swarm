@@ -20,8 +20,8 @@ line. Either is settled at its real cost, which the agent's next reservation see
 
 Context: the agent's loop (agent.py) estimates the next prompt after every call (last
 prompt + output + new tool results). At the size `Run.memory_limits` gives for the
-agent's model it sends an on-demand compaction request (`compact`, beta
-compact-2026-09-04) before sampling again. Above that model's refusal point nothing is
+agent it sends an on-demand compaction request (`compact`, beta compact-2026-09-04)
+before sampling again. Above the agent's refusal point nothing is
 sent, a compaction request included, and the agent is stopped. The estimate is what is
 compared, never the real prompt (about 3 characters a token, `estimate_tokens`). For a
 model with a long-prompt multiplier the defaults set the refusal point (`refuse_above`)
@@ -144,13 +144,6 @@ def worst_case_cost(
     cached = min(cached, prompt_tokens)
     prompt = (prompt_tokens - cached) * prices.cache_write_1h + cached * prices.cache_read
     return mult * (prompt + max_tokens * prices.output) / 1e6 * 1.2
-
-
-def affordable_prompt(prices: config.Prices, max_tokens: int, room: float) -> int:
-    """The longest prompt, in tokens, whose call with a `max_tokens` reply costs at most
-    `room` at worst (`worst_case_cost`) at the base price; 0 when not even the reply fits."""
-    per_token = worst_case_cost(prices, 1, 0, 0)
-    return max(0, math.floor((room - worst_case_cost(prices, 0, max_tokens, 0)) / per_token))
 
 
 def fitting_reply(
