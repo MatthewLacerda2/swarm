@@ -46,8 +46,7 @@ if TYPE_CHECKING:
 
 INSTALL = (
     "`library draft` reads Parquet files with pyarrow, which is not installed. It is the "
-    "tool's `parquet` extra: `uv sync --extra parquet` in the tool's folder, or "
-    "`pip install 'swarm[parquet]'`."
+    "tool's `parquet` extra: `uv sync --extra parquet` in the tool's folder."
 )
 LISTED = 3  # up to this many files at the top of the folder are named; more, a pattern
 GLOB = ",[]*?"  # what a name in `files` can't hold: the card reads it as a list or a pattern

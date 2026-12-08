@@ -196,6 +196,7 @@ def test_without_pyarrow_the_command_says_how_to_install_it(
     with pytest.raises(SystemExit) as e:
         main(["library", "draft", "--write", str(tmp_path)])
     assert "`uv sync --extra parquet`" in str(e.value)
+    assert "pip" not in str(e.value)  # the tool is not on PyPI; `swarm` there is a game
     assert list(tmp_path.iterdir()) == []
 
 
