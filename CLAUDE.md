@@ -1,32 +1,32 @@
 # CLAUDE.md
 
-**task-swarm** runs a team of Claude agents on one task: a lead plans, workers do the
+**swarm** runs a team of Claude agents on one task: a lead plans, workers do the
 pieces, reviewers check them, findings go into a structured store. README.md says
 what it does and how to run it.
 
 ## Where things are
 
-- `taskswarm/orchestrator.py`: the schedule and the hand-offs. No judgment lives here.
+- `swarm/orchestrator.py`: the schedule and the hand-offs. No judgment lives here.
   `task_job.py` is one task from start to settled (work, review, rework, the owner's
   decision), `final_review.py` the review of the deliverable, `progress.py` what can
   start and what waits.
-- `taskswarm/agent.py`: one agent's loop of model calls and tools. `terminal.py`: its
+- `swarm/agent.py`: one agent's loop of model calls and tools. `terminal.py`: its
   bash tool and its sandbox's lifetime. `outcome.py`: how an assignment ends.
-- `taskswarm/plan.py`: the gates on the plan. `taskswarm/store.py`, `schema.py`: the
+- `swarm/plan.py`: the gates on the plan. `swarm/store.py`, `schema.py`: the
   store, and the gates a record passes. `observations.py`: the records of one key.
   `corrections.py`: `Store.change`. `derivations.py`: what a derived record was
   computed from. `copies.py`: the copy of what a record was read from. `personal.py`:
   what the store flags as personal data.
-- `taskswarm/channels.py`: channels, where agents post tips for each other.
-- `taskswarm/tools.py`: the tools every agent has. `handlers.py`, `hand_in.py`,
+- `swarm/channels.py`: channels, where agents post tips for each other.
+- `swarm/tools.py`: the tools every agent has. `handlers.py`, `hand_in.py`,
   `store_tools.py`: what each does, and who may do it.
-- `taskswarm/prompts/system.md`: what every agent is told. `prompts.py`,
+- `swarm/prompts/system.md`: what every agent is told. `prompts.py`,
   `assignments.py`: the texts built for one agent and one assignment, the first
   message of every role but the planner's. `planner.py`: what the planner is told, its
   assignment and, on a resume, its limits again.
-- `taskswarm/sandbox.py`, `confinement.py`, `safeio.py`: what keeps agents inside their
+- `swarm/sandbox.py`, `confinement.py`, `safeio.py`: what keeps agents inside their
   folder.
-- `taskswarm/library.py`: the convention of a `--data` library and its check.
+- `swarm/library.py`: the convention of a `--data` library and its check.
   `library_write.py`: writing its lists, held while a run not yet finished still reads
   one. `library_draft.py`: a table's card drafted from its Parquet files.
 - `connectors/`: scripts that turn regulators' open files into the tables a run gets
@@ -37,9 +37,9 @@ what it does and how to run it.
 
 ## Rules
 
-**The tool's own rules are in `taskswarm/CLAUDE.md`**, each with its reason: what
+**The tool's own rules are in `swarm/CLAUDE.md`**, each with its reason: what
 agents are told, what the gates hold, the store, the money, the sandbox. It is loaded
-with any file under `taskswarm/`; read it before changing what a run does, a test of
+with any file under `swarm/`; read it before changing what a run does, a test of
 it included. Here stay the ones about developing:
 
 - **Run data never goes in the repository.** Machine-specific settings go in
@@ -74,14 +74,14 @@ any rule in this file, with a reason that still holds.
   change goes against this file or changes a **decision** (what agents are told: the
   system prompt, a tool's description, a message; what a gate refuses; the format of
   the store or of a run folder, and how the folder of a finished run is read; what the
-  sandbox allows; a default in `RunConfig`; a rule here or in `taskswarm/CLAUDE.md`), or
+  sandbox allows; a default in `RunConfig`; a rule here or in `swarm/CLAUDE.md`), or
   when several options are valid, none clearly wins, and the choice is costly to undo.
   **Everything else Claude decides**, taste included: it names the choice and why in
   the pull request and goes on, and the user overrules what they want to. Making a
   description true or complete (a README, a comment, a docstring, a skill, this file)
   is never a decision, and neither is adding the check for a rule already written down.
 - **Nothing that spends the user's money is done on initiative.** A run against the
-  real API (`task-swarm run`, `task-swarm resume`, `make live-check`) is asked first,
+  real API (`swarm run`, `swarm resume`, `make live-check`) is asked first,
   every time. No test calls it.
 
 ## Issues and pull requests
@@ -188,7 +188,7 @@ change that finds it.
 - **Decisions are written down, never waited on.** A call the issue left open is
   yours unless *Take the initiative* keeps it for the user (then the pull request is a
   draft that names it, and with the user away it goes in the box): follow what points
-  the way (a rule here or in `taskswarm/CLAUDE.md`, the code's own conventions, earlier
+  the way (a rule here or in `swarm/CLAUDE.md`, the code's own conventions, earlier
   decisions) and record it, with its reason, in the pull request.
 
 ## Working agreement

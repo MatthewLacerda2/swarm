@@ -48,11 +48,11 @@ def unnamed(paths: list[str]) -> list[str]:
 
 class Triggers(unittest.TestCase):
     def test_each_trigger_by_its_paths(self) -> None:
-        self.assertEqual(hit("taskswarm/safeio.py"), ["the sandbox and file safety"])
+        self.assertEqual(hit("swarm/safeio.py"), ["the sandbox and file safety"])
         self.assertEqual(hit("agent_bin/search"), ["the sandbox and file safety"])
-        self.assertEqual(hit("taskswarm/store.py"), ["the gates on the plan and the store"])
-        self.assertEqual(hit("taskswarm/searches.py"), ["the schedule and the money"])
-        self.assertEqual(hit("taskswarm/prompts/system.md"), ["what agents are told"])
+        self.assertEqual(hit("swarm/store.py"), ["the gates on the plan and the store"])
+        self.assertEqual(hit("swarm/searches.py"), ["the schedule and the money"])
+        self.assertEqual(hit("swarm/prompts/system.md"), ["what agents are told"])
         self.assertEqual(hit(".github/rulesets/main.json", "tools/x.py"), ["CI and the gates"])
         self.assertEqual(hit("pyproject.toml"), ["CI and the gates"])
         self.assertEqual(hit("uv.lock"), ["CI and the gates"])
@@ -67,8 +67,8 @@ class Triggers(unittest.TestCase):
         self.assertEqual(hit(".claude/agents/coder.md", ".claude/skills/ci-merge/SKILL.md"), [])
 
     def test_the_agent_loop_and_the_channels_owe_a_review(self) -> None:
-        self.assertEqual(hit("taskswarm/agent.py"), ["the schedule and the money"])
-        self.assertEqual(hit("taskswarm/channels.py"), ["the gates on the plan and the store"])
+        self.assertEqual(hit("swarm/agent.py"), ["the schedule and the money"])
+        self.assertEqual(hit("swarm/channels.py"), ["the gates on the plan and the store"])
 
     def test_every_file_of_the_package_is_on_a_list_or_off_on_purpose(self) -> None:
         # The run folder's README, the status report, a run's outcome line,
@@ -81,11 +81,11 @@ class Triggers(unittest.TestCase):
         # rule is the user's decision, which a review does not stand in for.
         off.add("CLAUDE.md")
         listed = subprocess.run(
-            ["git", "ls-files", "taskswarm"], cwd=ROOT, capture_output=True, text=True, check=True
+            ["git", "ls-files", "swarm"], cwd=ROOT, capture_output=True, text=True, check=True
         ).stdout.split()
         for path in listed:
             with self.subTest(path=path):
-                name = path.removeprefix("taskswarm/")
+                name = path.removeprefix("swarm/")
                 self.assertEqual(hit(path) == [], name in off, f"place {path}")
 
     def test_a_folder_pattern_covers_what_is_nested_in_it(self) -> None:
@@ -332,14 +332,14 @@ class SkillPaths(unittest.TestCase):
 
     PAGE = (
         "# Independent review\n\n## When\n\n"
-        "- **The sandbox**: `taskswarm/sandbox.py` and `agent_bin/`, in `make tools`.\n"
+        "- **The sandbox**: `swarm/sandbox.py` and `agent_bin/`, in `make tools`.\n"
         "- **CI**: the `Makefile` and `.github/`.\n\n"
-        "## Dispatch\n\n- `taskswarm/status.py` is named outside *When*.\n"
+        "## Dispatch\n\n- `swarm/status.py` is named outside *When*.\n"
     )
 
     def test_only_the_when_section_is_read_and_only_paths(self) -> None:
         paths = skill_paths(self.PAGE)
-        self.assertEqual(paths, ["taskswarm/sandbox.py", "agent_bin/", "Makefile", ".github/"])
+        self.assertEqual(paths, ["swarm/sandbox.py", "agent_bin/", "Makefile", ".github/"])
         self.assertEqual(uncovered(paths), [])
 
     def test_a_trigger_path_the_skill_leaves_out_is_named(self) -> None:
@@ -349,8 +349,8 @@ class SkillPaths(unittest.TestCase):
         self.assertIn(".python-version", skill_paths("# S\n## When\n\n`.python-version`\n"))
 
     def test_a_path_no_trigger_covers_is_named(self) -> None:
-        found = uncovered(["taskswarm/status.py", "agent_bin/"])
-        self.assertEqual(found, ["taskswarm/status.py"])
+        found = uncovered(["swarm/status.py", "agent_bin/"])
+        self.assertEqual(found, ["swarm/status.py"])
 
 
 class Level(unittest.TestCase):
@@ -358,14 +358,14 @@ class Level(unittest.TestCase):
         return review_triggers.level(review_triggers.hits(list(paths)), changed)
 
     def test_a_small_change_is_medium_and_a_large_one_high(self) -> None:
-        for path in ("Makefile", "taskswarm/store.py", "taskswarm/prompts/system.md"):
+        for path in ("Makefile", "swarm/store.py", "swarm/prompts/system.md"):
             with self.subTest(path):
                 self.assertEqual(self.level(449, path), "medium")
                 self.assertEqual(self.level(450, path), "high")
 
     def test_the_sandbox_and_the_money_are_high_however_small(self) -> None:
-        self.assertEqual(self.level(1, "taskswarm/safeio.py"), "high")
-        self.assertEqual(self.level(1, "taskswarm/config.py"), "high")
+        self.assertEqual(self.level(1, "swarm/safeio.py"), "high")
+        self.assertEqual(self.level(1, "swarm/config.py"), "high")
         self.assertEqual(self.level(1, "tools/x.py", "deploy/x.slice"), "high")
 
 
@@ -385,8 +385,8 @@ class Report(unittest.TestCase):
         self.assertEqual(said, "refactor: 1001 lines added (over 1000)\nlevel: high")
 
     def test_planned_paths_are_judged_by_path_alone(self) -> None:
-        said = review_triggers.planned(["taskswarm/sandbox.py"])
-        self.assertEqual(said, "the sandbox and file safety: taskswarm/sandbox.py")
+        said = review_triggers.planned(["swarm/sandbox.py"])
+        self.assertEqual(said, "the sandbox and file safety: swarm/sandbox.py")
         self.assertIn("no trigger", review_triggers.planned(["README.md"]))
 
     def test_the_command_line_takes_planned_paths(self) -> None:
@@ -434,11 +434,11 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(self.main(), "CI and the gates: tools/x.py\nlevel: high")
 
     def test_only_what_is_committed_counts(self) -> None:
-        self.write("taskswarm/sandbox.py", "x = 1\n")
+        self.write("swarm/sandbox.py", "x = 1\n")
         self.assertIn("no trigger", self.main())
 
     def test_it_agrees_with_the_queue_for_the_same_head(self) -> None:
-        self.write("taskswarm/sandbox.py", "x = 1\n")
+        self.write("swarm/sandbox.py", "x = 1\n")
         self.write("tools/x.py", "y = 2\n" * 1200)
         head = self.commit("both")
         git(self.root, "checkout", "-q", "--detach", "origin/main")

@@ -5,7 +5,7 @@ place: Brazil
 period: 2025-01 to 2026-06
 files: financial-statements-*.parquet
 columns: [trimestre_inicio, registro_ans, conta, descricao, saldo_inicial, saldo_final]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22
+made_by: connectors/convert.py in the swarm repository, 2026-11-22
 checked: on one operator across 3T2025, 4T2025 and 2T2026, each quarter starts where the last ended
 lesson: lessons/ans.md
 ---

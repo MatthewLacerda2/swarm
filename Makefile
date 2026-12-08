@@ -227,7 +227,7 @@ claude-usage:
 # ---------------------------------------------------------------------------
 # Spending  (real calls to the Anthropic API: run by a person, never by CI)
 # ---------------------------------------------------------------------------
-# One small real run of task-swarm, end to end: the API, the sandboxes with
+# One small real run of swarm, end to end: the API, the sandboxes with
 # real internet, SearXNG, the store and the reviews, which the scripted tests
 # cannot show. It spends the person's money, so it is never part of `check`,
 # and no CI job, test or agent runs it. It says what it will run and the most
@@ -239,15 +239,15 @@ LIVE_BUDGET ?= 0.30
 LIVE_TASK ?= For Qdrant, Milvus and Weaviate, find the latest stable release: store each \
 	database's name, release version and release date, with the release page as the source.
 # The most a run on LIVE_BUDGET can cost, from the code that enforces it.
-LIVE_MOST := import sys; from taskswarm import config; \
+LIVE_MOST := import sys; from swarm import config; \
 	print(f"{config.RunConfig(run_id='live-check', run_budget=float(sys.argv[1])).hard_stop:.2f}")
 export LIVE_BUDGET LIVE_TASK LIVE_MOST
 .PHONY: live-check
 live-check:
 	@if [ -n "$(CI)" ]; then echo "live-check: CI is set; this spends money and CI never runs it. Nothing was sent." >&2; exit 1; fi; \
 	most=$$($(UV_RUN) python -c "$$LIVE_MOST" "$$LIVE_BUDGET") || exit 1; \
-	set -- $(UV_RUN) task-swarm run --id "live-check-$$(date +%Y%m%d-%H%M%S)" --budget "$$LIVE_BUDGET" --planner none; \
-	echo "live-check: this runs task-swarm for real, against the Anthropic API, with your key:"; \
+	set -- $(UV_RUN) swarm run --id "live-check-$$(date +%Y%m%d-%H%M%S)" --budget "$$LIVE_BUDGET" --planner none; \
+	echo "live-check: this runs swarm for real, against the Anthropic API, with your key:"; \
 	echo "live-check:   $$* \"$$LIVE_TASK\""; \
 	echo "live-check: the most it can cost is US$$ $$most (the run's hard stop for a budget of US$$ $$LIVE_BUDGET)."; \
 	curl -s -o /dev/null -m 3 http://127.0.0.1:8888/ || \

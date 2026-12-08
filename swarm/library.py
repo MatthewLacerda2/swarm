@@ -6,7 +6,7 @@ them: a conclusion can be wrong, it biases the next team, and a team handed an a
 stops looking. Earlier runs' folders, their reports and the lessons of a subject are kept
 outside the library, in a folder no run is given.
 
-`task-swarm library check DIR` lists every way DIR breaks the convention below, and
+`swarm library check DIR` lists every way DIR breaks the convention below, and
 fails if there is one. With `--write` it also writes the lists of tables, once the rest
 of the check passes. It writes nothing else: it never moves, renames or deletes a file. A run started
 or resumed with `--data` on a library that fails the check prints the first problems and
@@ -61,13 +61,13 @@ The card is the first lines of a table's README.md, between two `---` lines, one
 - `columns`: the table's columns.
 - `lesson`: `lessons/<source>.md` with the table's own source folder name (the lesson
   of any source for a derived table), or `none`. A lesson it names exists.
-- No value holds `<fill in: ...>`, what `task-swarm library draft` leaves for a person.
+- No value holds `<fill in: ...>`, what `swarm library draft` leaves for a person.
   It drafts a card from a table's Parquet files (`files` and `columns`, and a `period` to
-  confirm when a column holds dates); see `task-swarm library draft --help`.
+  confirm when a column holds dates); see `swarm library draft --help`.
 
 The list in README.md gives each table one line: its folder, what one row is, its place
 and period. When that would make README.md longer than what agents are given of it
-(`DATA_README_CHARS` in taskswarm/config.py), README.md lists the sources instead, and
+(`DATA_README_CHARS` in swarm/config.py), README.md lists the sources instead, and
 each data/<source>/README.md lists its tables, as it always does.
 
 The README.md files are read as UTF-8, and one that is not is left alone. What `--write`
@@ -78,7 +78,7 @@ A run that has not finished resumes only with the README.md it started with (REA
 *Known limits*), so `--write` writes nothing while a run that can still resume was given
 the folder of a README.md it would change (the library, or one source folder), and names
 the runs. `--never-resume RUN` says that run will never be resumed, for this one
-invocation; it changes nothing in the run. Writing is in taskswarm/library_write.py.
+invocation; it changes nothing in the run. Writing is in swarm/library_write.py.
 """
 
 from __future__ import annotations
@@ -99,9 +99,9 @@ FORMATS = (".parquet", ".csv")
 DERIVED = "derived"
 NO_LESSON = "none"
 TOP = ("README.md", "data", "lessons")  # all a library holds, hidden files aside
-BEGIN = "<!-- library: generated from the cards by `task-swarm library check --write` -->"
+BEGIN = "<!-- library: generated from the cards by `swarm library check --write` -->"
 END = "<!-- library: end of the generated list -->"
-COMMAND = "task-swarm library check --write"
+COMMAND = "swarm library check --write"
 TO_FILL = "<fill in:"  # what a drafted card (library_draft.py) leaves for a person to write
 
 # What agents read at the head of each list. A proposal: the user decides the wording.
@@ -487,6 +487,6 @@ def warning(root: Path, shown: int = 3) -> str | None:
             f"Warning: the data library {root} fails its check, "
             f"{count(len(problems), 'problem')}. {first}",
             *(f"  - {p}" for p in problems[:shown]),
-            f"`task-swarm library check {root}` lists every one. This does not stop the run.",
+            f"`swarm library check {root}` lists every one. This does not stop the run.",
         ]
     )

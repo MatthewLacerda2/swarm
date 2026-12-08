@@ -13,8 +13,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from taskswarm import config, library, library_write
-from taskswarm.__main__ import main
+from swarm import config, library, library_write
+from swarm.__main__ import main
 
 FILLED = {
     "source": "Novo CAGED (Ministry of Labour)",
@@ -160,14 +160,14 @@ def test_a_library_drafted_without_write_is_printed_and_left_as_it_is(
 def test_a_text_column_gives_the_period_only_when_it_holds_dates(
     tmp_path: Path, column: list[str], period: str | None
 ):
-    from taskswarm import library_draft
+    from swarm import library_draft
 
     parquet(tmp_path / "t.parquet", month=column)
     assert library_draft.read(tmp_path).period == (period or "")
 
 
 def test_a_period_is_read_without_statistics_and_across_files(tmp_path: Path):
-    from taskswarm import library_draft
+    from swarm import library_draft
 
     stamps = [datetime(2020, 5, 1, 12, tzinfo=UTC)]
     parquet(tmp_path / "a.parquet", False, at=stamps, extra=[1])
@@ -196,11 +196,12 @@ def test_without_pyarrow_the_command_says_how_to_install_it(
     with pytest.raises(SystemExit) as e:
         main(["library", "draft", "--write", str(tmp_path)])
     assert "`uv sync --extra parquet`" in str(e.value)
+    assert "pip" not in str(e.value)  # the tool is not on PyPI; `swarm` there is a game
     assert list(tmp_path.iterdir()) == []
 
 
 def test_nothing_but_the_draft_imports_pyarrow():
-    tool = Path(__file__).parent.parent / "taskswarm"
+    tool = Path(__file__).parent.parent / "swarm"
     imports = re.compile(r"^\s*(?:import|from) pyarrow\b", re.MULTILINE)
     importers = {p.name for p in tool.rglob("*.py") if imports.search(p.read_text())}
     assert importers == {"library_draft.py"}
@@ -209,7 +210,7 @@ def test_nothing_but_the_draft_imports_pyarrow():
 def test_no_card_is_written_in_a_folder_a_run_that_can_resume_was_given(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    from taskswarm.db import DB
+    from swarm.db import DB
 
     folder = tmp_path / "data/novo-caged/monthly"
     caged(folder)
@@ -262,7 +263,7 @@ def test_a_card_is_written_only_where_the_check_of_the_library_named_reads_it(
     ],
 )
 def test_dates_python_cannot_hold_cost_only_the_period(tmp_path: Path, column: pa.Array):
-    from taskswarm import library_draft
+    from swarm import library_draft
 
     for statistics in (True, False):
         parquet(tmp_path / "t.parquet", statistics, day=column)
@@ -271,7 +272,7 @@ def test_dates_python_cannot_hold_cost_only_the_period(tmp_path: Path, column: p
 
 
 def test_two_columns_of_one_name_cost_only_the_period(tmp_path: Path):
-    from taskswarm import library_draft
+    from swarm import library_draft
 
     days = pa.array([date(2021, 1, 1)])
     pq.write_table(pa.Table.from_arrays([days, days], names=["day", "day"]), tmp_path / "t.parquet")
@@ -286,7 +287,7 @@ def test_two_columns_of_one_name_cost_only_the_period(tmp_path: Path):
 def test_one_table_that_fails_never_stops_the_others(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
-    from taskswarm import library_draft
+    from swarm import library_draft
 
     root = tmp_path / "library"
     for name in ("a-broken", "b-locked", "c-fine"):
@@ -332,7 +333,7 @@ def test_names_a_card_cannot_hold_are_not_written_as_they_are(
 
 @pytest.mark.parametrize("odd", ["when\n---", "a\x85b", "a\u2028b", "a\rb", " padded"])
 def test_one_rule_for_every_name_a_card_cannot_hold(tmp_path: Path, odd: str):
-    from taskswarm import library_draft
+    from swarm import library_draft
 
     table = pa.table({odd: [date(2021, 1, 1)], "plain": [1]})
     pq.write_table(table, tmp_path / f"{odd}.parquet")
@@ -378,14 +379,14 @@ def test_the_hint_for_a_readme_already_there_works_from_anywhere(
     (folder / "README.md").write_text("Notes of mine.\n")
     out = write_one(capsys, folder)[1]
     hint = out.split("`")[1]
-    assert hint == f"task-swarm library draft '{folder}'"
+    assert hint == f"swarm library draft '{folder}'"
     assert main(shlex.split(hint)[1:]) == 0 and capsys.readouterr().out.startswith("---\n")
 
 
 def test_a_bug_in_the_card_is_not_blamed_on_the_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from taskswarm import library_draft
+    from swarm import library_draft
 
     def broken(self, source: str, derived: bool) -> str:
         raise AssertionError("a field more")

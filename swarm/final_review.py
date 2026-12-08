@@ -15,7 +15,7 @@ from .db import DB
 from .outcome import STOP_REASONS, Outcome
 from .run import Run
 
-log = logging.getLogger("taskswarm")
+log = logging.getLogger("swarm")
 
 
 class FinalReview:

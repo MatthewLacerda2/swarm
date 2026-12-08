@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tools import house_lint
 
-PATH = Path("taskswarm/x.py")
+PATH = Path("swarm/x.py")
 CALL = "f(fake)  "
 
 

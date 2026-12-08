@@ -93,7 +93,7 @@ class FormatPython(unittest.TestCase):
         tree = self.project / ".claude/worktrees/1-x"
         git(self.project, "worktree", "add", "--quiet", str(tree))
         stand_in(tree / ".venv/bin/ruff")
-        calls = self.edited(tree / "taskswarm/x.py")
+        calls = self.edited(tree / "swarm/x.py")
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(c.startswith(f"{tree}/.venv/bin/ruff|{tree}|") for c in calls))
 

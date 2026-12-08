@@ -23,7 +23,7 @@ fetched with one `curl` each; the address is in each source's description.
 ## Tables
 
 Each table goes where the library's convention puts it, `data/<source>/<table>/` (the
-convention in full: `task-swarm library check --help`). Its description is
+convention in full: `swarm library check --help`). Its description is
 `tables/<source>/<table>.md`, which opens with the table's card; once a table's files are
 written, the scripts copy it into the table's folder as its README.md. What is true of
 every table of a source is its lesson, `lessons/<source>.md`: facts about the source, never
@@ -70,7 +70,7 @@ included), beside the old copies, and `library check` refuses the old folders.
     uv run --with duckdb --with openpyxl --with pyarrow python -I convert.py
     uv run --with duckdb python -I build_chaves.py
     uv run --with pyarrow python -I ibge.py        # from IBGE's API: needs only LIBRARY
-    task-swarm library check --write "$LIBRARY"
+    swarm library check --write "$LIBRARY"
 
 `LIBRARY` replaces `LIBRARY_DATA`, which named the library's `data/` folder; both scripts
 stop if `LIBRARY_DATA` is still set. `build_chaves.py` reads the CNPJ register's

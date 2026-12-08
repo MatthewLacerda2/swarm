@@ -7,8 +7,8 @@ import re
 
 from conftest import GOAL, bash, call, lead_script, task, worker
 
-from taskswarm import channels, orchestrator, status
-from taskswarm import run as runmod
+from swarm import channels, orchestrator, status
+from swarm import run as runmod
 
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 TIP = "api.github.com allows 60 requests an hour without a login; read the web pages instead."

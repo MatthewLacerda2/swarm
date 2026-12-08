@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-06-30
 files: lodging-2026-06.parquet
 columns: [cnpj, razao_social, nome_fantasia, situacao_cadastral, situacao_atividade, matriz_ou_filial, natureza_juridica, porte, uf, municipio, cep_comercial, data_abertura, cnaes, possui_empregado, website, idiomas, validade_certificado, tipo_hospedagem, unidades_habitacionais, leitos, uhs_acessiveis, leitos_acessiveis]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22
+made_by: connectors/convert.py in the swarm repository, 2026-11-22
 checked: every CNPJ is in the CNPJ register (20,355 of 21,109 active there), 2026-11-22
 lesson: none
 ---

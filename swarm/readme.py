@@ -25,11 +25,11 @@ STATUS = {
     "done_with_gaps": "done, with gaps: the final review found the result right, but not everything asked for "
     "could be delivered",
     "done_unverified": "finished, but the final review did not pass",
-    "paused": "paused at the hard stop; `task-swarm resume` continues it",
+    "paused": "paused at the hard stop; `swarm resume` continues it",
     "stalled": "stalled: the lead stopped acting",
     "failed": "failed",
-    "interrupted": "interrupted; `task-swarm resume` continues it",
-    "running": "running, or killed while running; `task-swarm resume` continues it",
+    "interrupted": "interrupted; `swarm resume` continues it",
+    "running": "running, or killed while running; `swarm resume` continues it",
 }
 
 
@@ -52,7 +52,7 @@ def render(run: Run) -> str:
         models = f"{said}, " + models
     out = [
         f"# Run `{cfg.run_id}`",
-        "Written by task-swarm each time the run starts or stops; edits are overwritten.",
+        "Written by swarm each time the run starts or stops; edits are overwritten.",
         "\n".join(
             [
                 f"- Status: {STATUS.get(status, status)}" + (f" ({reason})" if reason else ""),
@@ -119,20 +119,20 @@ def render(run: Run) -> str:
         derivation = "\n".join(f"- `{name}`: {spec['about']}" for name, spec in DERIVATION.items())
         out.append(
             "## The store\n\nOne JSON object per line. Unless a collection is derived, every record carries "
-            f"these fields beside its collection's own:\n\n{universal}\n\nA record stored before task-swarm "
+            f"these fields beside its collection's own:\n\n{universal}\n\nA record stored before swarm "
             "asked for `source_type`, `self_reported` and `as_of` (December 2026) has none of the three. The tool "
             "adds `_id` (the record's number), `_by` (the agent), `_task` and `_at` (when it was stored), "
             "and `_edited_by` and `_edited_at` on a record that was corrected.\n\nA record read at a web page "
             "points at a copy of what the agent read there (`_copy`, a file in `store/copies/` named by the SHA-256 "
             "of its bytes, so `sha256sum` shows it did not change after it was stored), and says where in it the "
             "value is (`copy_at`). The copy shows what the agent saved, not that the page served it. A record "
-            "stored before task-swarm kept copies (December 2026) has neither.\n\nA record is a value as one "
+            "stored before swarm kept copies (December 2026) has neither.\n\nA record is a value as one "
             "source gave it. Records with the same key agree on the collection's `value` fields (below, after its "
             "key; every field it declares, where it names none), and each was read at a different source: all of "
             "them are the sources behind that value. Any other field is each record's own. A store written "
-            "before task-swarm kept a second source (December 2026) has one record per key.\n\nA record of "
+            "before swarm kept a second source (December 2026) has one record per key.\n\nA record of "
             "a derived collection was computed from other records, not read at a source. Instead of the fields "
-            f"above, it carries:\n\n{derivation}\n\nA derived record stored before task-swarm asked for "
+            f"above, it carries:\n\n{derivation}\n\nA derived record stored before swarm asked for "
             "these (December 2026) has none of them.\n\n" + run.store.describe()
         )
         out.append(_personal(run))
@@ -205,7 +205,7 @@ def _personal(run: Run) -> str:
         "that stored the record was asked to keep it only if its task needed it, and the reviewer of the task that "
         "stored it was shown it; a record the lead stored belongs to no task, and no reviewer was shown it. A match is not proof: a company's own phone number or address matches too, and about 1 in 100 "
         "other 11-digit numbers passes a CPF's check digits. A record "
-        "stored before task-swarm looked (December 2026) is counted the same way, though nobody was asked about "
+        "stored before swarm looked (December 2026) is counted the same way, though nobody was asked about "
         "it. The records that hold some now:\n\n" + ("\n".join(lines) or "- none")
     )
 

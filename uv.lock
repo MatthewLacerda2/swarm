@@ -414,7 +414,7 @@ wheels = [
 ]
 
 [[package]]
-name = "task-swarm"
+name = "swarm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

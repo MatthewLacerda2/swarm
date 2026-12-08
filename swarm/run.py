@@ -93,7 +93,7 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
         db.conn.close()
         raise SystemExit(
             f"run {cfg.run_id} was stopped while it was being created, before its task was saved, "
-            f"so nothing of it ran. Delete {cfg.run_dir} and start it again with `task-swarm run`."
+            f"so nothing of it ran. Delete {cfg.run_dir} and start it again with `swarm run`."
         )
     write_task(cfg.run_dir, stored_task)
     run = Run(

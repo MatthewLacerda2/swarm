@@ -21,7 +21,7 @@ from .db import DB, OPEN
 from .outcome import STOP_REASONS, Outcome
 from .run import Run
 
-log = logging.getLogger("taskswarm")
+log = logging.getLogger("swarm")
 
 TEAM_STALLS = 2
 

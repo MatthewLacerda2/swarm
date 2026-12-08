@@ -22,11 +22,11 @@ from conftest import (
     worker,
 )
 
-from taskswarm import config, copies, handlers, orchestrator, prompts, readme
-from taskswarm import run as runmod
-from taskswarm.copies import HELD, MB, text_of
-from taskswarm.run import work_dir
-from taskswarm.schema import UNIVERSAL
+from swarm import config, copies, handlers, orchestrator, prompts, readme
+from swarm import run as runmod
+from swarm.copies import HELD, MB, text_of
+from swarm.run import work_dir
+from swarm.schema import UNIVERSAL
 
 HTML = "<html><body><ul><li>Acme</li><li>Bolt</li><li>Coil</li></ul></body></html>"
 

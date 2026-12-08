@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-11-16
 files: company-keys-2026-11.parquet
 columns: [cnpj_basico, estabelecimentos, estabelecimentos_ativos, cnae_principal_matriz, uf_matriz]
-made_by: connectors/build_chaves.py in the task-swarm repository, 2026-11-24, from data/receita-cnpj/establishment-keys/
+made_by: connectors/build_chaves.py in the swarm repository, 2026-11-24, from data/receita-cnpj/establishment-keys/
 checked: not against another source
 lesson: none
 ---

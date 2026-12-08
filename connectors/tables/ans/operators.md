@@ -5,7 +5,7 @@ place: Brazil
 period: 2025-01 to 2026-11-19
 files: operators-2026-11.parquet
 columns: [registro_ans, cnpj, razao_social, nome_fantasia, modalidade, municipio, uf, cep, regiao_de_comercializacao, data_registro_ans, beneficiarios_medico_2026_09, beneficiarios_odonto_2026_09, municipios_com_beneficiarios, receita_2025, contraprestacoes_2025, despesa_2025, eventos_assistenciais_2025, ativo_2025_12, patrimonio_liquido_2025_12, receita_2026_1sem]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22, from the register of active operators, data/ans/members-by-municipality/ and data/ans/financial-statements/
+made_by: connectors/convert.py in the swarm repository, 2026-11-22, from the register of active operators, data/ans/members-by-municipality/ and data/ans/financial-statements/
 checked: every CNPJ is in the CNPJ register (1,101 of 1,101), 2026-11-22
 lesson: lessons/ans.md
 ---

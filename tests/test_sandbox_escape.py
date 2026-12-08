@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from taskswarm import config, confinement, sandbox
-from taskswarm import run as runmod
-from taskswarm.__main__ import main
+from swarm import config, confinement, sandbox
+from swarm import run as runmod
+from swarm.__main__ import main
 
 TIMEOUT = 30
 TASK = "Find the companies that make the thing."
@@ -174,7 +174,7 @@ async def test_cannot_write_through_others_paths(sb, run_cfg):
 
 
 async def test_tmp_is_private(sb):
-    marker = f"task-swarm-escape-{uuid.uuid4().hex}"
+    marker = f"swarm-escape-{uuid.uuid4().hex}"
     await sh(sb, f"touch /tmp/{marker}")
     assert not Path("/tmp", marker).exists()
     # and the host's /tmp is not visible
@@ -210,7 +210,7 @@ async def test_no_privilege_escalation(sb):
     [
         str(Path.home()),
         str(Path.home() / ".claude"),
-        str(Path.home() / ".config" / "task-swarm"),
+        str(Path.home() / ".config" / "swarm"),
         str(Path.home() / ".config"),
         str(Path.home() / ".local" / "share"),
         str(Path.home() / ".ssh"),

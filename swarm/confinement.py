@@ -1,7 +1,7 @@
 """How a sandbox is confined: the systemd-run (limits) -> pasta (network) -> bwrap
 (mounts, namespaces) command line built from a `SandboxSpec`.
 
-Limits: each sandbox is a systemd scope in task-swarm.slice, with its memory (no swap),
+Limits: each sandbox is a systemd scope in swarm.slice, with its memory (no swap),
 its tasks and its CPU capped.
 
 Mounts: the system directories are bound read-only, and /proc, /dev, /run and /tmp are
@@ -84,7 +84,7 @@ class SandboxSpec:
     memory_gb: int = 3
     cpus: int = 2
     tasks: int = 512
-    slice: str = "task-swarm.slice"
+    slice: str = "swarm.slice"
     block_lan: bool = False  # nftables egress filter for private addresses
     state_dir: Path | None = None  # host-only dir for the nft rules file
     search_port: int = config.SEARXNG_PORT  # host port the sandbox's search port leads to
@@ -242,7 +242,7 @@ def egress_rules(dns_servers: list[str]) -> str:
     v6 = ", ".join(_PRIVATE_V6)
     return "\n".join(
         [
-            "table inet taskswarm {",
+            "table inet swarm {",
             "  chain out {",
             "    type filter hook output priority 0; policy accept;",
             '    oifname "lo" accept',

@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-10
 files: establishments-2026-10.parquet
 columns: [co_unidade, cnes, cnpj, cnpj_mantenedora, cnpj_proprio_ou_mantenedora, razao_social, nome_fantasia, bairro, cep, municipio_ibge6, municipio, uf, co_tipo_unidade, tipo_unidade, co_natureza_juridica, natureza_juridica, gestao, motivo_desabilitacao, latitude, longitude, site, atualizado_em, leitos, leitos_sus, equipamentos, equipamentos_imagem, profissionais, medicos, enfermeiros]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22
+made_by: connectors/convert.py in the swarm repository, 2026-11-22
 checked: 352,976 of its 352,988 distinct CNPJs are in the CNPJ register (293,011 active there), 2026-11-22
 lesson: lessons/cnes.md
 ---

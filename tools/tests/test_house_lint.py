@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tools import house_lint
 
-APP = Path("taskswarm/x.py")
+APP = Path("swarm/x.py")
 TEST = Path("tests/test_x.py")
 
 
@@ -140,7 +140,7 @@ class CountingLines(unittest.TestCase):
         self.assertEqual(house_lint.code_lines(source, ast.parse(source)), {1, 4, 5})
 
     def test_a_syntax_error_is_the_one_finding(self) -> None:
-        violations = house_lint.check_source(Path("taskswarm/broken.py"), "def f(:\n")
+        violations = house_lint.check_source(Path("swarm/broken.py"), "def f(:\n")
         self.assertEqual(len(violations), 1)
         self.assertIn("syntax error", violations[0])
 

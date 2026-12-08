@@ -1,7 +1,7 @@
 services:
   searxng:
     image: docker.io/searxng/searxng:latest
-    container_name: task-swarm-searxng
+    container_name: swarm-searxng
     restart: unless-stopped
     ports:
       - "127.0.0.1:8888:8080"

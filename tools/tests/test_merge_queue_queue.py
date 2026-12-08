@@ -250,7 +250,7 @@ class Rebase(Pass):
         self.clone.clashes = {frozenset((self.clone.main, one["head"]))}
         self.assertFalse(self.sweep(one))
         self.assertIn(
-            "HANDED BACK #1: it conflicts with `main` in `taskswarm/x.py`", self.out.getvalue()
+            "HANDED BACK #1: it conflicts with `main` in `swarm/x.py`", self.out.getvalue()
         )
 
     def test_a_fork_is_handed_back_not_rebased(self) -> None:

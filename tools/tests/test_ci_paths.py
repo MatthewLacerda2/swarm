@@ -32,14 +32,14 @@ class WhatAChangeRuns(unittest.TestCase):
 
     def test_the_system_prompt_runs_the_tests(self) -> None:
         # Markdown, but it is what every agent is told, and the tests check that.
-        self.assertEqual(runs("taskswarm/prompts/system.md"), {"test": True})
+        self.assertEqual(runs("swarm/prompts/system.md"), {"test": True})
 
     def test_code_tests_and_what_they_run_run_the_tests(self) -> None:
         for path in (
-            "taskswarm/sandbox.py",
+            "swarm/sandbox.py",
             "tests/conftest.py",
             "agent_bin/search",
-            "deploy/task-swarm.slice",
+            "deploy/swarm.slice",
             ".github/actions/sandbox-host/action.yml",
             ".github/workflows/ci.yml",
             "Makefile",
@@ -62,14 +62,14 @@ class WhatAChangeRuns(unittest.TestCase):
             self.assertEqual(runs(path), {"test": False}, path)
 
     def test_one_file_that_counts_is_enough(self) -> None:
-        self.assertEqual(runs("README.md", "taskswarm/store.py"), {"test": True})
+        self.assertEqual(runs("README.md", "swarm/store.py"), {"test": True})
 
     def test_an_empty_diff_runs_everything(self) -> None:
         self.assertEqual(runs(), {"test": True})
 
     def test_output_is_one_line_per_answer(self) -> None:
         self.assertEqual(main(["README.md\n", "\n"]), "test=false")
-        self.assertEqual(main(["taskswarm/run.py\n", "README.md\n"]), "test=true")
+        self.assertEqual(main(["swarm/run.py\n", "README.md\n"]), "test=true")
 
 
 class Patterns(unittest.TestCase):
@@ -81,7 +81,7 @@ class Patterns(unittest.TestCase):
 
     def test_a_single_star_stops_at_a_slash(self) -> None:
         self.assertTrue(counts(("*.toml",), "pyproject.toml"))
-        self.assertFalse(counts(("*.toml",), "taskswarm/config.local.example.toml"))
+        self.assertFalse(counts(("*.toml",), "swarm/config.local.example.toml"))
 
 
 class EveryTrackedFileIsPlaced(unittest.TestCase):

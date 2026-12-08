@@ -26,7 +26,7 @@ REBUILT_HERE = (
 # What only this worktree has, and the path `git status` names it by.
 KEPT_HERE = (
     ("smoke-log.local.md", "smoke-log.local.md"),
-    ("taskswarm/config.local.toml", "taskswarm/config.local.toml"),
+    ("swarm/config.local.toml", "swarm/config.local.toml"),
     ("runs/20261202-r1/README.md", "runs/"),
     (".env", ".env"),
 )
@@ -128,13 +128,13 @@ class Clone(GitWorld):
         self.assertFalse(self.clone.covers(reviewed, swapped))
 
     def test_a_hostile_diff_config_still_lists_the_paths(self) -> None:
-        head = self.branch("q", "taskswarm/plan.py", "rows = []\n")
+        head = self.branch("q", "swarm/plan.py", "rows = []\n")
         for key, value in (("diff.noprefix", "true"), ("diff.external", "/usr/bin/true")):
             git(self.work, "config", key, value)
         git(self.work, "config", "diff.mnemonicPrefix", "true")
         git(self.work, "config", "color.ui", "always")
         self.clone.fetch([])
-        self.assertEqual(self.clone.changed(head), ["taskswarm/plan.py"])
+        self.assertEqual(self.clone.changed(head), ["swarm/plan.py"])
 
     def test_a_clone_without_the_loaded_commit_says_so(self) -> None:
         self.clone.code = repo.Code("1" * 40, ("tools/rule.py",))

@@ -1,5 +1,5 @@
 [Unit]
-Description=task-swarm agent sandboxes (all agents together)
+Description=swarm agent sandboxes (all agents together)
 
 [Slice]
 MemoryMax=9G

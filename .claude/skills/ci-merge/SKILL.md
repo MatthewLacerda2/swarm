@@ -231,7 +231,7 @@ pass (a push, an edited description, a review record) merges on its own.
   still works against the API, and a real run is the user's: an agent relays the
   hand-back and never runs it. Its lines are the command, pasted from any shell in the
   clone: it makes a worktree of that head, copies the main checkout's
-  `taskswarm/config.local.toml` into it, and runs `make live-check`, which quotes the
+  `swarm/config.local.toml` into it, and runs `make live-check`, which quotes the
   cost and sends nothing before a `y`. If the run worked, the user comments on the pull
   request: first line `## Live check`, next line `Checked head: <the full sha>`, then
   the run's id and what it showed. Only a comment by a person of the repository counts
@@ -297,7 +297,7 @@ merge accident.
 
 - **Mechanical resolutions** are fine to do directly: an import list, a path in
   `tools/ci_paths.py`, a column in both the schema and the upgrade in
-  `taskswarm/db.py`, a field in `RunConfig`. Never hand-merge `uv.lock`: take one side
+  `swarm/db.py`, a field in `RunConfig`. Never hand-merge `uv.lock`: take one side
   whole and run `uv lock`. In a batch they are the `merge-fixer` agent's
   (`.claude/agents/merge-fixer.md`), so the branch's coder is not resumed for them.
 - **Hand one back** when resolving it needs to know why the code is shaped as it is:

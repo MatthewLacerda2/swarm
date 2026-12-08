@@ -77,9 +77,9 @@ class TheCommand(unittest.TestCase):
         git(self.place, "init", "-q", "-b", "main", str(main))
         git(main, "remote", "add", "origin", str(origin))
         (main / "uv.lock").write_text(OLD)
-        (main / "taskswarm").mkdir()
-        (main / "taskswarm" / "__init__.py").write_text("")
-        git(main, "add", "uv.lock", "taskswarm")
+        (main / "swarm").mkdir()
+        (main / "swarm" / "__init__.py").write_text("")
+        git(main, "add", "uv.lock", "swarm")
         git(main, "commit", "-q", "-m", "base")
         git(main, "push", "-q", "origin", "HEAD:main")
         (main / "uv.lock").write_text(NEW)
@@ -87,12 +87,12 @@ class TheCommand(unittest.TestCase):
         git(main, "push", "-q", "origin", "HEAD:refs/pull/9/head")  # GitHub's ref for it
         self.head = git(main, "rev-parse", "HEAD")
         git(main, "reset", "-q", "--hard", "HEAD~1")
-        (main / "taskswarm" / "config.local.toml").write_text('api_key_file = "/k"\n')
+        (main / "swarm" / "config.local.toml").write_text('api_key_file = "/k"\n')
         git(main, "worktree", "add", "-q", "--detach", str(self.place / "other"))
 
     def test_it_runs_the_head_with_the_main_checkouts_local_config_and_again(self) -> None:
         lines, where = live.command(9, self.head), live.worktree(9, self.head)
-        lines[-1] = f"cat {where}/uv.lock {where}/taskswarm/config.local.toml"
+        lines[-1] = f"cat {where}/uv.lock {where}/swarm/config.local.toml"
         for _ in range(2):  # pasted again after a failed run: the worktree is reused
             script = ["bash", "-c", "\n".join(lines)]
             done = subprocess.run(script, cwd=self.place / "other", capture_output=True, text=True)

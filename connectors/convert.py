@@ -1,4 +1,4 @@
-"""Turn the regulators' raw files into Parquet in the task-swarm library.
+"""Turn the regulators' raw files into Parquet in the swarm library.
 
     uv run --with duckdb --with openpyxl --with pyarrow python -I convert.py [anp anatel cadastur ans cnes]
 
@@ -6,7 +6,7 @@ Two folders, both set in the environment:
     REGULATORS_DIR  holds raw/<source>/ (the downloads, see download_*.sh and README.md)
                     and tmp/ (scratch space). Default: ./regulators
     LIBRARY         the library's root, the folder a run is given with --data. Each table
-                    goes in data/<source>/<table>/, as `task-swarm library check --help`
+                    goes in data/<source>/<table>/, as `swarm library check --help`
                     says. Default: ./library
 
 Each table's folder gets its README.md, the card and description in tables/<source>/,

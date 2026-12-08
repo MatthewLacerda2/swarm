@@ -5,7 +5,7 @@ place: Brazil
 period: 2026-01 to 2026-09
 files: broadband-providers-2026.parquet
 columns: [ano, cnpj, mes_referencia, empresa, grupo_economico, porte_prestadora, acessos, acessos_empresas, acessos_fibra, municipios, ufs, uf_principal, municipio_principal, acessos_2026_01]
-made_by: connectors/convert.py in the task-swarm repository, 2026-11-22, from data/anatel/broadband-by-municipality/
+made_by: connectors/convert.py in the swarm repository, 2026-11-22, from data/anatel/broadband-by-municipality/
 checked: every CNPJ is in the CNPJ register, 2026-11-22
 lesson: lessons/anatel.md
 ---

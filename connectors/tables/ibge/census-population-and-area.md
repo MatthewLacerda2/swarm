@@ -5,7 +5,7 @@ place: Brazil
 period: 2022
 files: census-population-and-area-2022.parquet
 columns: [ano, municipio_ibge, municipio, uf, populacao, area_km2, densidade]
-made_by: connectors/ibge.py in the task-swarm repository, from IBGE's aggregates API
+made_by: connectors/ibge.py in the swarm repository, from IBGE's aggregates API
 checked: the municipalities' population sums to IBGE's figure for Brazil (ibge.py stops otherwise)
 lesson: lessons/ibge.md
 ---

@@ -14,8 +14,8 @@ from tools.docs_lint.core import Tree
 from tools.docs_lint.named_paths import makefile_targets
 from tools.docs_lint.run import ROOT, lint, tree_of
 
-REAL = "taskswarm/main.py"
-GONE = "taskswarm/gone.py"
+REAL = "swarm/main.py"
+GONE = "swarm/gone.py"
 MAKEFILE = ".PHONY: check\ncheck: tools\ntools:\n\tpython -m x\nRUFF ?= ruff\n"
 
 
@@ -101,27 +101,27 @@ class WhatIsAPath(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(named({"CLAUDE.md": text + "\n"}), [GONE])
-        self.assertEqual(named({"CLAUDE.md": "**taskswarm/gone/**.\n"}), ["taskswarm/gone/"])
+        self.assertEqual(named({"CLAUDE.md": "**swarm/gone/**.\n"}), ["swarm/gone/"])
 
     def test_a_pattern_or_a_parent_is_skipped(self) -> None:
         for token in (
-            "taskswarm/<name>.py",
-            "taskswarm/*.py",
-            "taskswarm/{x}.py",
-            "taskswarm/x?.py",
-            "taskswarm/…/x.py",
-            "taskswarm/$X.py",
-            "taskswarm/%.py",
-            "taskswarm/~x.py",
-            "taskswarm/\\x.py",
-            "taskswarm/../gone.py",
+            "swarm/<name>.py",
+            "swarm/*.py",
+            "swarm/{x}.py",
+            "swarm/x?.py",
+            "swarm/…/x.py",
+            "swarm/$X.py",
+            "swarm/%.py",
+            "swarm/~x.py",
+            "swarm/\\x.py",
+            "swarm/../gone.py",
         ):
             with self.subTest(token=token):
                 self.assertEqual(found({"CLAUDE.md": token + "\n"}), [])
 
     def test_a_path_needs_a_root_and_an_extension_or_slash(self) -> None:
-        text = "taskswarm/gone, lib/gone.py, /taskswarm/gone.py, taskswarm/gone/, https://x.io/taskswarm/a.py\n"
-        self.assertEqual(named({"CLAUDE.md": text}), ["taskswarm/gone/"])
+        text = "swarm/gone, lib/gone.py, /swarm/gone.py, swarm/gone/, https://x.io/swarm/a.py\n"
+        self.assertEqual(named({"CLAUDE.md": text}), ["swarm/gone/"])
 
 
 class FromTheRoot(unittest.TestCase):
@@ -135,7 +135,7 @@ class FromTheRoot(unittest.TestCase):
 
 class WhatExists(unittest.TestCase):
     def test_a_directory_holding_a_file_exists(self) -> None:
-        self.assertEqual(found({"CLAUDE.md": "taskswarm/ and taskswarm\n"}), [])
+        self.assertEqual(found({"CLAUDE.md": "swarm/ and swarm\n"}), [])
         self.assertEqual(found({"CLAUDE.md": "deploy/\n"}), [("CLAUDE.md", 1)])
 
     def test_a_would_be_tracked_file_exists(self) -> None:
@@ -147,7 +147,7 @@ class WhatExists(unittest.TestCase):
             return path.endswith((".env", ".venv/"))
 
         tree = Tree(frozenset({REAL}), frozenset(), ignored)
-        text = "taskswarm/.env, taskswarm/.venv, taskswarm/.venv/\n"
+        text = "swarm/.env, swarm/.venv, swarm/.venv/\n"
         self.assertEqual(found({"CLAUDE.md": text}, tree), [])
         self.assertEqual(found({"CLAUDE.md": "deploy/.env\n"}, tree), [("CLAUDE.md", 1)])
 

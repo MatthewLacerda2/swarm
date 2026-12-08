@@ -5,7 +5,7 @@ place: Brazil
 period: 2001 to 2026
 files: population-estimates-2001-2026.parquet
 columns: [ano, municipio_ibge, municipio, uf, populacao_estimada]
-made_by: connectors/ibge.py in the task-swarm repository, from IBGE's aggregates API
+made_by: connectors/ibge.py in the swarm repository, from IBGE's aggregates API
 checked: each year, the municipalities sum to IBGE's figure for Brazil, but for three years IBGE publishes apart (below; ibge.py stops otherwise)
 lesson: lessons/ibge.md
 ---

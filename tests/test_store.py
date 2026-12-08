@@ -6,9 +6,9 @@ import json
 
 from conftest import COLLECTIONS, record
 
-from taskswarm import handlers
-from taskswarm.schema import schema_problems
-from taskswarm.store import Store
+from swarm import handlers
+from swarm.schema import schema_problems
+from swarm.store import Store
 
 
 def make(tmp_path, collections=COLLECTIONS) -> Store:

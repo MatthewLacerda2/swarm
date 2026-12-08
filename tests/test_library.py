@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from taskswarm import config, library, library_write
-from taskswarm.__main__ import main
-from taskswarm.db import DB
+from swarm import config, library, library_write
+from swarm.__main__ import main
+from swarm.db import DB
 
 CARD = """---
 source: Novo CAGED (Ministry of Labour)
@@ -450,8 +450,8 @@ def test_a_readme_that_is_a_folder_is_named(lib: Path):
 
 @pytest.fixture
 def started(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The runs `task-swarm run` and `resume` start: none is executed, no model is called."""
-    from taskswarm import confinement, orchestrator
+    """The runs `swarm run` and `resume` start: none is executed, no model is called."""
+    from swarm import confinement, orchestrator
 
     started: list[str] = []
 
@@ -476,7 +476,7 @@ def test_a_run_given_a_library_that_fails_its_check_warns_and_starts_all_the_sam
     assert f"Warning: the data library {lib} fails its check, 4 problems. The first 3:" in out
     assert "the card has no `row`" in out and "no file in the folder matches it" in out
     assert "lessons/nowhere.md" not in out  # the fourth, in folder order
-    assert f"`task-swarm library check {lib}` lists every one. This does not stop the run." in out
+    assert f"`swarm library check {lib}` lists every one. This does not stop the run." in out
     main(["resume", "r"])
     assert "fails its check, 4 problems" in capsys.readouterr().out
     assert started == ["r", "r"]
@@ -512,7 +512,7 @@ def test_a_check_that_fails_or_is_interrupted_is_a_run_s_own_affair(
 
     monkeypatch.setattr(library, "check", interrupted)
     assert main(["run", "--id", "stopped", "--data", str(lib), "do a thing"]) == 130
-    assert "continue with: task-swarm resume stopped" in capsys.readouterr().out
+    assert "continue with: swarm resume stopped" in capsys.readouterr().out
     assert DB(config.RUNS_ROOT / "stopped/run.db").get_meta("status") == "interrupted"
 
 
@@ -521,11 +521,11 @@ def test_the_command_line_imports_no_orchestrator_to_read_its_arguments():
     import sys
 
     code = (
-        "import sys\nfrom taskswarm.__main__ import main\ntry: main(['list', '--help'])\n"
-        "except SystemExit: pass\nprint(sorted(m for m in sys.modules if m.startswith('taskswarm')))"
+        "import sys\nfrom swarm.__main__ import main\ntry: main(['list', '--help'])\n"
+        "except SystemExit: pass\nprint(sorted(m for m in sys.modules if m.startswith('swarm')))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
-    assert "taskswarm.library_draft" in out and "taskswarm.orchestrator" not in out
+    assert "swarm.library_draft" in out and "swarm.orchestrator" not in out
 
 
 def test_a_run_given_a_library_with_a_name_in_another_encoding_starts(

@@ -33,7 +33,7 @@ from .run import Run
 from .store_tools import _store_change, _store_write
 from .tools import ALLOWED
 
-log = logging.getLogger("taskswarm")
+log = logging.getLogger("swarm")
 
 NOTE_MIN = 20
 

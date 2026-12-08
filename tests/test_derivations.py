@@ -9,13 +9,13 @@ import json
 
 from conftest import COLLECTIONS, GOAL, FakeLLM, call, lead_script, record, stores, task
 
-from taskswarm import config, handlers, orchestrator, plan, prompts, readme
-from taskswarm import run as runmod
-from taskswarm.config import MESSAGE_CHARS
-from taskswarm.derivations import DERIVATION, SENTENCE_CHARS, _values, listed_derived
-from taskswarm.schema import schema_problems
-from taskswarm.store import Store
-from taskswarm.store_tools import CUT
+from swarm import config, handlers, orchestrator, plan, prompts, readme
+from swarm import run as runmod
+from swarm.config import MESSAGE_CHARS
+from swarm.derivations import DERIVATION, SENTENCE_CHARS, _values, listed_derived
+from swarm.schema import schema_problems
+from swarm.store import Store
+from swarm.store_tools import CUT
 
 TOTALS = {
     "totals": {
@@ -265,7 +265,7 @@ def test_a_store_from_before_derived_inputs_reads_and_its_run_reopens(make_run):
     run.db.conn.close()
     again = runmod.open_run(config.RunConfig(**run.cfg.to_dict()), FakeLLM({}))
     assert again.store.counts["totals"] == 1
-    assert "A derived record stored before task-swarm asked for these" in readme.render(again)
+    assert "A derived record stored before swarm asked for these" in readme.render(again)
     assert "It names no inputs: it was stored before" in listed_derived(again.store.derived_of("w"))
 
     def update(**values):

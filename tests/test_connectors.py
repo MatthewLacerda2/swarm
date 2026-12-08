@@ -6,7 +6,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from taskswarm import library
+from swarm import library
 
 CONNECTORS = Path(__file__).resolve().parents[1] / "connectors"
 DESCRIPTIONS = sorted((CONNECTORS / "tables").glob("*/*.md"))

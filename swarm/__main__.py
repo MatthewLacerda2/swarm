@@ -1,4 +1,4 @@
-"""task-swarm run | resume | status | plan | transcript | list | library"""
+"""swarm run | resume | status | plan | transcript | list | library"""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _apply(cfg: config.RunConfig, overrides: list[str] | None) -> None:
     for kv in overrides or []:
         key, _, value = kv.partition("=")
         if not hasattr(cfg, key) or key == "run_id":
-            raise SystemExit(f"unknown setting {key!r}; see RunConfig in taskswarm/config.py")
+            raise SystemExit(f"unknown setting {key!r}; see RunConfig in swarm/config.py")
         current = getattr(cfg, key)
         setattr(
             cfg,
@@ -51,7 +51,7 @@ def _execute(run: Run) -> int:
     except KeyboardInterrupt:
         run.db.set_meta("status", "interrupted")
         readme.write(run)
-        print(f"\ninterrupted; continue with: task-swarm resume {run.cfg.run_id}")
+        print(f"\ninterrupted; continue with: swarm resume {run.cfg.run_id}")
         return 130
     print()
     print(status.render(run.cfg.run_id))
@@ -74,9 +74,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     run_id = args.id or time.strftime("%Y%m%d-%H%M%S")
     cfg = config.RunConfig(run_id=run_id)
     if (cfg.run_dir / "run.db").exists():
-        raise SystemExit(
-            f"run {run_id} already exists; continue it with `task-swarm resume {run_id}`"
-        )
+        raise SystemExit(f"run {run_id} already exists; continue it with `swarm resume {run_id}`")
     for role, name in (
         ("plan_model", args.planner),
         ("lead_model", args.lead),
@@ -195,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(errors="backslashreplace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    ap = argparse.ArgumentParser(prog="task-swarm")
+    ap = argparse.ArgumentParser(prog="swarm")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("run", help="give the team a task and run it to the end")
@@ -229,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         "--plan",
         metavar="FILE",
         help="start from your own plan (JSON: goal, done_when, collections, "
-        "tasks) instead of having one drafted; see `task-swarm plan`",
+        "tasks) instead of having one drafted; see `swarm plan`",
     )
     p.add_argument(
         "--set",

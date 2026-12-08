@@ -1,4 +1,4 @@
-"""IBGE's aggregates, per municipality, into Parquet tables in the task-swarm library.
+"""IBGE's aggregates, per municipality, into Parquet tables in the swarm library.
 
     uv run --with pyarrow python -I ibge.py
 
