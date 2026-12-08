@@ -23,7 +23,7 @@ from .tools import TOOLS
 
 RESUMED = "[The run was interrupted and has resumed. Carry on from where you were.]"
 # Closes an agent's turn before its conversation is compacted as it starts to wait.
-WAITING = "[You ended your turn. Your conversation is compacted while it is still cached.]"
+WAITING = "[You ended your turn, to be woken when there is news.]"
 # Tokens a request has beyond the text of its messages: the framing of each block, and
 # for a compaction the summarizing instructions the API adds. A margin, not a measure.
 FRAMING = 2000
@@ -112,12 +112,12 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         for b in messages[-1]["content"]:
             if b.get("type") == "tool_use":
                 content.append(_tool_result(b["id"], "Not run: the run was interrupted.", True))
-    if agent not in run.started:  # the first assignment of this process
-        run.started.add(agent)
-        if messages:  # a resumed run, which may have changed when it is compacted
-            parts.append(prompts.memory(run, agent))
-    if messages and _is_compaction(messages[-1]):  # compacted when it last stopped working
+    left_compacted = messages and _is_compaction(messages[-1])  # as it last stopped working
+    if left_compacted:  # its note tells when it is compacted, as it is now
         parts.insert(0, prompts.compacted_note(run, agent, role))
+    elif messages and agent not in run.started:  # a resume, which may have changed that
+        parts.append(prompts.memory(run, agent, role))
+    run.started.add(agent)
     content += [_text_block(p) for p in parts]
     est += sum(llm.estimate_tokens(p) for p in parts)
 
@@ -483,4 +483,4 @@ def _compacts_on_leaving(run: Run, agent: str, est: int) -> bool:
     reply = run.max_tokens(agent)
     prompt = est + reply + FRAMING
     cold = llm.worst_case_cost(config.prices(run.call_settings(agent)[0]), prompt, reply, prompt)
-    return cold > run.budget.agent_left(agent)
+    return cold > min(run.budget.agent_left(agent), run.budget.hard_stop_left)

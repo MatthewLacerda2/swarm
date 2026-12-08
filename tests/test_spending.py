@@ -572,10 +572,9 @@ def test_haikus_price_step_multiplies_what_is_read_from_the_cache_too():
     assert cached(0) == pytest.approx((6_000 * 0.2 + 90_000 * 0.01 + 12_000 * 0.5) / 1e6 * 1.2)
 
 
-async def test_a_lead_past_half_its_cap_is_compacted_before_it_waits(make_run, monkeypatch):
-    """A Sonnet lead with US$ 0.25 of its 0.60 left ends its turn at 150,000 tokens. Woken
-    an hour later, it would read them all at the cache-write price, which its money does not
-    cover: so it is compacted as it starts to wait, read from the cache, and goes on."""
+async def short_lead(make_run, monkeypatch):
+    """A Sonnet lead with US$ 0.25 of its 0.60 left that ended its turn at 150,000 tokens:
+    (run, fake, its clock)."""
     run, fake = make_run(
         {"lead": lambda messages: "Waiting."},
         lead_model="claude-sonnet-5-5",
@@ -589,6 +588,14 @@ async def test_a_lead_past_half_its_cap_is_compacted_before_it_waits(make_run, m
     fake.prompt["lead"] = 150_000
     first = prompts.identity(run, "lead", "lead")
     assert (await agentmod.run_agent(run, "lead", first)).kind == "idle"
+    return run, fake, boot
+
+
+async def test_a_lead_past_half_its_cap_is_compacted_before_it_waits(make_run, monkeypatch):
+    """Woken an hour later, the lead would read its 150,000 tokens at the cache-write price,
+    which its money does not cover: so it is compacted as it starts to wait, read from the
+    cache, and goes on."""
+    run, fake, boot = await short_lead(make_run, monkeypatch)
     cold = llm.worst_case_cost(SONNET, 150_000 + agentmod.FRAMING, 12_000, 150_000)
     assert cold > run.budget.agent_left("lead")  # what waking at 150,000 would have cost
     assert [e["before"] for e in events(run, "compacted")] == [150_200]
@@ -598,6 +605,15 @@ async def test_a_lead_past_half_its_cap_is_compacted_before_it_waits(make_run, m
     assert (await agentmod.run_agent(run, "lead", "Task a is done.")).kind == "idle"
     assert "was compacted" in fake.seen["lead"][-1] and events(run, "stopped") == []
     assert run.budget.agent_spent["lead"] <= run.cfg.lead_budget
+
+
+async def test_a_resumed_agent_compacted_as_it_left_is_told_its_memory_once(make_run, monkeypatch):
+    run, fake, _ = await short_lead(make_run, monkeypatch)
+    fake.prompt["lead"] = 5000
+    again = runmod.open_run(run.cfg, fake)
+    await agentmod.run_agent(again, "lead")
+    assert fake.seen["lead"][-1].count("Your conversation is compacted at about") == 1
+    again.db.conn.close()
 
 
 async def test_a_sub_team_whose_task_budget_is_nearly_spent_goes_on_past_where_it_compacted(
@@ -629,7 +645,7 @@ async def test_a_sub_team_whose_task_budget_is_nearly_spent_goes_on_past_where_i
     assert await orchestrator.execute(run) == "done"
     at_85k = llm.worst_case_cost(SONNET, 85_000 + agentmod.FRAMING, 12_000, 0, 83_000)
     assert at_85k > 0.12
-    assert "hand in with more than 85,000 (Limits" in fake.seen["a"][0]
+    assert "call `report` with more than 85,000 (Limits" in fake.seen["a"][0]
     assert [e["reason"] for e in events(run, "not_compacted")] == ["compact_task_budget"]
     assert [e for e in events(run, "stopped") if "reason" in e] == []
     assert events(run, "compacted") == []
@@ -719,3 +735,26 @@ async def test_a_reviewer_that_does_not_pass_is_compacted_before_the_work_comes_
     assert await orchestrator.execute(run) == "done"
     assert verdicts == ["fail", "pass"]
     assert [e["before"] for e in events(run, "compacted")] == [120_206]
+
+
+async def test_a_lead_is_compacted_as_it_waits_when_the_run_is_near_its_hard_stop(make_run):
+    """With US$ 6 of its own, but 0.50 left before the run stops, a lead at 150,000 tokens
+    could not be woken cold (US$ 0.93 at worst): it is compacted as it starts to wait."""
+    run, fake = make_run(
+        {"lead": lambda messages: "Waiting."},
+        lead_model="claude-sonnet-5-5",
+        run_budget=20,
+        lead_budget=6,
+    )
+    run.db.add_agent("lead", "lead")
+
+    def lead(messages):
+        run.budget.spent = run.budget.hard_stop - 0.50
+        return "Waiting."
+
+    fake.scripts["lead"] = lead
+    fake.prompt["lead"] = 150_000
+    first = prompts.identity(run, "lead", "lead")
+    assert (await agentmod.run_agent(run, "lead", first)).kind == "idle"
+    assert [e["before"] for e in events(run, "compacted")] == [150_200]
+    assert not run.budget.hard_stopped

@@ -224,7 +224,7 @@ def test_a_run_from_before_keeps_its_compaction_for_every_model(make_run):
     run, _ = make_run({}, lead_model=SONNET, compaction_trigger_flat=85_000)
     assert run.memory_limits("lead") == (85_000, 888_000)
     told = "Your conversation is compacted at about 85,000 tokens (Limits says what that means)."
-    assert prompts.memory(run, "lead") == told
+    assert prompts.memory(run, "lead", "lead") == told
 
 
 async def test_each_role_runs_on_its_model(make_run):

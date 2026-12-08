@@ -186,7 +186,8 @@ Under it, reused from an earlier project of the same name, whose repository is g
   85,000, also when it stops working and reading it all again after a long wait could
   cost more than its money left (always for an agent on a task's budget, which the rest
   of the task spends meanwhile). The planner, whose cache is never counted on, keeps
-  85,000.
+  85,000. After a resume, an agent's first call reads its whole conversation at full
+  price, so an agent short of money can be stopped there.
 - **Resumable:** all state is in SQLite and plain files, written before each next
   step. A run killed by a crash or a power cut continues with `swarm resume`.
 

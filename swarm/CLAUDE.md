@@ -29,13 +29,21 @@ the project is developed is in the `CLAUDE.md` at the root.
   at `refuse_above`. Any other is compacted at `compaction_trigger_flat` (200,000) and
   refused only where a request would no longer fit its context window: a compaction is
   cheap and carrying a long conversation is not, as every call reads all of it again.
-  Past `compaction_trigger` it is also compacted when the agent stops working (ends its
-  turn or hands in) while its cache makes that cheap (`agent._compacts_on_leaving`):
-  always under a task's budget, which the rest of the task spends while it waits, and
-  otherwise when what is left of its own would not pay for the first call after a long
-  wait, which reads it all at the cache-write price. So no agent is stopped for a
-  conversation it was let grow where it would have gone on at 85,000. One that can't
-  be made then is left out (`not_compacted`) and stops nothing.
+  Past `compaction_trigger` it is also compacted when the agent stops working while
+  its cache makes that cheap (`agent._compacts_on_leaving`): as it ends its turn, and
+  after a hand-in that can come back to it (a report, a `fail` verdict), once its job
+  has recorded the hand-in (`agent.compact_on_leaving`). Always under a task's budget,
+  which the rest of the task spends while it waits; otherwise when what is left of its
+  own, or of the run's before the hard stop, would not pay for the first call after a
+  long wait, which reads it all at the cache-write price. One that can't be made then
+  is left out (`not_compacted`) and stops nothing, the run included. What this does not
+  cover: the first call of each agent after a resume, reserved at the cache-write price
+  for its whole conversation (`last_call` is in memory only), and a lead woken after
+  more than 48 minutes by a final review that did not pass (its `finish` is not
+  followed by a compaction, which would hold up the review). Past 85,000 tokens that
+  call reserves more than it did when every model was compacted there (on Sonnet about
+  US$ 1.07 at 190,000, 0.63 at 99,000), and an agent with money between the two is
+  stopped (`agent_budget`, `task_budget`) where it would have gone on.
 - **State is written before the next step**, so a killed run resumes. Anything new
   that a run needs to continue goes in the database or the run folder, not in memory.
 - **The orchestrator never trusts a path an agent gave it.** Files in agent folders
