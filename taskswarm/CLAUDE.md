@@ -15,6 +15,11 @@ the project is developed is in the `CLAUDE.md` at the root.
 - **Agents are told every limit that affects them**, in plain words.
 - **An agent's conversation is append-only.** The only thing that shortens it is a
   compaction.
+- **The user's task is a file every agent can read** (`config.TASK_FILE`, read-only at
+  `/task/task.md`), named in the system prompt and in `prompts.compacted_note`, so it
+  survives any compaction and is never sent again. A lead compacted six times rebuilt
+  the brief from its notes and answered other questions than the user's (seen in a
+  real run).
 - **State is written before the next step**, so a killed run resumes. Anything new
   that a run needs to continue goes in the database or the run folder, not in memory.
 - **The orchestrator never trusts a path an agent gave it.** Files in agent folders

@@ -10,8 +10,9 @@ sandbox died, kills the whole systemd scope. A sandbox found dead before a comma
 a broken pipe is only reported (`sandbox_died`); `close` is what cleans it up.
 
 `agent_spec` is what an agent's sandbox is given: everyone's folders, the store, the
-channels, the deliverable and saved outputs read-only, its own folder read-write, the
-user's `--data` folder read-only, and two things from the host read-only: the agents'
+channels, the deliverable, saved outputs and the user's task (`config.TASK_FILE`, at
+/task/task.md) read-only, its own folder read-write, the user's `--data` folder
+read-only, and two things from the host read-only: the agents'
 commands (`config.AGENT_BIN`) at /task/bin and, when it exists, uv from the user's home
 (`config.UV_BINARY`) at /task/tools/uv. Its environment is `agent_env`'s, fixed; its
 limits and `block_lan` come from `RunConfig`.
@@ -216,8 +217,8 @@ def agent_env(agent_id: str) -> dict[str, str]:
 def agent_spec(
     cfg: config.RunConfig, agent_id: str, search_port: int = config.SEARXNG_PORT
 ) -> SandboxSpec:
-    """Everyone's folders, the store, the channels, the deliverable and saved outputs read-only; its own
-    folder read-write."""
+    """Everyone's folders, the store, the channels, the deliverable, saved outputs and the user's task
+    read-only; its own folder read-write."""
     run_dir = cfg.run_dir
     binds = [
         Bind(run_dir / "work", f"{ROOT}/work"),
@@ -225,6 +226,7 @@ def agent_spec(
         Bind(run_dir / "channels", f"{ROOT}/channels"),
         Bind(run_dir / "deliverable", f"{ROOT}/deliverable"),
         Bind(run_dir / "outputs", f"{ROOT}/outputs"),
+        Bind(run_dir / config.TASK_FILE, f"{ROOT}/{config.TASK_FILE}"),
         Bind(config.AGENT_BIN, f"{ROOT}/bin"),
         Bind(run_dir / "work" / agent_id, f"{ROOT}/work/{agent_id}", writable=True),
     ]

@@ -130,6 +130,10 @@ def test_the_data_folders_readme_is_in_every_agents_prompt(tmp_path):
     cfg = config.RunConfig(run_id="x", data_dir=str(tmp_path))
     bare = prompts.system_prompt(cfg)
     assert "It has no README.md at its top" in bare and "<data-readme>" not in bare
+    assert (
+        "Before you search for, download or build something, check whether it is already there."
+        in bare
+    )
     (tmp_path / "README.md").write_text("# Library\n\n| `data/hiring/` | {monthly} hiring |\n")
     told = prompts.system_prompt(cfg)
     assert (

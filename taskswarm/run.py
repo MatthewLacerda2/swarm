@@ -82,11 +82,20 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
             db.conn.close()
             delete_run(cfg)
             raise SystemExit("This run can't start:\n" + "\n".join(f"- {p}" for p in problems))
-        db.set_meta("config", cfg.to_dict())
-        db.set_meta("task", task)
-        db.set_meta("status", "new")
+        with db.transaction():  # all or nothing: a run killed here has no config, so is new
+            db.set_meta("config", cfg.to_dict())
+            db.set_meta("task", task)
+            db.set_meta("status", "new")
     else:
         cfg = config.RunConfig.from_dict(stored)
+    stored_task = db.get_meta("task")
+    if stored_task is None:  # created before the three were written together, and killed between
+        db.conn.close()
+        raise SystemExit(
+            f"run {cfg.run_id} was stopped while it was being created, before its task was saved, "
+            f"so nothing of it ran. Delete {cfg.run_dir} and start it again with `task-swarm run`."
+        )
+    write_task(cfg.run_dir, stored_task)
     run = Run(
         cfg=cfg,
         db=db,
@@ -98,6 +107,18 @@ def open_run(cfg: config.RunConfig, client: llm.LLM, task: str | None = None) ->
     )
     channels.sync(run)
     return run
+
+
+def write_task(run_dir: Path, task: str) -> None:
+    """The user's task as a file, which every agent's sandbox has read-only, so that an agent
+    can read it again after any number of compactions. Written each time the run opens, from
+    the database, so a run saved before the file existed has it once it resumes."""
+    path, text = run_dir / config.TASK_FILE, task + "\n"
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        return
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
 def work_dir(run: Run, agent: str) -> Path:

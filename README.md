@@ -296,6 +296,7 @@ Not in this repository. Each run has a folder under `~/.local/share/task-swarm/r
 
 ```
 <run>/README.md        what the run was and where everything is, written by the tool
+<run>/task.md          the task as you gave it; every agent can read it again at /task/task.md
 <run>/deliverable/     the file the lead handed in
 <run>/store/           <collection>.jsonl, schema.json, signals.jsonl, changes.jsonl
 <run>/channels/        <channel>.jsonl: what agents told each other
