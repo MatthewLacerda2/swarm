@@ -2,18 +2,21 @@
 
 Cost: `usage_from_dict` prices a response from its usage, compaction iterations
 included, at the prices in `config.MODELS`. Before a call, `Budget.reserve` holds its
-worst case (`worst_case_cost`): the estimated prompt all written to the 1-hour cache,
-the full output, +20%, at the long-prompt price whenever the prompt could be over that
-line (its ceiling, agent.py: the estimate, with a token for every byte it guessed at and
-a margin for what the API adds).
+worst case (`worst_case_cost`): the estimated prompt written to the 1-hour cache, but
+for the part the agent's last call sent that is certainly still cached, read at the
+cache-read price (agent.py's `_cached`); the full output; +20%; at the long-prompt price
+whenever the prompt could be over that line (its ceiling, agent.py: the estimate, with a
+token for every byte it guessed at and a margin for what the API adds).
 The worst case must fit what is left of the agent's own budget and of its task's: a call
 that would not is made with a shorter reply that fits (`fitting_reply`, agent.py's
 `_reply_limit`), or refused when that reply would be too short to do anything.
 `Budget.settle` then books what the call really cost; a call that ended without its
 response books what is known of it (`Unfinished`), and one the API never accepted books
 nothing. So a call costs more than was reserved for it only when its prompt is well over
-its estimate and mostly written to the cache, never because the estimate fell under a
-price line.
+its estimate and mostly written to the cache, or when the cache missed what it was sure
+to hold (an entry the API dropped early, or one that expired while the SDK retried the
+request for longer than the margin left), never because the estimate fell under a price
+line. Either is settled at its real cost, which the agent's next reservation sees.
 
 Context: the agent's loop (agent.py) estimates the next prompt after every call (last
 prompt + output + new tool results). At `compaction_trigger` it sends an on-demand
@@ -124,32 +127,40 @@ def usage_from_dict(u: dict, prices: config.Prices) -> CallUsage:
 
 
 def worst_case_cost(
-    prices: config.Prices, prompt_tokens: int, max_tokens: int, ceiling: int
+    prices: config.Prices, prompt_tokens: int, max_tokens: int, ceiling: int, cached: int = 0
 ) -> float:
-    """Upper bound for one call: the estimated prompt all written to the 1-hour cache,
-    the full output, +20%.
+    """Upper bound for one call: the estimated prompt written to the 1-hour cache, except
+    the `cached` tokens of it certainly read from the cache (agent.py's `_cached`), the
+    full output, +20%.
 
     The long-prompt price applies when the prompt could be over `prices.long_prompt`:
     as estimated, or at its `ceiling`, the most it can really be. Above the line the
-    whole call costs `long_multiplier` times more, so an estimate that falls just under
-    it must not decide the price.
+    whole call, what is read from the cache included, costs `long_multiplier` times
+    more, so an estimate that falls just under it must not decide the price.
     """
     long = max(prompt_tokens, ceiling) > prices.long_prompt
     mult = prices.long_multiplier if long else 1
-    return mult * (prompt_tokens * prices.cache_write_1h + max_tokens * prices.output) / 1e6 * 1.2
+    cached = min(cached, prompt_tokens)
+    prompt = (prompt_tokens - cached) * prices.cache_write_1h + cached * prices.cache_read
+    return mult * (prompt + max_tokens * prices.output) / 1e6 * 1.2
 
 
 def fitting_reply(
-    prices: config.Prices, prompt_tokens: int, max_tokens: int, ceiling: int, room: float
+    prices: config.Prices,
+    prompt_tokens: int,
+    max_tokens: int,
+    ceiling: int,
+    room: float,
+    cached: int = 0,
 ) -> int:
     """The longest reply, up to `max_tokens`, whose call costs at most `room` at worst
     (`worst_case_cost`); 0 when not even the prompt fits."""
-    base = worst_case_cost(prices, prompt_tokens, 0, ceiling)
-    per_token = worst_case_cost(prices, prompt_tokens, 1, ceiling) - base
+    base = worst_case_cost(prices, prompt_tokens, 0, ceiling, cached)
+    per_token = worst_case_cost(prices, prompt_tokens, 1, ceiling, cached) - base
     if room < base:
         return 0
     n = min(max_tokens, math.floor((room - base) / per_token))
-    while n > 0 and worst_case_cost(prices, prompt_tokens, n, ceiling) > room:
+    while n > 0 and worst_case_cost(prices, prompt_tokens, n, ceiling, cached) > room:
         n -= 1  # the division's rounding, never more than a token or two
     return n
 

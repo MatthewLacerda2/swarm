@@ -156,17 +156,22 @@ Under it, reused from an earlier project of the same name, whose repository is g
   `tests/test_sandbox_escape.py` tries every way out it knows (writing outside the
   folder, reading the user's home, reaching the LAN or other host ports, gaining
   privileges, outliving a timeout); all must fail.
-- **Budget:** every model call first reserves the worst case for its estimated prompt,
-  at the long-prompt price whenever the prompt could be over that line, and a call that
-  fails after the API accepted it is counted at what is known of its cost. So parallel
-  agents pass the hard stop only by a call whose prompt is well over its estimate and
-  mostly written to the cache. At the run budget no new task starts and the lead is
+- **Budget:** every model call first reserves the worst case for its estimated prompt:
+  written to the cache, except what the agent's own last call sent while that call's
+  cache entry is surely alive (48 minutes of its hour; never on the planner's five-minute
+  cache), read from the cache; at the long-prompt price whenever the prompt could be
+  over that line. A call that fails after the API accepted it is counted at what is
+  known of its cost. So parallel agents pass the hard stop only by a call whose prompt
+  is well over its estimate and mostly written to the cache, or whose cache was missed
+  (dropped early by the API, or expired while a long run of retries waited). At
+  the run budget no new task starts and the lead is
   asked to deliver; at the hard stop (1.2 x) the run pauses and can be resumed with
   more. Each agent has its own cap, and so does each top-level task with everything
   under it. A call whose worst case does not fit what is left of them is made with a
   shorter reply that fits, or, when that reply would be under a quarter of the agent's
-  limit, not made and the agent stops. So an agent never passes its cap; a sub-team
-  working at once can pass its task's by the calls it has in flight.
+  limit, not made and the agent stops. So an agent passes its cap only by one call whose
+  cache was missed; a sub-team working at once can pass its task's by the calls it has
+  in flight.
 - **Limits are announced.** The lead and the workers at work are told when 80% of the
   run budget is used, then at every 5%, then at every 1% from 95%, and asked to put
   what is left where it is worth most. An agent gets the same notices about its own

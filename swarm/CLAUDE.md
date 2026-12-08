@@ -79,9 +79,20 @@ the project is developed is in the `CLAUDE.md` at the root.
 - **An agent's call fits what is left of its budget and its task's, at worst**
   (`Budget.reserve`, `agent._reply_limit`). One that does not fit at full length is
   made with a shorter reply that does, down to `RunConfig.shortest_reply` of the
-  agent's reply limit, and refused below that, so no agent ends past the figure it was
-  told. A compaction is never shortened. Agents are told both. Without it, nine
-  workers each went past their cap by part of their last call (seen in a real run).
+  agent's reply limit, and refused below that. A compaction is never shortened. Agents
+  are told both. Without it, nine workers each went past their cap by part of their
+  last call (seen in a real run). The worst case is for what is known: the part of a
+  prompt the agent's own last call sent is reserved at the cache-read price while that
+  call's cache entry is surely alive (`agent._cached`: 80% of the hour an entry lives
+  from the call's start, never the planner's five-minute entry, fewer than 20 blocks
+  added, the same process), and everything else at
+  the cache-write price, as is a first call, the call after a failure, a compaction or
+  a resume. So an agent ends past the figure it was told only by one call whose cache
+  was missed (an entry the API dropped early, or one that expired while the SDK's
+  retries of the request waited past the margin), and its next reservation sees what
+  that cost. Reserving every prompt
+  as written anew held 20 to 30 times a long call's cost, and stopped agents that could
+  pay for their work.
 - **Searches are a shared limit, counted outside the sandbox.** The sandbox's search
   port leads to the run's gate (`searches.py`), not to SearXNG, so every search counts
   however it is made and none goes around the count. A run has `max_searches` (100) for
