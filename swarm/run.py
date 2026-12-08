@@ -13,6 +13,11 @@ from .store import Store
 
 FOLDERS = ("work", "store", "channels", "deliverable", "outputs", "sys")
 
+# A model whose price does not step up is compacted no later than where a compaction costs, at
+# worst, this share of its agent's whole budget: one that has spent up to the rest can still
+# afford it, and a compaction that does not fit what is left stops the agent (agent._compact).
+COMPACTION_SHARE = 0.5
+
 
 @dataclass
 class Run:
@@ -63,6 +68,28 @@ class Run:
         """The longest reply one of an agent's calls may give, thinking included. The planner's
         whole plan is one reply, so it has a limit of its own."""
         return self.cfg.plan_max_tokens if agent == "planner" else self.cfg.max_tokens
+
+    def memory_limits(self, agent: str) -> tuple[int, int]:
+        """(compact at, refuse above): the estimated size of an agent's conversation at which it
+        is compacted, and above which nothing more is sent, a compaction included.
+
+        A model whose price steps up for a long prompt (`Prices.long_multiplier`) keeps both
+        under the step (`compaction_trigger`, `refuse_above`). Any other is compacted at
+        `compaction_trigger_flat`, or earlier where a compaction there would cost more than
+        `COMPACTION_SHARE` of the agent's budget at worst, but never before
+        `compaction_trigger`. It is refused only where a request would no longer fit its
+        context window: room is kept for a full reply and a tenth of the window for what the
+        estimate missed and what a compaction request adds."""
+        cfg = self.cfg
+        prices = config.prices(self.call_settings(agent)[0])
+        if prices.long_multiplier > 1:
+            return cfg.compaction_trigger, cfg.refuse_above
+        reply = self.max_tokens(agent)
+        room = self.budget.agent_limit(agent) * COMPACTION_SHARE
+        affordable = llm.affordable_prompt(prices, reply, room) // 1_000 * 1_000
+        compact_at = min(cfg.compaction_trigger_flat, max(cfg.compaction_trigger, affordable))
+        window = prices.context_window
+        return compact_at, window - reply - window // 10
 
     def task_model(self, agent: str) -> str:
         """The model of a task's worker or reviewer, by the agent's name or the task's id."""

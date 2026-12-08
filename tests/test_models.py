@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -147,6 +148,68 @@ def test_the_data_folders_readme_is_in_every_agents_prompt(tmp_path):
     )
     assert "x" * (config.DATA_README_CHARS + 1) not in cut
     assert "The user's files" not in prompts.system_prompt(config.RunConfig(run_id="x"))
+
+
+async def test_each_agent_is_compacted_at_its_models_size(make_run):
+    """Haiku's price steps up above 100,000 tokens, so a Haiku agent is compacted at 85,000;
+    a Sonnet agent of the same run goes on at 150,000 and is compacted at 200,000. Each is
+    told its own figure, and the system prompt, the same for both, gives none."""
+    then = lead_script(None)
+    calls = {"lead": 0}
+
+    def lead(messages):
+        calls["lead"] += 1
+        fake.prompt["lead"] = {1: 150_000, 2: 205_000}.get(calls["lead"], 3000)
+        if calls["lead"] == 1:
+            return [call("plan", **(GOAL | {"tasks": [task("a")]}))]
+        return then(messages)
+
+    def worker_a(messages):
+        if any(b.get("type") == "compaction" for m in messages for b in m["content"]):
+            fake.prompt["a"] = 3000
+            return [call("report", summary="Done after the compaction.")]
+        fake.prompt["a"] = 90_000
+        return [call("bash", command="echo big")]
+
+    run, fake = make_run(
+        {"lead": lead, "a": worker_a},
+        lead_model=SONNET,
+        worker_model=HAIKU,
+        run_budget=20,
+        lead_budget=6,
+    )
+    assert run.memory_limits("lead") == (200_000, 1_000_000 - 12_000 - 100_000)
+    assert run.memory_limits("a") == (85_000, 99_000)
+    assert await orchestrator.execute(run) == "done"
+    compacted = [
+        (r["agent"], json.loads(r["detail"])["before"])
+        for r in run.db.all("SELECT agent, detail FROM events WHERE kind = 'compacted'")
+    ]
+    assert sorted(a for a, _ in compacted) == ["a", "lead"]
+    assert all(before >= 200_000 for a, before in compacted if a == "lead")
+    assert all(85_000 <= before < 100_000 for a, before in compacted if a == "a")
+    assert "compacted at about 200,000 tokens" in fake.seen["lead"][0]
+    assert "compacted at about 85,000 tokens" in fake.seen["a"][0]
+    told = prompts.system_prompt(run.cfg)
+    assert "200,000" not in told and "85,000" not in told
+
+
+def test_a_compaction_never_comes_later_than_half_the_agents_budget_covers(make_run):
+    """At worst a call re-writes its whole prompt to the cache: on Opus a compaction at 200,000
+    tokens is reserved at about US$ 2.2. Where that is more than half an agent's budget, the
+    agent is compacted where it is not, and never before the 85,000 every model had."""
+    run, _ = make_run({}, lead_model=OPUS, worker_model=OPUS, lead_budget=6, agent_budget=2)
+    assert run.memory_limits("lead")[0] == 200_000
+    run.cfg.lead_budget = 3.0  # US$ 1.50 covers a compaction at worst up to 126,000 tokens
+    assert run.memory_limits("lead")[0] == 126_000
+    assert run.memory_limits("a")[0] == 85_000  # US$ 1.00 covers one at 74,000
+    assert "compacted at about 126,000 tokens" in prompts.identity(run, "lead", "lead")
+
+
+def test_a_run_from_before_keeps_its_compaction_for_every_model():
+    old = config.RunConfig.from_dict({"run_id": "old", "compaction_trigger": 85_000})
+    assert old.compaction_trigger_flat == 85_000
+    assert config.RunConfig(run_id="new").compaction_trigger_flat == 200_000
 
 
 async def test_each_role_runs_on_its_model(make_run):

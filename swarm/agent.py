@@ -113,7 +113,8 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
     content += [_text_block(p) for p in parts]
     est += sum(llm.estimate_tokens(p) for p in parts)
 
-    if est >= cfg.compaction_trigger and messages:
+    compact_at, refuse_above = run.memory_limits(agent)
+    if est >= compact_at and messages:
         if content[0].get("type") == "tool_result":  # close the open tool calls before summarizing
             closing: dict = {
                 "role": "user",
@@ -125,7 +126,7 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
         messages, est, why = await _compact(run, agent, messages, est)
         if messages is None:
             return Outcome("failed", reason=why)
-        content.insert(0, _text_block(prompts.compacted_note(agent, role)))
+        content.insert(0, _text_block(prompts.compacted_note(run, agent, role)))
     user = {"role": "user", "content": content}
     messages.append(user)
     db.add_message(agent, "user", content)
@@ -136,17 +137,17 @@ async def _loop(run: Run, agent: str, text: str, closed: bool, box: _Box) -> Out
     )  # for this assignment; a hard stop
     seq = db.value("SELECT COUNT(*) FROM commands WHERE agent = ?", (agent,))
     while True:
-        if est >= cfg.compaction_trigger:
+        if est >= compact_at:
             messages, est, why = await _compact(run, agent, messages, est)
             if messages is None:
                 return Outcome("failed", reason=why)
             compacted: dict = {
                 "role": "user",
-                "content": [_text_block(prompts.compacted_note(agent, role))],
+                "content": [_text_block(prompts.compacted_note(run, agent, role))],
             }
             messages.append(compacted)
             db.add_message(agent, "user", compacted["content"])
-        if est > cfg.refuse_above:
+        if est > refuse_above:
             db.event(agent, "stopped", {"reason": "context", "estimate": est})
             return Outcome("failed", reason="context")
         if calls >= limit:
@@ -405,7 +406,7 @@ async def _compact(
     run: Run, agent: str, messages: list[dict], est: int
 ) -> tuple[list[dict] | None, int, str]:
     """On-demand compaction: (new history, estimate, ""), or (None, est, why) if the agent must stop."""
-    if est > run.cfg.refuse_above:
+    if est > run.memory_limits(agent)[1]:
         run.db.event(agent, "stopped", {"reason": "context", "estimate": est})
         return None, est, "context"
     raised = 0  # attempts the API failed, rather than answered without a summary

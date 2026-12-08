@@ -11,7 +11,9 @@ from .run import Run
 def planner_first(run: Run) -> str:
     """The planner's assignment, with the limits that are its own (the system prompt's are the team's)."""
     task = run.db.get_meta("task")
-    return f"{identity('planner', 'planner')}\n\n# The task\n\n{task}\n\n{_planner_limits(run)}"
+    return (
+        f"{identity(run, 'planner', 'planner')}\n\n# The task\n\n{task}\n\n{_planner_limits(run)}"
+    )
 
 
 def planner_resumed(run: Run) -> str:

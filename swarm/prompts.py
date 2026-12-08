@@ -91,19 +91,25 @@ def system_prompt(cfg: config.RunConfig) -> str:
     return template.format(**values)
 
 
-def identity(agent: str, role: str) -> str:
+def identity(run: Run, agent: str, role: str) -> str:
+    """Who an agent is, and the size at which its memory is compacted, which depends on its
+    model: said where the agent starts and again after each compaction."""
     what = {
         "planner": "the planner",
         "lead": "the lead of this team",
         "worker": "a worker",
         "reviewer": "a reviewer",
     }[role]
-    return f"You are `{agent}`, {what}."
-
-
-def compacted_note(agent: str, role: str) -> str:
+    compact_at = run.memory_limits(agent)[0]
     return (
-        f"[Your conversation was compacted into the summary above to save memory. {identity(agent, role)} "
+        f"You are `{agent}`, {what}. Your conversation is compacted at about {compact_at:,} tokens "
+        "(Limits says what that means)."
+    )
+
+
+def compacted_note(run: Run, agent: str, role: str) -> str:
+    return (
+        f"[Your conversation was compacted into the summary above to save memory. {identity(run, agent, role)} "
         "Anything not in the summary is gone, except what you saved in files and in the store. The user's task, "
         f"word for word, is still in /task/{config.TASK_FILE}. Continue.]"
     )
