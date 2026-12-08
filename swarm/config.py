@@ -185,8 +185,9 @@ class RunConfig:
     # is compacted at `compaction_trigger` and refused above `refuse_above`. Any other is
     # compacted at `compaction_trigger_flat`: a compaction costs little and carrying a long
     # conversation costs every call (on Sonnet a call re-reads 200k tokens for about US$ 0.02
-    # from the cache); and also, past `compaction_trigger`, when it stops working and its
-    # cache would expire before what it costs could be paid (agent._compacts_on_leaving).
+    # from the cache); and also, past `compaction_trigger`, as it goes idle (leaving.owed):
+    # every agent but the lead always, the lead when its money left, or the run's before
+    # the hard stop, would not pay for the first call after a long wait.
     # Its refusal point follows from its context window.
     compaction_trigger: int = 85_000
     refuse_above: int = 99_000

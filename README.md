@@ -183,7 +183,7 @@ Under it, reused from an earlier project of the same name, whose repository is g
 - **Cost:** every agent shares one cached prompt, whatever its role. A Haiku agent's
   conversation is compacted at 85,000 tokens, before Haiku's price steps up at 100,000;
   one on another model at 200,000 (`--set compaction_trigger_flat=...`), and, past
-  85,000, also as it goes idle, while that is cheap and without holding up the run:
+  85,000, also as it goes idle, while that is cheap, holding up only its own next turn:
   always, except the lead, whose memory is kept while its money left would pay for
   reading it all again after a long wait. The planner, whose cache is never counted on,
   keeps 85,000. After a resume, an agent's first call reads its whole conversation at

@@ -35,13 +35,17 @@ the project is developed is in the `CLAUDE.md` at the root.
   budget, or of the run's before the hard stop, would not pay for the first call after a
   long wait, which reads it all at the cache-write price. Reviewers are told nothing
   about money, so their rule counts none. No step of a run waits for that compaction
-  and none is ordered after it: it runs once the turn has returned, holds the agent's
-  lock, stores nothing until the summary is back, and is dropped if the agent's next
+  but the agent's own next turn, and none is ordered after it: it runs once the turn
+  has returned, holds the agent's lock (a turn that comes for the agent meanwhile waits
+  for it), stores nothing until the summary is back, and is dropped if the agent's next
   turn gets there first; a run killed during it resumes as if it had not started. Its
   reservation is optional (`Budget.reserve`): one that does not fit is left out
-  (`not_compacted`) and stops nothing, the run included, and the run neither ends nor
-  pauses while one is in flight. What this does not cover: the first call of each agent
-  after a resume is reserved at the cache-write price for its whole conversation
+  (`not_compacted`) and never sets the hard stop itself. While it is in flight its
+  reservation counts against the room other calls see, like any call's, and it runs
+  alongside the calls of its task (a worker's beside its reviewer's), so a task can end
+  over `task_budget` by that compaction's cost. The run neither ends nor pauses while
+  one is in flight, and one that crashes is logged and recorded (`crash`). What this
+  does not cover: the first call of each agent after a resume is reserved at the cache-write price for its whole conversation
   (`last_call` is in memory only). Past 85,000 tokens that call reserves more than it
   did when every model was compacted there (on Sonnet about US$ 1.07 at 190,000, 0.63 at
   99,000), and an agent with money between the two is stopped (`agent_budget`,
@@ -203,6 +207,7 @@ the project is developed is in the `CLAUDE.md` at the root.
   on the model of the work it checks.
 - **Splitting is bounded by checks, not by trust**: depth (`max_depth`), width
   (`max_subtasks`, never one piece), money (a sub-team spends its parent task's
-  budget; working at once, it can pass it by its calls in flight, and the hard stop
-  bounds that) and scope (only the lead sets the goal and the store's structure). A new
+  budget; working at once, it can pass it by its calls in flight, as any task can by a
+  compaction made beside its other calls (`leaving.py`), and the hard stop bounds
+  that) and scope (only the lead sets the goal and the store's structure). A new
   way to hand work down gets the same four bounds.

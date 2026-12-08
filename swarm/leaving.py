@@ -1,5 +1,5 @@
 """The compaction owed to an agent that went idle: work of its own, which no step of a run
-waits for and none is ordered after.
+waits for but the agent's own next turn, and none is ordered after.
 
 An agent's cache expires while it is away, so the call that wakes it, or the compaction
 then, pays its whole conversation at the cache-write price (US$ 1.11 at worst at 200,000
@@ -10,18 +10,22 @@ handed on what it produced (`agent.run_agent` schedules it), and holds the agent
 whoever needs the agent next finds it compacted, or waits for the lock, or gets there
 first, and then this one is dropped. It writes nothing until the summary is back, so a
 run killed during it resumes as if it had not started. Its reservation is optional
-(`Budget.reserve`): one that does not fit is left out (`not_compacted`) and stops nothing,
-the run included. The orchestrator neither ends nor pauses a run while one is in flight
-(`pending`).
+(`Budget.reserve`): one that does not fit is left out (`not_compacted`) and never sets the
+hard stop itself; while it is in flight its reservation counts against the room other calls
+see, like any call's. The orchestrator neither ends nor pauses a run while one is in flight
+(`pending`), and one that crashes is logged and recorded (`crash`), as a job's is.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from . import config, llm
 from .agent import FRAMING, _compact, _is_compaction, _text_block
 from .run import Run
+
+log = logging.getLogger("swarm")
 
 # Closes an agent's turn before its conversation is compacted as it goes idle. Stored only
 # with the summary it led to.
@@ -56,11 +60,21 @@ def schedule(run: Run, agent: str) -> None:
         job = asyncio.create_task(_compact_idle(run, agent), name=f"compact:{agent}")
         run.leaving.add(job)
         job.add_done_callback(run.leaving.discard)
+        job.add_done_callback(lambda job: _crashed(run, agent, job))
 
 
 async def pending(run: Run) -> None:
     """Wait for the compactions in flight."""
     await asyncio.gather(*run.leaving, return_exceptions=True)
+
+
+def _crashed(run: Run, agent: str, job: asyncio.Task) -> None:
+    """An error no one awaits it for is logged and recorded, as the orchestrator does a
+    job's: the run folder says why the agent was next woken at full price."""
+    if job.cancelled() or (exc := job.exception()) is None:
+        return
+    log.error("%s crashed", job.get_name(), exc_info=exc)
+    run.db.event(agent, "crash", repr(exc)[:2000])
 
 
 async def _compact_idle(run: Run, agent: str) -> None:

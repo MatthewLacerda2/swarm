@@ -236,3 +236,18 @@ async def test_a_run_killed_during_a_reviewers_compaction_gives_the_worker_its_f
     assert await orchestrator.execute(again) == "done"
     again.db.conn.close()
     assert given == [True] and verdicts == ["fail", "pass", "pass"]
+
+
+async def test_a_compaction_that_crashes_leaves_its_trace(make_run, monkeypatch):
+    """Nothing awaits it to see an error, so it records one itself, as a job's is."""
+    run, _ = lone_lead(make_run, 0.60)
+    run.budget.agent_spent["lead"] = 0.35
+
+    async def broken(*args, **kw):
+        raise RuntimeError("disk I/O error")
+
+    monkeypatch.setattr(leaving, "_compact", broken)
+    first = prompts.identity(run, "lead", "lead")
+    assert (await agentmod.run_agent(run, "lead", first)).kind == "idle"
+    await leaving.pending(run)
+    assert events(run, "crash") == ["RuntimeError('disk I/O error')"]

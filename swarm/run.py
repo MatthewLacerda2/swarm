@@ -77,8 +77,8 @@ class Run:
         and refused only where a request would no longer fit its model's context window: room
         is kept for a full reply and a tenth of the window for what the estimate missed and
         what a compaction request adds. Any other keeps `compaction_trigger` and
-        `refuse_above`. When it stops working, an agent with a long memory may be compacted
-        sooner (`agent._compacts_on_leaving`)."""
+        `refuse_above`. As it goes idle, an agent with a long memory may be compacted
+        sooner (`leaving.owed`)."""
         cfg = self.cfg
         if not self.long_memory(agent):
             return cfg.compaction_trigger, cfg.refuse_above
