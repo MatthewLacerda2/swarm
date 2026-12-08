@@ -410,7 +410,7 @@ async def _compact(
         async with run.semaphore:  # it reads the cached conversation as a call does
             cached = _cached(run, agent, messages, long_cache)
             worst = llm.worst_case_cost(prices, est + FRAMING, reply, ceiling, cached)
-            res = run.budget.reserve(agent, worst)
+            res = run.budget.reserve(agent, worst, optional=leaving)
             if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
                 why = COMPACT_REFUSED.get(res, res)
                 run.db.event(agent, stopped, {"reason": why})

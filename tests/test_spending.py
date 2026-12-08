@@ -403,9 +403,9 @@ def reserved(run) -> list[float]:
     amounts: list[float] = []
     reserve = run.budget.reserve
 
-    def recording(agent, amount):
+    def recording(agent, amount, **how):
         amounts.append(amount)
-        return reserve(agent, amount)
+        return reserve(agent, amount, **how)
 
     run.budget.reserve = recording
     return amounts
@@ -633,3 +633,27 @@ async def test_a_sub_team_whose_task_budget_is_nearly_spent_goes_on_past_where_i
     assert [e["reason"] for e in events(run, "not_compacted")] == ["compact_task_budget"]
     assert [e for e in events(run, "stopped") if "reason" in e] == []
     assert events(run, "compacted") == []
+
+
+async def test_a_compaction_as_an_agent_leaves_never_stops_the_run(make_run):
+    """Near the hard stop, the compaction a lead short of money would get as it starts to
+    wait does not fit: it is left out, and the run is not stopped for it."""
+    run, fake = make_run(
+        {"lead": lambda messages: "Waiting."},
+        lead_model="claude-sonnet-5-5",
+        run_budget=20,
+        lead_budget=0.60,
+    )
+    run.db.add_agent("lead", "lead")
+    run.budget.agent_spent["lead"] = 0.35
+
+    def lead(messages):
+        run.budget.spent = run.budget.hard_stop - 0.10  # the others spent the rest meanwhile
+        return "Waiting."
+
+    fake.scripts["lead"] = lead
+    fake.prompt["lead"] = 150_000
+    first = prompts.identity(run, "lead", "lead")
+    assert (await agentmod.run_agent(run, "lead", first)).kind == "idle"
+    assert [e["reason"] for e in events(run, "not_compacted")] == ["hard_stop"]
+    assert not run.budget.hard_stopped and events(run, "hard_stop") == []

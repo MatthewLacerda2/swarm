@@ -232,20 +232,29 @@ class Budget:
         its task's."""
         return min(self.agent_left(agent), self.tree_left(agent))
 
-    def reserve(self, agent: str, amount: float) -> Reservation | str:
-        """A reservation, or the reason the call can't be made: its worst case does not fit."""
+    def reserve(self, agent: str, amount: float, optional: bool = False) -> Reservation | str:
+        """A reservation, or the reason the call can't be made: its worst case does not fit.
+        An `optional` call (a compaction as an agent stops working) that would pass the hard
+        stop is refused without stopping the run: it is left out, and the run goes on."""
         if self.hard_stopped:
             return "hard_stop"
         if amount > self.agent_left(agent):
             return "agent_budget"
         if amount > self.tree_left(agent):
             return "task_budget"
+        if optional and amount > self.hard_stop_left:
+            return "hard_stop"
         if self.spent + self.reserved + amount > self.hard_stop:
             self.hard_stopped = True
             self.db.event(agent, "hard_stop", {"spent": self.spent, "reserved": self.reserved})
             return "hard_stop"
         self.reserved += amount
         return Reservation(amount, agent)
+
+    @property
+    def hard_stop_left(self) -> float:
+        """What the calls not yet reserved may spend before the run stops."""
+        return self.hard_stop - self.spent - self.reserved
 
     def settle(self, res: Reservation, actual: float) -> None:
         self.reserved -= res.amount
