@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 
+import pytest
 from conftest import (
     COLLECTIONS,
     DELIVER,
@@ -445,6 +446,33 @@ async def test_a_run_saved_before_the_task_file_gets_it_when_it_resumes(make_run
     again = runmod.open_run(config.RunConfig(**run.cfg.to_dict()), FakeLLM({}))
     assert task_file.read_text() == "Find things, word for word.\n"
     again.db.conn.close()
+
+
+def test_a_run_is_created_whole_or_not_at_all(tmp_path, monkeypatch):
+    """A run killed while it is being created never resumes without its task: the config,
+    the task and the status are written together, and a run left with a config and no task
+    (killed between them before they were) says what happened instead of crashing."""
+    monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
+    cfg = config.RunConfig(run_id="cut", plan_model="")
+
+    real = DB.set_meta
+
+    def killed(self, key, value):
+        if key == "task":
+            raise KeyboardInterrupt  # the power goes, between the config and the task
+        real(self, key, value)
+
+    monkeypatch.setattr(DB, "set_meta", killed)
+    with pytest.raises(KeyboardInterrupt):
+        runmod.open_run(cfg, FakeLLM({}), "Find things.")
+    monkeypatch.undo()
+    monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
+    db = DB(cfg.run_dir / "run.db")
+    assert db.get_meta("config") is None  # nothing was kept: the run is still new
+    db.set_meta("config", cfg.to_dict())  # as a run created before left it
+    db.conn.close()
+    with pytest.raises(SystemExit, match="stopped while it was being created"):
+        runmod.open_run(config.RunConfig(run_id="cut"), FakeLLM({}))
 
 
 async def test_final_review_can_send_the_lead_back(make_run):
