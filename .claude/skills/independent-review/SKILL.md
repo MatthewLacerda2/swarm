@@ -36,7 +36,8 @@ Before the merge, when the pull request hits any **trigger**:
   (`swarm/handlers.py`, `swarm/hand_in.py`, `swarm/store_tools.py`), and
   `swarm/channels.py`, which keeps a post from waking anyone or changing a task.
 - **The schedule and the money**: `swarm/orchestrator.py`, `swarm/agent.py`
-  (the calls limit and the reservation before each call), `swarm/task_job.py`,
+  (the calls limit and the reservation before each call), `swarm/leaving.py` (the
+  compaction of an agent that went idle), `swarm/task_job.py`,
   `swarm/final_review.py`, `swarm/progress.py`, `swarm/run.py`,
   `swarm/config.py`, `swarm/llm.py`, `swarm/searches.py`, and
   `swarm/db.py`, which holds what a killed run resumes from.
