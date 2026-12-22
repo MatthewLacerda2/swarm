@@ -21,7 +21,7 @@ task ──> planner ──plan──> lead ──> tasks (a dependency graph) �
 ```
 
 - **A stronger model drafts the plan.** A good plan lifts every worker under it, so
-  by default the first draft is written by Claude Opus 5.5 in one or two calls, and
+  by default the first draft is written by Claude Opus 5.6 in one or two calls, and
   the lead and the rest of the team run on Claude Haiku 5.5. The planner is skipped
   when the budget is too small for it (under about US$ 1.96), or with
   `--planner none`; then the lead plans. A run given a planner never goes on without
@@ -351,11 +351,10 @@ checking and parallel work.
   repository with merges, as the earlier swarm had.
 - **Models:** `swarm/config.py` has prices for Claude Haiku 5.5, Sonnet 5.5 and 5.6,
   Opus 5.5 and 5.6, and Fable 5.2. `sonnet` and `opus` mean 5.6; a 5.5 goes by its full
-  id. The default planner is still `claude-opus-5-5`, so `--lead opus` needs
-  `--planner opus` or `--planner none` beside it. Run for real so far: Haiku workers, a
-  Haiku or Sonnet 5.5 lead, an Opus 5.5 planner. Neither 5.6 has been run for real yet;
-  they, Opus or Fable as lead or worker, and Fable as planner (which needs a run budget
-  of about US$ 2.20 or more), are covered by scripted tests only.
+  id. Run for real so far: Haiku workers, a Haiku or Sonnet 5.5 lead, an Opus 5.5
+  planner. Neither 5.6 has been run for real yet, the default planner (Opus 5.6)
+  included; they, Opus or Fable as lead or worker, and Fable as planner (which needs a
+  run budget of about US$ 2.20 or more), are covered by scripted tests only.
 - **Waiting inside a command is refused, but only the plain case.** In one run a
   Sonnet lead slept two minutes inside a command instead of ending its turn. Now a
   command that sleeps 15 seconds or more is not run while its agent has tasks open.

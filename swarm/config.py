@@ -172,7 +172,7 @@ class RunConfig:
     # No one hands work to a stronger model than its own: worker <= lead <= planner.
     # `worker_model` is what a task runs on unless the plan gives that task a `model` of its own,
     # which can be at most its owner's (the lead's for a top-level task, the parent task's for a piece).
-    plan_model: str = "claude-opus-5-5"
+    plan_model: str = "claude-opus-5-6"
     lead_model: str = "claude-haiku-5-5"
     worker_model: str = "claude-haiku-5-5"
     plan_effort: str = "high"

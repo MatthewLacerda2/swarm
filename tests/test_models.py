@@ -38,7 +38,7 @@ def test_every_ranked_model_is_priced_and_every_short_name_is_ranked():
 
 def test_defaults_are_opus_plans_haiku_works():
     cfg = config.RunConfig(run_id="x")
-    assert (cfg.plan_model, cfg.lead_model, cfg.worker_model) == (OPUS_55, HAIKU, HAIKU)
+    assert (cfg.plan_model, cfg.lead_model, cfg.worker_model) == (OPUS, HAIKU, HAIKU)
     assert cfg.problems() == [] and cfg.block_lan
 
 
@@ -150,7 +150,7 @@ def test_cli_refuses_before_spending(tmp_path, monkeypatch, capsys):
     [
         ("sonnet", None, SONNET),
         ("claude-sonnet-5-6", None, SONNET),
-        ("opus", "opus", OPUS),
+        ("opus", None, OPUS),
         ("claude-opus-5-6", "none", OPUS),
         ("claude-opus-5-5", None, OPUS_55),
     ],
