@@ -403,26 +403,31 @@ async def _compact_once(
 
     It asks for the room its model needs (`Run.summary_tokens`), or what the money covers of
     that, and never for less than a full reply. A summary cut at its limit is asked for once
-    more with up to twice the room, and not at all where the money covers less than a quarter
-    more: the same room would cut it again."""
+    more with a quarter more to twice the room: less would cut it again. Where the agent's
+    money or its task's does not cover that, the agent stops for the money. Room beyond a full
+    reply never sets the hard stop, nor takes the last of the room before it (`Run.spare`):
+    where only that is short, the summary is not asked for again, and the agent ends as after
+    a second cut."""
     stopped = "not_compacted" if leaving else "stopped"
     if est > run.memory_limits(agent)[1]:
         run.db.event(agent, stopped, {"reason": "context", "estimate": est})
         return None, est, "context"
     raised = 0  # attempts the API failed, rather than answered without a summary
-    least, most = run.max_tokens(agent), run.summary_tokens(agent)
+    cut, least, most = False, run.max_tokens(agent), run.summary_tokens(agent)
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
         prices, ceiling = config.prices(model), _ceiling(run, messages, est)
         async with run.semaphore:  # it reads the cached conversation as a call does
             cached = _cached(run, agent, messages, long_cache)
-            room = min(run.budget.room(agent), run.budget.hard_stop_left)
-            fits = llm.fitting_reply(prices, est + FRAMING, most, ceiling, room, cached)
+            room, spare = run.budget.room(agent), run.spare
+            fits = llm.fitting_reply(prices, est + FRAMING, most, ceiling, min(room, spare), cached)
             # Never under `least`: a summary cut short is paid for and fails, and the task with
             # it for its memory, not its money. Where `least` does not fit, the reservation is
             # refused, and its reason says it was the compaction (`COMPACT_REFUSED`).
             reply = max(least, fits)
             worst = llm.worst_case_cost(prices, est + FRAMING, reply, ceiling, cached)
+            if cut and spare < worst <= room and not run.budget.hard_stopped:
+                break
             res = run.budget.reserve(agent, worst, optional=leaving)
             if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
                 why = COMPACT_REFUSED.get(res, res)
@@ -460,7 +465,7 @@ async def _compact_once(
             _save_est(run, agent, new_est)
             return [{"role": "assistant", "content": blocks}], new_est, ""
         if resp.stop_reason == "max_tokens":
-            least, most = reply + reply // 4, 2 * reply
+            cut, least, most = True, reply + reply // 4, 2 * reply
             if last is not None and cached:  # it read the cached conversation: still there
                 run.last_call[agent] = (started, *last[1:])
         run.db.event(

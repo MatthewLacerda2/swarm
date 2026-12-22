@@ -456,7 +456,7 @@ async def test_a_compaction_is_never_shortened_and_is_refused_for_the_money(make
         "its agent has not enough budget left to compact its memory at full length"
     )
     assert (
-        "A compaction of your memory (below) is never shortened: once what is left no longer"
+        "is never made with less room than a full reply: once what is left no longer covers one"
         in (prompts.system_prompt(run.cfg))
     )
 
@@ -617,17 +617,25 @@ async def test_a_conversation_refused_for_its_thinking_is_reserved_anew(make_run
 OPUS_56 = "claude-opus-5-6"
 
 
-async def cut_lead(make_run, monkeypatch, model: str, left: float, summary: int):
-    """A lead with 199,000 tokens in the cache and `left` US$ that is compacted, its summary
-    `summary` tokens long: (run, the limits tried, what was reserved, the compaction's answer)."""
+async def cut_lead(
+    make_run, monkeypatch, model: str, left: float, summary: int, stop=False, warm=True, idle=False
+):
+    """A lead at 199,000 tokens (in the cache, if `warm`) that is compacted, its summary
+    `summary` tokens long, with `left` US$ of its own, or before the run's hard stop (`stop`):
+    (run, the limits tried, what was reserved, the compaction's answer)."""
     run, fake, asked, _, messages, est = await long_lead(
         make_run, monkeypatch, 199_000, model=model
     )
-    run.budget.agent_spent["lead"] = run.cfg.lead_budget - left
+    if stop:
+        run.budget.spent = run.budget.hard_stop - left
+    else:
+        run.budget.agent_spent["lead"] = run.cfg.lead_budget - left
+    if not warm:
+        run.last_call.clear()
     fake.summary_tokens = summary
     fake.compact_prompt = 10_000  # costs what reading the 199,000 from the cache does
     del asked[:]
-    out = await agentmod._compact(run, "lead", messages, est)
+    out = await agentmod._compact(run, "lead", messages, est, leaving=idle)
     assert run.budget.reserved == pytest.approx(0)
     return run, fake.compact_limits, asked, out
 
@@ -675,6 +683,45 @@ async def test_a_cut_summary_is_not_paid_for_again_at_the_same_room(make_run, mo
     )
     assert limits == [16_000] and messages is None and why == "compact_budget"
     assert events(run, "stopped")[-1] == {"reason": "compact_budget"}
+
+
+async def test_near_the_hard_stop_a_compaction_leaves_room_for_the_others(make_run, monkeypatch):
+    """Room beyond a full reply is not worth stopping the run for: with US$ 0.40 before the
+    hard stop the lead asks for a full reply only, and a worker's call beside it still fits."""
+    run, limits, asked, (messages, _, _) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, 0.40, 800, stop=True
+    )
+    assert limits == [12_000] and messages is not None
+    assert 0.40 - asked[0] > 0.017 and not run.budget.hard_stopped
+
+
+@pytest.mark.parametrize("idle", [False, True])
+@pytest.mark.parametrize("left, warm", [(0.60, True), (0.85, True), (2.40, False), (2.60, False)])
+async def test_a_second_try_the_hard_stop_leaves_no_room_for_is_not_made(
+    make_run, monkeypatch, left, warm, idle
+):
+    """The lead has money of its own; what is short is the run's. The lead ends as it does
+    after a second cut (or stays uncompacted, if idle), and the run is not stopped."""
+    run, limits, asked, (messages, _, why) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, left, 40_000, stop=True, warm=warm, idle=idle
+    )
+    assert len(limits) == len(asked) == 1 and 12_000 <= limits[0] <= 16_000
+    assert messages is None and why == "context"
+    assert not run.budget.hard_stopped and events(run, "hard_stop") == []
+    last = events(run, "not_compacted" if idle else "stopped")[-1]
+    assert last["reason"] == "compaction_failed"
+
+
+@pytest.mark.parametrize("left, warm", [(1.50, True), (3.20, False)])
+async def test_a_second_try_leaves_a_call_for_each_agent_beside_it(
+    make_run, monkeypatch, left, warm
+):
+    run, limits, asked, (messages, _, _) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, left, 18_000, stop=True, warm=warm
+    )
+    assert limits[0] == 16_000 and limits[1] >= 20_000 and messages is not None
+    kept = run.cfg.concurrency * config.worst_call(run.cfg.worker_model, run.cfg.max_tokens)
+    assert max(asked) <= left - kept and not run.budget.hard_stopped
 
 
 async def test_an_agent_its_worst_case_used_to_stop_goes_on_inside_its_cap(make_run):

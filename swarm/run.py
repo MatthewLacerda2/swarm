@@ -110,6 +110,14 @@ class Run:
         needs = config.prices(self.call_settings(agent)[0]).summary_tokens
         return max(self.max_tokens(agent), needs)
 
+    @property
+    def spare(self) -> float:
+        """What a compaction's room beyond a full reply may take of what is left before the hard
+        stop: all but one call for each agent that can work beside it, so that room nobody may
+        need never stops the run, nor leaves the next small call to stop it."""
+        beside = config.worst_call(self.cfg.worker_model, self.cfg.max_tokens)
+        return self.budget.hard_stop_left - self.cfg.concurrency * beside
+
     def memory_limits(self, agent: str) -> tuple[int, int]:
         """(compact at, refuse above): the estimated size of an agent's conversation at which it
         is compacted while it works, and above which nothing more is sent, a compaction included.
