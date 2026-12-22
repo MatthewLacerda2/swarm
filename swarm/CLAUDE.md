@@ -17,7 +17,14 @@ the project is developed is in the `CLAUDE.md` at the root.
   code enforces.
 - **Agents are told every limit that affects them**, in plain words.
 - **An agent's conversation is append-only.** The only thing that shortens it is a
-  compaction.
+  compaction. The one thing ever left out of it is the API's doing: on a resume whose
+  system prompt changed (a new budget, most of `--set`, an edited data README, a newer
+  swarm) the API refuses a conversation's saved thinking, always on the 5.6 models and
+  sometimes on the 5.5, and that conversation alone is sent again without it
+  (`llm.Mismatched`, `drop_block`), until its next compaction. The agent loses what it
+  thought, never what it said, did or stored. The refused call costs nothing, the one
+  that follows is reserved in full at the cache-write price, and the run records it
+  (`thinking_dropped`).
 - **The user's task is a file every agent can read** (`config.TASK_FILE`, read-only at
   `/task/task.md`), named in the system prompt and in `prompts.compacted_note`, so it
   survives any compaction and is never sent again. A lead compacted six times rebuilt
@@ -107,22 +114,30 @@ the project is developed is in the `CLAUDE.md` at the root.
   spending it and is a hard stop. Without the notices, workers spent every call on
   useful work and never handed any of it in (seen in a real run).
 - **An agent's call fits what is left of its budget and its task's, at worst**
-  (`Budget.reserve`, `agent._reply_limit`). One that does not fit at full length is
-  made with a shorter reply that does, down to `RunConfig.shortest_reply` of the
-  agent's reply limit, and refused below that. A compaction is never shortened. Agents
-  are told both. Without it, nine workers each went past their cap by part of their
-  last call (seen in a real run). The worst case is for what is known: the part of a
-  prompt the agent's own last call sent is reserved at the cache-read price while that
-  call's cache entry is surely alive (`agent._cached`: 80% of the hour an entry lives
-  from the call's start, never the planner's five-minute entry, fewer than 20 blocks
-  added, the same process), and everything else at
-  the cache-write price, as is a first call, the call after a failure, a compaction or
-  a resume. So an agent ends past the figure it was told only by one call whose cache
-  was missed (an entry the API dropped early, or one that expired while the SDK's
-  retries of the request waited past the margin), and its next reservation sees what
-  that cost. Reserving every prompt
-  as written anew held 20 to 30 times a long call's cost, and stopped agents that could
-  pay for their work.
+  (`Budget.reserve`, `agent._reply_limit`). One that does not fit at full length is made
+  with a shorter reply that does, down to `RunConfig.shortest_reply` of the agent's
+  reply limit, and refused below that. A compaction is never made with less room than a
+  full reply. On a model whose summaries run long it asks for more from the first try
+  (`Prices.summary_tokens`: 16,000 on Opus 5.6) where the money covers it. A summary cut
+  at its limit is paid for, and asked for once more with at least a quarter more room
+  and at most twice, reserved against the cache the cut try just read; where the agent's
+  money or its task's does not cover that, the agent stops for the money (one that went
+  idle is only left uncompacted), and a second cut ends it as `context`. Room beyond a
+  full reply is never what sets the run's hard stop, nor does it take the last of the
+  room before it (`Run.spare` keeps a call for each agent beside it): where only that is
+  short, the second try is not made and the agent ends as `context` too. Agents are told
+  both. Without it, nine workers each went past their cap by part of their last call
+  (seen in a real run). The worst case is for what is known: the part of a prompt the
+  agent's own last call sent is reserved at the cache-read price while that call's cache
+  entry is surely alive (`agent._cached`: 80% of the hour an entry lives from the call's
+  start, never the planner's five-minute entry, fewer than 20 blocks added, the same
+  process), and everything else at the cache-write price, as is a first call, the call
+  after a failure, a compaction (but not the second try of a cut one) or a resume. So an
+  agent ends past the figure it was told only by one call whose cache was missed (an
+  entry the API dropped early, or one that expired while the SDK's retries of the
+  request waited past the margin), and its next reservation sees what that cost.
+  Reserving every prompt as written anew held 20 to 30 times a long call's cost, and
+  stopped agents that could pay for their work.
 - **Searches are a shared limit, counted outside the sandbox.** The sandbox's search
   port leads to the run's gate (`searches.py`), not to SearXNG, so every search counts
   however it is made and none goes around the count. A run has `max_searches` (100) for
