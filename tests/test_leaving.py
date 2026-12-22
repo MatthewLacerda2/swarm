@@ -41,6 +41,7 @@ async def short_lead(make_run, monkeypatch):
     and was compacted for it: (run, fake, its clock)."""
     run, fake = lone_lead(make_run, 0.60)
     run.budget.agent_spent["lead"] = 0.35
+    fake.compact_prompt = 7_500  # costs what reading the 150,000 from the cache does
     boot = [1000.0]
     monkeypatch.setattr(agentmod, "_clock", lambda: boot[0])
     first = prompts.identity(run, "lead", "lead")
@@ -137,7 +138,7 @@ async def test_a_sub_team_whose_task_budget_is_nearly_spent_goes_on_past_where_i
     make_run,
 ):
     """A Sonnet worker at 150,000 tokens with US$ 0.12 of its task's money left: compacted at
-    85,000 it would have been stopped (a compaction is never shortened, and reserves more than
+    85,000 it would have been stopped (a compaction never has less than a full reply, and reserves more than
     that). It goes on with shorter replies and hands in; the compaction it is owed then,
     which the task's money does not cover, is left out and stops nothing."""
     workers = {"a": 0}

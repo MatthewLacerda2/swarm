@@ -244,7 +244,7 @@ def _held(folder: Path, waiting: list[Waiting]) -> str | None:
     names = ", ".join(f"{w.run} ({w.status})" for w in holding)
     return (
         f"not written: {names} can still resume, and was given this folder (or can't be read "
-        "to say which), and a run resumes only with what its agents were told; resume it to "
+        "to say which), and a run resumed with another text loses its agents' thinking; resume it to "
         "the end first, or print the draft and write the file yourself"
     )
 

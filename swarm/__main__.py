@@ -207,7 +207,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     models = "haiku, sonnet, opus, fable or a full model id"
     p.add_argument(
-        "--planner", metavar="MODEL", help=f"who drafts the plan: {models}, or none (default opus)"
+        "--planner",
+        metavar="MODEL",
+        help=f"who drafts the plan: {models}, or none (default {config.RunConfig.plan_model})",
     )
     p.add_argument(
         "--lead",

@@ -5,6 +5,7 @@ real sandboxes, and the real SDK reading a stream served from memory. No API cal
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from types import SimpleNamespace
@@ -248,6 +249,93 @@ async def test_a_refused_request_is_the_sdks_error_and_costs_nothing():
     assert not isinstance(e.value, llm.Unfinished)
 
 
+MISMATCHED = {
+    "type": "error",
+    "error": {
+        "type": "invalid_request_error",
+        "message": "messages.1.content.0: Invalid `signature` in `thinking` block. "
+        f"{llm.MISMATCH}. Remove the block, or set "
+        '`thinking.block_binding.prefix_mismatch_behavior` to "drop_block".',
+    },
+}
+
+
+def refusing(sent: list, takes_drop: bool = True) -> llm.AnthropicLLM:
+    """An API that refuses a changed conversation unless told to drop what no longer matches
+    (never, without `takes_drop`). `sent` gets each request: its betas and its body."""
+
+    def answer(request):
+        body = json.loads(request.content)
+        sent.append((request.headers["anthropic-beta"].split(","), body))
+        if takes_drop and "block_binding" in body["thinking"]:
+            head = {"content-type": "text/event-stream"}
+            return httpx2.Response(200, headers=head, stream=Body([START, TEXT, END], None))
+        return httpx2.Response(400, json=MISMATCHED)
+
+    model = llm.AnthropicLLM("not-a-key")
+    model.client = anthropic.AsyncAnthropic(
+        api_key="not-a-key",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(answer)),
+    )
+    return model
+
+
+async def test_only_the_conversation_refused_goes_on_without_its_old_thinking():
+    """A resume with another budget changes the system prompt, which the 5.6 models refuse with
+    the thinking saved before it: that conversation is sent from then on saying to drop it, a
+    compaction included. Another one of the run, which the API accepts, is sent as before."""
+    sent: list = []
+    model = refusing(sent)
+    with pytest.raises(llm.Mismatched):  # for whoever reserved it to reserve it anew
+        await sample(model)
+    assert (await sample(model)).stop_reason == "end_turn"
+    (betas, first), (betas_again, second) = sent
+    assert "block_binding" not in first["thinking"] and betas == llm.BETAS
+    assert betas_again == [*llm.BETAS, llm.DROP_BETA]
+    assert second["thinking"] == {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+    }
+    assert {k: v for k, v in first.items() if k != "thinking"} == {
+        k: v for k, v in second.items() if k != "thinking"
+    }
+    grown = [{"role": "user", "content": "hi " * 3000}, {"role": "user", "content": "more"}]
+    await model.compact(llm.system_blocks("sys"), grown, 1000, "claude-sonnet-5-6")
+    assert "block_binding" in sent[2][1]["thinking"]
+    other = [{"role": "user", "content": "another agent"}]
+    with pytest.raises(llm.Mismatched):
+        await model.sample(llm.system_blocks("sys"), other, 1000, "claude-sonnet-5-5")
+    assert "block_binding" not in sent[3][1]["thinking"]
+
+
+async def test_a_conversation_refused_even_so_is_the_sdks_error():
+    model = refusing([], takes_drop=False)
+    with pytest.raises(llm.Mismatched):
+        await sample(model)
+    with pytest.raises(anthropic.BadRequestError):
+        await sample(model)
+
+
+@pytest.mark.parametrize("name", ["claude-sonnet-5-6", "claude-opus-5-6"])
+@pytest.mark.parametrize("long_cache", [True, False])  # False is the planner's
+async def test_a_request_carries_nothing_the_5_6_models_refuse(name, long_cache):
+    """Their migration guides' *Request requirements*: adaptive thinking only, no forced tool
+    use, no sampling parameters. The effort is always said, as its default is not ours."""
+    sent: list = []
+    model = refusing(sent)
+    user = [{"role": "user", "content": "hi"}]
+    for _ in range(2):  # refused for its thinking, then sent without it
+        with contextlib.suppress(llm.Mismatched):
+            await model.sample(llm.system_blocks("sys"), user, 24_000, name, "high", long_cache)
+    assert len(sent) == 2
+    for _, body in sent:
+        assert body["model"] == name and body["thinking"]["type"] == "adaptive"
+        assert body["output_config"] == {"effort": "high"}
+        assert not body.keys() & {"tool_choice", "temperature", "top_p", "top_k"}
+
+
 async def test_a_call_cancelled_mid_stream_is_still_a_cancellation_and_says_what_it_cost():
     body = Body([START], None, hang=True)
     caught: list[llm.CallCancelled] = []
@@ -368,7 +456,7 @@ async def test_a_compaction_is_never_shortened_and_is_refused_for_the_money(make
         "its agent has not enough budget left to compact its memory at full length"
     )
     assert (
-        "A compaction of your memory (below) is never shortened: once what is left no longer"
+        "is never made with less room than a full reply: once what is left no longer covers one"
         in (prompts.system_prompt(run.cfg))
     )
 
@@ -425,12 +513,12 @@ def in_full(run, messages, est) -> float:
     return llm.worst_case_cost(SONNET, est + agentmod.FRAMING, 12_000, ceiling)
 
 
-async def long_lead(make_run, monkeypatch, prompt: int = 200_000):
+async def long_lead(make_run, monkeypatch, prompt: int = 200_000, model: str = "claude-sonnet-5-5"):
     """A Sonnet lead one call into a conversation of `prompt` tokens: (run, fake, the
     amounts reserved from then on, its clock, the conversation, its estimate)."""
     run, fake = make_run(
         {"lead": lambda messages: "Waiting."},
-        lead_model="claude-sonnet-5-5",
+        lead_model=model,
         run_budget=20,
         lead_budget=6,
     )
@@ -498,6 +586,142 @@ async def test_a_conversation_is_reserved_in_full_after_a_failure_a_compaction_o
     again = runmod.open_run(config.RunConfig(**run.cfg.to_dict()), fake)  # resumed
     assert again.last_call == {}
     again.db.conn.close()
+
+
+async def test_a_conversation_refused_for_its_thinking_is_reserved_anew(make_run, monkeypatch):
+    """What the API leaves out misses the cache, so the call made again is reserved in full,
+    and so is a compaction; nothing stays held for the one refused."""
+    run, fake, asked, _, messages, est = await long_lead(make_run, monkeypatch)
+    sampled = fake.sample
+
+    async def refused_once(*args, **kw):
+        fake.sample = sampled
+        raise llm.Mismatched("bound")
+
+    fake.sample = refused_once
+    resp, why, _ = await agentmod._call(run, "lead", messages, est)
+    assert resp is not None and why == ""
+    assert asked[-2] < in_full(run, messages, est) / 5
+    assert asked[-1] == pytest.approx(in_full(run, messages, est))
+    assert len(events(run, "thinking_dropped")) == 1
+
+    messages, est = go_on(messages, resp), est + 210
+    fake.compact_fails = [llm.Mismatched("bound")]
+    compacted, _, _ = await agentmod._compact(run, "lead", messages, est)
+    assert compacted is not None and fake.compactions == 2
+    assert asked[-1] == pytest.approx(in_full(run, messages, est))
+    assert len(events(run, "thinking_dropped")) == 2
+    books_balance(run)
+
+
+OPUS_56 = "claude-opus-5-6"
+
+
+async def cut_lead(
+    make_run, monkeypatch, model: str, left: float, summary: int, stop=False, warm=True, idle=False
+):
+    """A lead at 199,000 tokens (in the cache, if `warm`) that is compacted, its summary
+    `summary` tokens long, with `left` US$ of its own, or before the run's hard stop (`stop`):
+    (run, the limits tried, what was reserved, the compaction's answer)."""
+    run, fake, asked, _, messages, est = await long_lead(
+        make_run, monkeypatch, 199_000, model=model
+    )
+    if stop:
+        run.budget.spent = run.budget.hard_stop - left
+    else:
+        run.budget.agent_spent["lead"] = run.cfg.lead_budget - left
+    if not warm:
+        run.last_call.clear()
+    fake.summary_tokens = summary
+    fake.compact_prompt = 10_000  # costs what reading the 199,000 from the cache does
+    del asked[:]
+    out = await agentmod._compact(run, "lead", messages, est, leaving=idle)
+    assert run.budget.reserved == pytest.approx(0)
+    return run, fake.compact_limits, asked, out
+
+
+async def test_opus_5_6_has_room_for_its_summary_at_once(make_run, monkeypatch):
+    """It writes long ones: 16,000 tokens at least, its documentation says. Money that does
+    not cover that still makes the compaction, down to the full reply agents are told of."""
+    _, limits, asked, (messages, _, _) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, 1.50, 15_000
+    )
+    assert limits == [16_000] and messages is not None and asked[0] < 0.50
+
+
+async def test_a_compaction_with_little_money_has_a_full_reply_at_least(make_run, monkeypatch):
+    _, limits, asked, (messages, _, _) = await cut_lead(make_run, monkeypatch, OPUS_56, 0.40, 800)
+    assert 12_000 <= limits[0] < 16_000 and messages is not None and asked[0] <= 0.40
+
+
+async def test_a_compaction_no_full_reply_of_which_fits_is_refused(make_run, monkeypatch):
+    _, limits, _, (messages, _, why) = await cut_lead(make_run, monkeypatch, OPUS_56, 0.30, 800)
+    assert limits == [] and messages is None and why == "compact_budget"
+
+
+@pytest.mark.parametrize("model, first", [(OPUS_56, 16_000), ("claude-sonnet-5-6", 12_000)])
+async def test_a_cut_summary_is_asked_again_with_twice_the_room(
+    make_run, monkeypatch, model, first
+):
+    """The try that was cut read the conversation from the cache, so the next is reserved so:
+    in full, it would cost more than a lead with US$ 1.50 has."""
+    _, limits, asked, (messages, _, _) = await cut_lead(
+        make_run, monkeypatch, model, 1.50, first + 5_000
+    )
+    assert limits == [first, 2 * first] and messages is not None
+    assert max(asked) < 1.0
+
+
+async def test_a_cut_summary_is_asked_again_with_what_the_money_covers(make_run, monkeypatch):
+    _, limits, _, (messages, _, _) = await cut_lead(make_run, monkeypatch, OPUS_56, 1.05, 18_000)
+    assert limits[0] == 16_000 and 20_000 <= limits[1] < 32_000 and messages is not None
+
+
+async def test_a_cut_summary_is_not_paid_for_again_at_the_same_room(make_run, monkeypatch):
+    run, limits, _, (messages, _, why) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, 0.70, 18_000
+    )
+    assert limits == [16_000] and messages is None and why == "compact_budget"
+    assert events(run, "stopped")[-1] == {"reason": "compact_budget"}
+
+
+async def test_near_the_hard_stop_a_compaction_leaves_room_for_the_others(make_run, monkeypatch):
+    """Room beyond a full reply is not worth stopping the run for: with US$ 0.40 before the
+    hard stop the lead asks for a full reply only, and a worker's call beside it still fits."""
+    run, limits, asked, (messages, _, _) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, 0.40, 800, stop=True
+    )
+    assert limits == [12_000] and messages is not None
+    assert 0.40 - asked[0] > 0.017 and not run.budget.hard_stopped
+
+
+@pytest.mark.parametrize("idle", [False, True])
+@pytest.mark.parametrize("left, warm", [(0.60, True), (0.85, True), (2.40, False), (2.60, False)])
+async def test_a_second_try_the_hard_stop_leaves_no_room_for_is_not_made(
+    make_run, monkeypatch, left, warm, idle
+):
+    """The lead has money of its own; what is short is the run's. The lead ends as it does
+    after a second cut (or stays uncompacted, if idle), and the run is not stopped."""
+    run, limits, asked, (messages, _, why) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, left, 40_000, stop=True, warm=warm, idle=idle
+    )
+    assert len(limits) == len(asked) == 1 and 12_000 <= limits[0] <= 16_000
+    assert messages is None and why == "context"
+    assert not run.budget.hard_stopped and events(run, "hard_stop") == []
+    last = events(run, "not_compacted" if idle else "stopped")[-1]
+    assert last["reason"] == "compaction_failed"
+
+
+@pytest.mark.parametrize("left, warm", [(1.50, True), (3.20, False)])
+async def test_a_second_try_leaves_a_call_for_each_agent_beside_it(
+    make_run, monkeypatch, left, warm
+):
+    run, limits, asked, (messages, _, _) = await cut_lead(
+        make_run, monkeypatch, OPUS_56, left, 18_000, stop=True, warm=warm
+    )
+    assert limits[0] == 16_000 and limits[1] >= 20_000 and messages is not None
+    kept = run.cfg.concurrency * config.worst_call(run.cfg.worker_model, run.cfg.max_tokens)
+    assert max(asked) <= left - kept and not run.budget.hard_stopped
 
 
 async def test_an_agent_its_worst_case_used_to_stop_goes_on_inside_its_cap(make_run):

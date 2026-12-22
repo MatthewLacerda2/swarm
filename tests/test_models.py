@@ -8,17 +8,32 @@ from typing import Any
 import pytest
 from conftest import GOAL, call, lead_script, task, texts_of, tool_calls, worker
 
+from swarm import __main__ as swarm_main
 from swarm import agent as agentmod
 from swarm import config, confinement, orchestrator, plan, progress, prompts, status
 from swarm import run as runmod
 from swarm.__main__ import main
 
-HAIKU, SONNET, OPUS, FABLE = config.RANK
+HAIKU, SONNET_55, SONNET, OPUS_55, OPUS, FABLE = config.RANK
 
 
 def test_names():
     assert config.resolve_model("Opus") == OPUS and config.resolve_model("none") == ""
-    assert config.resolve_model("claude-sonnet-5-5") == SONNET
+    assert config.resolve_model("sonnet") == SONNET == "claude-sonnet-5-6"
+    assert config.resolve_model("claude-sonnet-5-5") == SONNET_55
+    assert config.resolve_model("opus") == OPUS == "claude-opus-5-6"
+    assert config.resolve_model("claude-opus-5-5") == OPUS_55
+    assert config.short(OPUS) == "opus" and config.short(OPUS_55) == OPUS_55
+    assert config.short(SONNET) == "sonnet" and config.short(SONNET_55) == SONNET_55
+
+
+def test_every_ranked_model_is_priced_and_every_short_name_is_ranked():
+    assert set(config.RANK) == set(config.MODELS)
+    assert set(config.ALIASES.values()) - {""} <= set(config.RANK)
+    # each 5.6 costs what the 5.5 before it does
+    assert config.worst_call(OPUS, 12_000) == config.worst_call(OPUS_55, 12_000)
+    assert config.prices(OPUS).cache_read == config.prices(OPUS_55).cache_read
+    assert config.prices(SONNET) == config.prices(SONNET_55)
 
 
 def test_defaults_are_opus_plans_haiku_works():
@@ -34,15 +49,28 @@ def test_defaults_are_opus_plans_haiku_works():
             OPUS,
             HAIKU,
             SONNET,
-            "a claude-haiku-5-5 lead can't hand work to claude-sonnet-5-5 workers",
+            "a claude-haiku-5-5 lead can't hand work to claude-sonnet-5-6 workers",
+        ),
+        (
+            OPUS,
+            SONNET_55,
+            SONNET,
+            "a claude-sonnet-5-5 lead can't hand work to claude-sonnet-5-6 workers",
         ),
         (
             SONNET,
             OPUS,
             HAIKU,
-            "a claude-sonnet-5-5 planner can't hand its plan to a claude-opus-5-5 lead",
+            "a claude-sonnet-5-6 planner can't hand its plan to a claude-opus-5-6 lead",
         ),
-        ("", HAIKU, OPUS, "can't hand work to claude-opus-5-5 workers"),
+        (
+            OPUS_55,
+            OPUS,
+            HAIKU,
+            "a claude-opus-5-5 planner can't hand its plan to a claude-opus-5-6 lead",
+        ),
+        ("", OPUS_55, OPUS, "can't hand work to claude-opus-5-6 workers"),
+        ("", HAIKU, OPUS, "can't hand work to claude-opus-5-6 workers"),
         (OPUS, "gpt-9", HAIKU, "the lead's model 'gpt-9' has no prices"),
     ],
 )
@@ -64,7 +92,12 @@ def test_no_one_hands_work_to_a_stronger_model(planner, lead, worker, needle):
         (OPUS, HAIKU, HAIKU),
         (OPUS, OPUS, HAIKU),
         (FABLE, OPUS, SONNET),
+        (OPUS_55, SONNET, HAIKU),
+        (OPUS, OPUS_55, HAIKU),
         ("", SONNET, SONNET),
+        (OPUS, SONNET, HAIKU),
+        ("", SONNET, SONNET_55),
+        (OPUS, SONNET_55, HAIKU),
         (OPUS, OPUS, OPUS),
     ],
 )
@@ -81,9 +114,9 @@ def test_equal_or_below_is_fine(planner, lead, worker):
 
 
 def test_caps_must_fit_the_models_and_grow_with_the_budget():
-    cfg = config.RunConfig(run_id="x", worker_model=OPUS, lead_model=OPUS)
+    cfg = config.RunConfig(run_id="x", plan_model=OPUS, worker_model=OPUS, lead_model=OPUS)
     problems = "\n".join(cfg.problems())
-    assert "agent_budget is US$ 0.40, too little for a claude-opus-5-5 worker" in problems
+    assert "agent_budget is US$ 0.40, too little for a claude-opus-5-6 worker" in problems
     assert "lead_budget is US$ 0.60" in problems and "raise --budget" in problems
     cfg.scale_caps(10 / cfg.run_budget)
     cfg.run_budget = 10
@@ -109,7 +142,35 @@ def test_cli_refuses_before_spending(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(confinement, "dns_problem", lambda: None)  # whatever this host's DNS
     with pytest.raises(SystemExit) as e:
         main(["run", "--id", "r", "--lead", "haiku", "--worker", "sonnet", "do a thing"])
-    assert "can't hand work to claude-sonnet-5-5 workers" in str(e.value)
+    assert "can't hand work to claude-sonnet-5-6 workers" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "name, planner, model",
+    [
+        ("sonnet", None, SONNET),
+        ("claude-sonnet-5-6", None, SONNET),
+        ("opus", None, OPUS),
+        ("claude-opus-5-6", "none", OPUS),
+        ("claude-opus-5-5", None, OPUS_55),
+    ],
+)
+def test_a_lead_by_either_name_starts_with_haiku_workers(
+    tmp_path, monkeypatch, name, planner, model
+):
+    monkeypatch.setattr(config, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setattr(config, "read_api_key", lambda: "not-a-key")
+    monkeypatch.setattr(confinement, "dns_problem", lambda: None)  # whatever this host's DNS
+    started = []
+    monkeypatch.setattr(swarm_main, "_execute", lambda run: started.append(run) or 0)
+    asked = ["--planner", planner] if planner else []
+    asked += ["--lead", name, "--worker", "haiku", "--budget", "10"]
+    assert main(["run", "--id", "r", *asked, "do a thing"]) == 0
+    [run] = started
+    assert run.call_settings("lead") == (model, "high", True)
+    assert run.cfg.worker_model == HAIKU and run.cfg.problems() == []
+    assert run.memory_limits("lead")[0] == 200_000  # no price step, so a long memory
+    run.db.conn.close()
 
 
 def test_old_stored_configs_still_load():
@@ -117,6 +178,14 @@ def test_old_stored_configs_still_load():
         {"run_id": "old", "model": HAIKU, "run_budget": 0.6, "gone_setting": 1}
     )
     assert cfg.worker_model == cfg.lead_model == HAIKU and cfg.run_budget == 0.6
+
+
+def test_a_run_stored_with_the_models_before_keeps_them(make_run):
+    run, fake = make_run({}, plan_model=OPUS_55, lead_model=SONNET_55, agent_budget=2)
+    again = runmod.open_run(config.RunConfig(run_id="t"), fake)
+    assert (again.cfg.plan_model, again.cfg.lead_model) == (OPUS_55, SONNET_55)
+    assert again.cfg.problems() == [] and again.cfg.task_models() == [HAIKU, SONNET_55]
+    again.db.conn.close()
 
 
 def test_prompt_states_costs_for_the_workers_model():
@@ -416,7 +485,7 @@ async def test_a_task_runs_on_the_model_the_plan_gives_it(make_run):
     }
     judge = "\n".join(fake.seen["judge"])
     assert (
-        "You run on sonnet; a sub-task runs on haiku unless you give it a `model` (`haiku`, `sonnet`)"
+        "You run on sonnet; a sub-task runs on haiku unless you give it a `model` (`haiku`, `claude-sonnet-5-5`, `sonnet`)"
         in judge
     )
     assert "`model` can't be `opus`: it is stronger than your own (sonnet)" in judge
@@ -433,7 +502,7 @@ async def test_a_task_runs_on_the_model_the_plan_gives_it(make_run):
     assert "`judge` done: Task judge [sonnet]" in progress.overview(run)
     assert "[sonnet]" in status.render(run.cfg.run_id)
     readme = (run.cfg.run_dir / "README.md").read_text()
-    assert "some tasks on claude-sonnet-5-5" in readme and "Ran on claude-sonnet-5-5." in readme
+    assert "some tasks on claude-sonnet-5-6" in readme and "Ran on claude-sonnet-5-6." in readme
 
 
 def test_a_task_cant_be_given_a_model_above_its_owner_or_its_budget(make_run):
