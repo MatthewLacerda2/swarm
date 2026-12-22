@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
+from collections.abc import Awaitable, Callable
 
 from . import channels, config, handlers, llm, prompts, sandbox
 from .db import OPEN
@@ -21,11 +23,14 @@ from .run import Run
 from .terminal import _Box, _execute
 from .tools import TOOLS
 
+log = logging.getLogger("swarm")
+
 RESUMED = "[The run was interrupted and has resumed. Carry on from where you were.]"
 # Tokens a request has beyond the text of its messages: the framing of each block, and
 # for a compaction the summarizing instructions the API adds. A margin, not a measure.
 FRAMING = 2000
-# A compaction refused for the money, under its own reason: it is made only at full length.
+# A compaction refused for the money, under its own reason: it is never made with less room
+# than a full reply.
 COMPACT_REFUSED = {"agent_budget": "compact_budget", "task_budget": "compact_task_budget"}
 # How long a cache entry kept for an hour lives, in seconds: from the start of the last
 # request that wrote or read it, and a read restarts it (the API's prompt-caching
@@ -261,7 +266,27 @@ def _save_est(run: Run, agent: str, est: int) -> None:
     run.db.execute("UPDATE agents SET context_est = ? WHERE id = ?", (est, agent))
 
 
+async def _resent[T](run: Run, agent: str, make: Callable[[], Awaitable[T]]) -> T:
+    """What `make` returns, made once more, reservation included, if the API refused the
+    conversation for thinking written under another system prompt (`llm.Mismatched`): it now
+    goes without that thinking, and so misses the cache it was reserved against."""
+    try:
+        return await make()
+    except llm.Mismatched as e:
+        log.warning(
+            "%s goes on without its earlier thinking: its instructions have changed since", agent
+        )
+        run.db.event(agent, "thinking_dropped", str(e)[:2000])
+        return await make()
+
+
 async def _call(
+    run: Run, agent: str, messages: list[dict], est: int
+) -> tuple[llm.LLMResponse | None, str, int]:
+    return await _resent(run, agent, lambda: _call_once(run, agent, messages, est))
+
+
+async def _call_once(
     run: Run, agent: str, messages: list[dict], est: int
 ) -> tuple[llm.LLMResponse | None, str, int]:
     """One sampling call under the budget and the concurrency limit: (response, "", the
@@ -282,16 +307,19 @@ async def _call(
         run.last_call.pop(agent, None)  # until it is answered
         try:
             resp = await run.llm.sample(run.system, messages, reply, model, effort, long_cache)
+        except llm.Mismatched:
+            run.budget.release(res)
+            raise
         except asyncio.CancelledError as e:
-            _unanswered(run, agent, res, e, prices, ceiling)
+            run.unanswered(agent, res, e, prices, ceiling)
             raise
         except Exception as e:  # noqa: BLE001 - an API failure stops this agent, never the run
-            counted = _unanswered(run, agent, res, e, prices, ceiling)
+            counted = run.unanswered(agent, res, e, prices, ceiling)
             cause = _cause(e)
             detail = {"type": type(cause).__name__, "message": str(cause)[:2000]}
             run.db.event(agent, "api_error", detail | counted)
             return None, "api_error", 0
-    _settle(run, agent, res, resp)
+    run.settle(agent, res, resp)
     run.last_call[agent] = (started, resp.usage.prompt_tokens, _blocks(messages))
     return resp, "", reply
 
@@ -352,42 +380,6 @@ def _is_compaction(message: dict) -> bool:
     return any(b.get("type") == "compaction" for b in message["content"])
 
 
-def _settle(run: Run, agent: str, res: llm.Reservation, resp: llm.LLMResponse) -> None:
-    """Count what a call cost, in the budget and in the `usage` table."""
-    before = run.budget.percent
-    run.budget.settle(res, resp.usage.cost)
-    if config.notice_mark(before, run.budget.percent):
-        run.wake.set()  # a budget mark was passed: those who are told hear it now
-    run.db.record_usage(agent, resp)
-
-
-def _unanswered(
-    run: Run,
-    agent: str,
-    res: llm.Reservation,
-    e: BaseException,
-    prices: config.Prices,
-    ceiling: int,
-) -> dict:
-    """Settle a call that ended without a response; returns what was counted for it.
-
-    A call the API accepted was billed (`llm.Unfinished`): what is known of its cost is
-    counted, and written to `usage` so that a resumed run counts it too. A prompt that
-    was only estimated is capped at its `ceiling`, so that the estimate alone never
-    prices it over a line the reservation did not. One the API never accepted cost
-    nothing, and its reservation is released.
-    """
-    if not isinstance(e, llm.Unfinished):
-        run.budget.release(res)
-        return {}
-    usage = e.usage
-    if not e.reported:
-        usage = llm.estimated_usage(min(usage.input_tokens, ceiling), prices)
-    why = "cancelled" if isinstance(e, asyncio.CancelledError) else "error"
-    _settle(run, agent, res, llm.LLMResponse([], why, usage, e.raw_usage))
-    return {"counted": usage.cost, "usage": "reported" if e.reported else "estimated"}
-
-
 def _cause(e: Exception) -> BaseException:
     """The error to record: for an unfinished call, the one that ended it."""
     return (e.__cause__ or e) if isinstance(e, llm.Unfinished) else e
@@ -396,49 +388,64 @@ def _cause(e: Exception) -> BaseException:
 async def _compact(
     run: Run, agent: str, messages: list[dict], est: int, leaving: bool = False, unsaved: int = 0
 ) -> tuple[list[dict] | None, int, str]:
+    return await _resent(
+        run, agent, lambda: _compact_once(run, agent, messages, est, leaving, unsaved)
+    )
+
+
+async def _compact_once(
+    run: Run, agent: str, messages: list[dict], est: int, leaving: bool, unsaved: int
+) -> tuple[list[dict] | None, int, str]:
     """On-demand compaction: (new history, estimate, ""), or (None, est, why) if the agent must
     stop. `leaving`: the agent went idle (`leaving.py`), so one that can't be made is left
     out, under the event `not_compacted`, and stops nothing. The last `unsaved` messages are
-    stored only with the summary."""
+    stored only with the summary.
+
+    It asks for the room its model needs (`Run.summary_tokens`), or what the money covers of
+    that, and never for less than a full reply. A summary cut at its limit is asked for once
+    more with up to twice the room, and not at all where the money covers less than a quarter
+    more: the same room would cut it again."""
     stopped = "not_compacted" if leaving else "stopped"
     if est > run.memory_limits(agent)[1]:
         run.db.event(agent, stopped, {"reason": "context", "estimate": est})
         return None, est, "context"
     raised = 0  # attempts the API failed, rather than answered without a summary
-    cut = False  # the summary reached the reply limit: the same limit would cut it again
+    least, most = run.max_tokens(agent), run.summary_tokens(agent)
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
         prices, ceiling = config.prices(model), _ceiling(run, messages, est)
-        # Never shortened: a summary cut short is paid for and fails, and the task with it
-        # for its memory, not its money. One that does not fit is refused, though a shortened
-        # reply might still fit, so its reason says it was the compaction (`COMPACT_REFUSED`).
-        reply = run.max_tokens(agent)
         async with run.semaphore:  # it reads the cached conversation as a call does
             cached = _cached(run, agent, messages, long_cache)
+            room = min(run.budget.room(agent), run.budget.hard_stop_left)
+            fits = llm.fitting_reply(prices, est + FRAMING, most, ceiling, room, cached)
+            # Never under `least`: a summary cut short is paid for and fails, and the task with
+            # it for its memory, not its money. Where `least` does not fit, the reservation is
+            # refused, and its reason says it was the compaction (`COMPACT_REFUSED`).
+            reply = max(least, fits)
             worst = llm.worst_case_cost(prices, est + FRAMING, reply, ceiling, cached)
-            if cut:  # with twice the room, where the money covers it
-                longer = llm.worst_case_cost(prices, est + FRAMING, 2 * reply, ceiling, cached)
-                if longer <= min(run.budget.room(agent), run.budget.hard_stop_left):
-                    reply, worst = 2 * reply, longer
             res = run.budget.reserve(agent, worst, optional=leaving)
             if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
                 why = COMPACT_REFUSED.get(res, res)
                 run.db.event(agent, stopped, {"reason": why})
                 run.wake.set()
                 return None, est, why
-            run.last_call.pop(agent, None)  # the summary is new: the next call caches nothing
+            started = _clock()
+            last = run.last_call.pop(agent, None)  # the summary is new: nothing of it is cached
             try:
                 resp = await run.llm.compact(run.system, messages, reply, model, effort, long_cache)
+            except llm.Mismatched:
+                run.budget.release(res)
+                raise
             except asyncio.CancelledError as e:
-                _unanswered(run, agent, res, e, prices, ceiling)
+                run.unanswered(agent, res, e, prices, ceiling)
                 raise
             except Exception as e:  # noqa: BLE001
-                counted = _unanswered(run, agent, res, e, prices, ceiling)
+                counted = run.unanswered(agent, res, e, prices, ceiling)
                 detail = {"attempt": attempt, "error": str(_cause(e))[:2000]}
                 run.db.event(agent, "compaction_error", detail | counted)
                 raised += 1
                 continue
-        _settle(run, agent, res, resp)
+        run.settle(agent, res, resp)
         blocks = resp.content
         if (
             resp.stop_reason == "compaction"
@@ -452,7 +459,10 @@ async def _compact(
             new_est = llm.estimate_tokens(blocks[0].get("content") or "") + 4000
             _save_est(run, agent, new_est)
             return [{"role": "assistant", "content": blocks}], new_est, ""
-        cut = resp.stop_reason == "max_tokens"
+        if resp.stop_reason == "max_tokens":
+            least, most = reply + reply // 4, 2 * reply
+            if last is not None and cached:  # it read the cached conversation: still there
+                run.last_call[agent] = (started, *last[1:])
         run.db.event(
             agent, "compaction_error", {"attempt": attempt, "stop_reason": resp.stop_reason}
         )

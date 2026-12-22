@@ -60,7 +60,7 @@ def render(run_id: str) -> str:
         f"hard stop at {cfg.hard_stop:.2f}"
     )
     # The cache and latency figures are of answered calls: a call that ended without its
-    # response (agent._unanswered) has no latency and may have only an estimated prompt.
+    # response (Run.unanswered) has no latency and may have only an estimated prompt.
     u = db.execute(
         "SELECT COUNT(*) n, SUM(input_tokens) i, SUM(cache_write_tokens) w, SUM(cache_read_tokens) r,"
         " SUM(output_tokens) o, SUM(compaction) c, AVG(latency) l FROM usage"

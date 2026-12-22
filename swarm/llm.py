@@ -38,16 +38,17 @@ Thinking: the API ties each thinking block to the system prompt, the tools and t
 before it. A conversation is append-only, but the system prompt is rendered again when a run
 opens, so a resume that changed what it says (`--budget`, `--set`, the data folder's
 README.md, a newer swarm) leaves the saved blocks tied to the old one. Sonnet 5.6 and Opus 5.6
-always refuse such a request (400), the other models may. The first refusal makes the client send
-`drop_block` from then on: the API leaves out the blocks that no longer match, and the
-conversation goes on without that thinking (`AnthropicLLM._stream`).
+always refuse such a request (400), the other models may. A refusal is raised as `Mismatched`,
+and from then on the client sends that conversation, and no other, with `drop_block`: the API
+leaves out the blocks that no longer match, and the conversation goes on without that thinking.
+What is left out misses the cache, so whoever made the call reserves it anew (agent.py's
+`_resent`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import math
 import time
 from dataclasses import dataclass, field
@@ -60,8 +61,6 @@ if TYPE_CHECKING:
     from anthropic.types.beta import BetaMessage
 
     from .db import DB
-
-log = logging.getLogger("swarm")
 
 BETAS = ["compact-2026-09-04"]
 DROP_BETA = "thinking-binding-controls-2026-08-01"
@@ -337,6 +336,11 @@ class CallCancelled(Unfinished, asyncio.CancelledError):
     """The call was cancelled after the API accepted it. Still a cancellation."""
 
 
+class Mismatched(Exception):
+    """The API refused a conversation because its thinking no longer matches what comes before
+    it. Nothing was billed. Sent again, the conversation goes without that thinking."""
+
+
 class _Stream(Protocol):
     """What `_unfinished_usage` reads of an SDK message stream."""
 
@@ -418,7 +422,9 @@ class AnthropicLLM:
         self.client = anthropic.AsyncAnthropic(
             api_key=api_key, max_retries=max_retries, timeout=600
         )
-        self.drop_mismatched = False  # set by the first request refused for `MISMATCH`
+        # The conversations refused for `MISMATCH`, by their first message: it names the agent,
+        # or is its summary, after which no thinking from before the change is left.
+        self.mismatched: set[str] = set()
 
     async def _stream(
         self,
@@ -432,7 +438,8 @@ class AnthropicLLM:
         t0 = time.monotonic()
         thinking: dict[str, Any] = {"type": "adaptive", "display": "summarized"}
         betas = BETAS
-        dropping = self.drop_mismatched
+        conversation = json.dumps(kwargs["messages"][0], sort_keys=True)
+        dropping = conversation in self.mismatched
         if dropping:
             thinking["block_binding"] = {"prefix_mismatch_behavior": "drop_block"}
             betas = [*BETAS, DROP_BETA]
@@ -459,13 +466,8 @@ class AnthropicLLM:
             if stream is None:  # no stream was opened: the API never accepted the request
                 if dropping or MISMATCH not in str(e):
                     raise
-                if not self.drop_mismatched:
-                    log.warning(
-                        "the system prompt changed since this run's conversations began: they go "
-                        "on without the thinking that came before the change"
-                    )
-                self.drop_mismatched = True
-                return await self._stream(model, effort, long_cache, system, **kwargs)
+                self.mismatched.add(conversation)
+                raise Mismatched(str(e)) from e
             cancelled = isinstance(e, asyncio.CancelledError)
             msg = msg or _finished(stream)  # a complete message survives a failed close
             if msg is None or cancelled:

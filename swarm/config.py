@@ -53,6 +53,9 @@ class Prices:
     # The most input tokens one request may hold. From the API documentation's models table
     # (December 2026): 1M for every model here.
     context_window: int = 1_000_000
+    # The room a compaction needs for its summary, where the API's documentation asks for more
+    # than an agent's own reply limit may be (Run.summary_tokens). 0: that limit is enough.
+    summary_tokens: int = 0
 
 
 # The budget is only as good as these numbers: a model is usable once its prices are here.
@@ -93,6 +96,7 @@ MODELS = {
         cache_read=0.20,
         output=20.00,
         long_multiplier=1,
+        summary_tokens=16_000,
     ),
     "claude-fable-5-2": Prices(
         input=8.00,

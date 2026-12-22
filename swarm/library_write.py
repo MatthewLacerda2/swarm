@@ -89,7 +89,7 @@ def held(root: Path, changing: list[Path], never_resume: tuple[str, ...]) -> lis
         flags = " ".join(f"--never-resume {w.run}" for w in holding)
         problems.append(
             f"Not written: a README.md that would change is part of what every agent was told "
-            f"in {names}, and a run resumes only with what its agents were told. Resume each "
+            f"in {names}, and a run resumed with another text loses its agents' thinking. Resume each "
             f"to the end first; or, for a run that will never be resumed, say so with {flags}."
         )
     return problems

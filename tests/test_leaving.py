@@ -41,6 +41,7 @@ async def short_lead(make_run, monkeypatch):
     and was compacted for it: (run, fake, its clock)."""
     run, fake = lone_lead(make_run, 0.60)
     run.budget.agent_spent["lead"] = 0.35
+    fake.compact_prompt = 7_500  # costs what reading the 150,000 from the cache does
     boot = [1000.0]
     monkeypatch.setattr(agentmod, "_clock", lambda: boot[0])
     first = prompts.identity(run, "lead", "lead")

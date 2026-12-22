@@ -33,7 +33,8 @@ class Run:
     )  # set when a message for that agent arrives
     search_port: int = config.SEARXNG_PORT  # the search gate's, once the run is going
     # per agent, its last call that was answered: when it started (agent._clock), the
-    # prompt it sent, and how many content blocks that prompt had (agent._cached). Kept in
+    # prompt it sent, and how many content blocks that prompt had (agent._cached). A
+    # compaction whose summary was cut read that prompt again, so it moves the start. Kept in
     # memory only: a run that resumes reserves its first calls in full.
     last_call: dict[str, tuple[float, int, int]] = field(default_factory=dict)
     # agents given an assignment by this process: the first one of a resumed run says again
@@ -68,6 +69,46 @@ class Run:
         """The longest reply one of an agent's calls may give, thinking included. The planner's
         whole plan is one reply, so it has a limit of its own."""
         return self.cfg.plan_max_tokens if agent == "planner" else self.cfg.max_tokens
+
+    def settle(self, agent: str, res: llm.Reservation, resp: llm.LLMResponse) -> None:
+        """Count what a call cost, in the budget and in the `usage` table."""
+        before = self.budget.percent
+        self.budget.settle(res, resp.usage.cost)
+        if config.notice_mark(before, self.budget.percent):
+            self.wake.set()  # a budget mark was passed: those who are told hear it now
+        self.db.record_usage(agent, resp)
+
+    def unanswered(
+        self,
+        agent: str,
+        res: llm.Reservation,
+        e: BaseException,
+        prices: config.Prices,
+        ceiling: int,
+    ) -> dict:
+        """Settle a call that ended without a response; returns what was counted for it.
+
+        A call the API accepted was billed (`llm.Unfinished`): what is known of its cost is
+        counted, and written to `usage` so that a resumed run counts it too. A prompt that
+        was only estimated is capped at its `ceiling`, so that the estimate alone never
+        prices it over a line the reservation did not. One the API never accepted cost
+        nothing, and its reservation is released.
+        """
+        if not isinstance(e, llm.Unfinished):
+            self.budget.release(res)
+            return {}
+        usage = e.usage
+        if not e.reported:
+            usage = llm.estimated_usage(min(usage.input_tokens, ceiling), prices)
+        why = "cancelled" if isinstance(e, asyncio.CancelledError) else "error"
+        self.settle(agent, res, llm.LLMResponse([], why, usage, e.raw_usage))
+        return {"counted": usage.cost, "usage": "reported" if e.reported else "estimated"}
+
+    def summary_tokens(self, agent: str) -> int:
+        """The room a compaction asks for: a full reply, or what the agent's model needs to
+        write its summary whole (`Prices.summary_tokens`) where that is more."""
+        needs = config.prices(self.call_settings(agent)[0]).summary_tokens
+        return max(self.max_tokens(agent), needs)
 
     def memory_limits(self, agent: str) -> tuple[int, int]:
         """(compact at, refuse above): the estimated size of an agent's conversation at which it

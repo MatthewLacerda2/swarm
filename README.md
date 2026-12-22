@@ -364,8 +364,8 @@ checking and parallel work.
   `--budget`, a `--set` and the `--data` folder's `README.md` are part of every agent's
   instructions, and the API ties an agent's saved thinking to the instructions it started
   with. In a real case the README was edited after a power cut and 11 of 16 runs failed on
-  `resume` with an API error 400. Now the run goes on without that thinking, and says so
-  once; what agents said, did and stored is kept. Covered by scripted tests only.
+  `resume` with an API error 400. Now each agent the API refuses goes on without that
+  thinking, and the run's output says which; what it said, did and stored is kept. Covered by scripted tests only.
 - **What goes in a channel is advice, not a check.** The tool checks a post's size
   and the channel's name; nothing stops an agent from posting a finding there
   instead of in the store.

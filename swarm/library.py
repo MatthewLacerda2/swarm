@@ -74,8 +74,8 @@ The README.md files are read as UTF-8, and one that is not is left alone. What `
 writes keeps the rest of the file as it was: its bytes, its line endings, its mode, and
 the file a symlink points to.
 
-A run that has not finished resumes only with the README.md it started with (README.md,
-*Known limits*), so `--write` writes nothing while a run that can still resume was given
+A run resumed with another README.md than it started with loses its agents' thinking
+(README.md, *Known limits*), so `--write` writes nothing while a run that can still resume was given
 the folder of a README.md it would change (the library, or one source folder), and names
 the runs. `--never-resume RUN` says that run will never be resumed, for this one
 invocation; it changes nothing in the run. Writing is in swarm/library_write.py.

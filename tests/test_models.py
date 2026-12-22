@@ -31,7 +31,8 @@ def test_every_ranked_model_is_priced_and_every_short_name_is_ranked():
     assert set(config.RANK) == set(config.MODELS)
     assert set(config.ALIASES.values()) - {""} <= set(config.RANK)
     # each 5.6 costs what the 5.5 before it does
-    assert config.prices(OPUS) == config.prices(OPUS_55)
+    assert config.worst_call(OPUS, 12_000) == config.worst_call(OPUS_55, 12_000)
+    assert config.prices(OPUS).cache_read == config.prices(OPUS_55).cache_read
     assert config.prices(SONNET) == config.prices(SONNET_55)
 
 

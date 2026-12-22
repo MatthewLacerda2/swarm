@@ -146,14 +146,15 @@ class FakeLLM:
                 }
             ],
         }
+        cost = llm.usage_from_dict(usage, config.prices(model))
         if self.summary_tokens > max_tokens:  # billed, and no summary comes back
-            return llm.LLMResponse([], "max_tokens", llm.usage_from_dict(usage, PRICES), usage)
+            return llm.LLMResponse([], "max_tokens", cost, usage)
         block = {
             "type": "compaction",
             "content": f"summary of what `{agent}` did",
             "signature": "s",
         }
-        return llm.LLMResponse([block], "compaction", llm.usage_from_dict(usage, PRICES), usage)
+        return llm.LLMResponse([block], "compaction", cost, usage)
 
 
 def broken(prompt: int | None = 3000, output: int = 100) -> llm.CallBroke:
