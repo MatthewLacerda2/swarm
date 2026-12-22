@@ -47,7 +47,8 @@ class FakeLLM:
     agent's last call was given. An agent
     past the end of its list ends its turn. A reviewer without a script passes the work.
     `prompt` sets the size of the prompt a call reports, per agent; `compact_prompt`
-    that of a compaction; `compact_fails` holds exceptions the next compactions raise.
+    that of a compaction; `compact_fails` holds exceptions the next compactions raise, and
+    a summary longer than `summary_tokens` allows is cut (`compact_limits`: each one's limit).
     """
 
     def __init__(self, scripts: dict, output_tokens: int = 200):
@@ -64,6 +65,8 @@ class FakeLLM:
         self.prompt: dict[str, int] = {}
         self.compact_prompt = 91_000
         self.compact_fails: list[BaseException] = []
+        self.summary_tokens = 800
+        self.compact_limits: list[int] = []
 
     @staticmethod
     def who(messages: list[dict]) -> str:
@@ -125,6 +128,7 @@ class FakeLLM:
 
     async def compact(self, system, messages, max_tokens, model, effort=None, long_cache=True):
         self.compactions += 1
+        self.compact_limits.append(max_tokens)
         if self.compact_fails:
             raise self.compact_fails.pop(0)
         agent = self.who(messages)
@@ -136,12 +140,14 @@ class FakeLLM:
                 {
                     "type": "compaction",
                     "input_tokens": self.compact_prompt,
-                    "output_tokens": 800,
+                    "output_tokens": min(self.summary_tokens, max_tokens),
                     "cache_creation_input_tokens": 0,
                     "cache_read_input_tokens": 0,
                 }
             ],
         }
+        if self.summary_tokens > max_tokens:  # billed, and no summary comes back
+            return llm.LLMResponse([], "max_tokens", llm.usage_from_dict(usage, PRICES), usage)
         block = {
             "type": "compaction",
             "content": f"summary of what `{agent}` did",

@@ -3,7 +3,7 @@ file whole, the user's bytes around the list kept, and never under a run that ca
 resume.
 
 Every agent of a run given a folder with `--data` was told that folder's README.md, and
-a run resumes only with what its agents were told (README.md, *Known limits*). So a
+a run resumed with another text loses its agents' thinking (README.md, *Known limits*). So a
 README.md is not changed while a run that has not finished was given its folder, the
 library or one of its source folders, unless the user says, run by run and each time,
 that the run will never be resumed (`--never-resume RUN`).

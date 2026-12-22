@@ -33,12 +33,21 @@ Caching: tools + system are identical for every agent of a run, whatever its rol
 with an explicit breakpoint at the end of the system; top-level automatic caching
 covers each agent's growing history. Both are kept for an hour, or five minutes for
 the planner (`Run.call_settings`).
+
+Thinking: the API ties each thinking block to the system prompt, the tools and the messages
+before it. A conversation is append-only, but the system prompt is rendered again when a run
+opens, so a resume that changed what it says (`--budget`, `--set`, the data folder's
+README.md, a newer swarm) leaves the saved blocks tied to the old one. Sonnet 5.6 and Opus 5.6
+always refuse such a request (400), the other models may. The first refusal makes the client send
+`drop_block` from then on: the API leaves out the blocks that no longer match, and the
+conversation goes on without that thinking (`AnthropicLLM._stream`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import time
 from dataclasses import dataclass, field
@@ -52,7 +61,13 @@ if TYPE_CHECKING:
 
     from .db import DB
 
+log = logging.getLogger("swarm")
+
 BETAS = ["compact-2026-09-04"]
+DROP_BETA = "thinking-binding-controls-2026-08-01"
+# What the API's 400 says when a thinking block no longer matches what came before it. The
+# error has no code of its own; its documentation says to match these words and no others.
+MISMATCH = "The block is bound to a different conversation"
 CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
 CACHE_5M = {"type": "ephemeral"}
 
@@ -403,6 +418,7 @@ class AnthropicLLM:
         self.client = anthropic.AsyncAnthropic(
             api_key=api_key, max_retries=max_retries, timeout=600
         )
+        self.drop_mismatched = False  # set by the first request refused for `MISMATCH`
 
     async def _stream(
         self,
@@ -414,6 +430,12 @@ class AnthropicLLM:
     ) -> LLMResponse:
         cache = CACHE_1H if long_cache else CACHE_5M
         t0 = time.monotonic()
+        thinking: dict[str, Any] = {"type": "adaptive", "display": "summarized"}
+        betas = BETAS
+        dropping = self.drop_mismatched
+        if dropping:
+            thinking["block_binding"] = {"prefix_mismatch_behavior": "drop_block"}
+            betas = [*BETAS, DROP_BETA]
         # The request is the plain JSON the run keeps: the tools, the system blocks, the
         # conversation as stored. The SDK types each parameter as a TypedDict of its own,
         # which JSON read back from the database can't be declared as; the API checks the
@@ -422,9 +444,9 @@ class AnthropicLLM:
             "model": model,
             "tools": TOOLS,
             "system": [b | {"cache_control": cache} for b in system],
-            "thinking": {"type": "adaptive", "display": "summarized"},
+            "thinking": thinking,
             "output_config": {"effort": effort},
-            "betas": BETAS,
+            "betas": betas,
             "cache_control": cache,
             **kwargs,
         }
@@ -435,7 +457,15 @@ class AnthropicLLM:
                 msg = await stream.get_final_message()
         except (Exception, asyncio.CancelledError) as e:
             if stream is None:  # no stream was opened: the API never accepted the request
-                raise
+                if dropping or MISMATCH not in str(e):
+                    raise
+                if not self.drop_mismatched:
+                    log.warning(
+                        "the system prompt changed since this run's conversations began: they go "
+                        "on without the thinking that came before the change"
+                    )
+                self.drop_mismatched = True
+                return await self._stream(model, effort, long_cache, system, **kwargs)
             cancelled = isinstance(e, asyncio.CancelledError)
             msg = msg or _finished(stream)  # a complete message survives a failed close
             if msg is None or cancelled:

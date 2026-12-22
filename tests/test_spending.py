@@ -248,6 +248,103 @@ async def test_a_refused_request_is_the_sdks_error_and_costs_nothing():
     assert not isinstance(e.value, llm.Unfinished)
 
 
+@pytest.mark.parametrize(
+    "left, limits, why",
+    [(5.0, [12_000, 24_000], ""), (0.60, [12_000, 12_000], "context")],
+)
+async def test_a_summary_cut_at_its_limit_is_asked_again_with_more_room(
+    make_run, left, limits, why
+):
+    """Opus 5.6 writes summaries longer than 12,000 tokens: asked again with the same room,
+    one would be cut again, paid for twice and the agent stopped. Money that does not cover
+    more room leaves the second try as it was."""
+    run, fake = make_run({}, lead_model="claude-opus-5-6", lead_budget=6, run_budget=20)
+    run.budget.agent_spent["lead"] = 6 - left
+    fake.summary_tokens = 15_000
+    run.db.add_agent("lead", "lead")
+    first = {"role": "user", "content": [{"type": "text", "text": "You are `lead`."}]}
+    messages, _, got = await agentmod._compact(run, "lead", [first], 20_000)
+    assert fake.compact_limits == limits and got == why
+    assert (messages is None) == bool(why)
+
+
+MISMATCHED = {
+    "type": "error",
+    "error": {
+        "type": "invalid_request_error",
+        "message": "messages.1.content.0: Invalid `signature` in `thinking` block. "
+        f"{llm.MISMATCH}. Remove the block, or set "
+        '`thinking.block_binding.prefix_mismatch_behavior` to "drop_block".',
+    },
+}
+
+
+def refusing(sent: list, takes_drop: bool = True) -> llm.AnthropicLLM:
+    """An API that refuses a changed conversation unless told to drop what no longer matches
+    (never, without `takes_drop`). `sent` gets each request: its betas and its body."""
+
+    def answer(request):
+        body = json.loads(request.content)
+        sent.append((request.headers["anthropic-beta"].split(","), body))
+        if takes_drop and "block_binding" in body["thinking"]:
+            head = {"content-type": "text/event-stream"}
+            return httpx2.Response(200, headers=head, stream=Body([START, TEXT, END], None))
+        return httpx2.Response(400, json=MISMATCHED)
+
+    model = llm.AnthropicLLM("not-a-key")
+    model.client = anthropic.AsyncAnthropic(
+        api_key="not-a-key",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(answer)),
+    )
+    return model
+
+
+async def test_a_conversation_whose_instructions_changed_goes_on_without_its_old_thinking():
+    """A resume with another budget changes the system prompt, which the 5.6 models refuse with
+    the thinking saved before it: the refused request is sent again saying to drop it, and
+    every later one says so from the start, a compaction included."""
+    sent: list = []
+    model = refusing(sent)
+    assert (await sample(model)).stop_reason == "end_turn"
+    (betas, first), (betas_again, second) = sent
+    assert "block_binding" not in first["thinking"] and betas == llm.BETAS
+    assert betas_again == [*llm.BETAS, llm.DROP_BETA]
+    assert second["thinking"] == {
+        "type": "adaptive",
+        "display": "summarized",
+        "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+    }
+    assert {k: v for k, v in first.items() if k != "thinking"} == {
+        k: v for k, v in second.items() if k != "thinking"
+    }
+    user = [{"role": "user", "content": "hi"}]
+    await model.compact(llm.system_blocks("sys"), user, 1000, "claude-sonnet-5-6")
+    assert len(sent) == 3 and "block_binding" in sent[2][1]["thinking"]
+
+
+async def test_a_conversation_refused_even_so_is_not_sent_for_ever():
+    sent: list = []
+    with pytest.raises(anthropic.BadRequestError):
+        await sample(refusing(sent, takes_drop=False))
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("name", ["claude-sonnet-5-6", "claude-opus-5-6"])
+@pytest.mark.parametrize("long_cache", [True, False])  # False is the planner's
+async def test_a_request_carries_nothing_the_5_6_models_refuse(name, long_cache):
+    """Their migration guides' *Request requirements*: adaptive thinking only, no forced tool
+    use, no sampling parameters. The effort is always said, as its default is not ours."""
+    sent: list = []
+    model = refusing(sent)
+    user = [{"role": "user", "content": "hi"}]
+    await model.sample(llm.system_blocks("sys"), user, 24_000, name, "high", long_cache)
+    for _, body in sent:
+        assert body["model"] == name and body["thinking"]["type"] == "adaptive"
+        assert body["output_config"] == {"effort": "high"}
+        assert not body.keys() & {"tool_choice", "temperature", "top_p", "top_k"}
+
+
 async def test_a_call_cancelled_mid_stream_is_still_a_cancellation_and_says_what_it_cost():
     body = Body([START], None, hang=True)
     caught: list[llm.CallCancelled] = []

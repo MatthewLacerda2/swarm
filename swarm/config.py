@@ -70,7 +70,23 @@ MODELS = {
         output=10.00,
         long_multiplier=1,
     ),
+    "claude-sonnet-5-6": Prices(
+        input=2.00,
+        cache_write_5m=2.50,
+        cache_write_1h=4.00,
+        cache_read=0.10,
+        output=10.00,
+        long_multiplier=1,
+    ),
     "claude-opus-5-5": Prices(
+        input=4.00,
+        cache_write_5m=5.00,
+        cache_write_1h=8.00,
+        cache_read=0.20,
+        output=20.00,
+        long_multiplier=1,
+    ),
+    "claude-opus-5-6": Prices(
         input=4.00,
         cache_write_5m=5.00,
         cache_write_1h=8.00,
@@ -90,8 +106,22 @@ MODELS = {
 
 
 # Weakest to strongest. An agent only hands work to a model equal to or below its own.
-RANK = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2")
-ALIASES = {"haiku": RANK[0], "sonnet": RANK[1], "opus": RANK[2], "fable": RANK[3], "none": ""}
+RANK = (
+    "claude-haiku-5-5",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
+    "claude-opus-5-5",
+    "claude-opus-5-6",
+    "claude-fable-5-2",
+)
+# A short name means the newest priced model of its family; an older one goes by its full id.
+ALIASES = {
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-6",
+    "opus": "claude-opus-5-6",
+    "fable": "claude-fable-5-2",
+    "none": "",
+}
 
 
 def prices(model: str) -> Prices:
@@ -101,12 +131,12 @@ def prices(model: str) -> Prices:
 
 
 def resolve_model(name: str) -> str:
-    """`opus` -> `claude-opus-5-5`; a full id is kept."""
+    """`opus` -> `claude-opus-5-6`; a full id is kept."""
     return ALIASES.get(name.strip().lower(), name.strip())
 
 
 def short(model: str) -> str:
-    """`claude-opus-5-5` -> `opus`; a model without a short name is kept."""
+    """`claude-opus-5-6` -> `opus`; a model without a short name is kept."""
     return next((alias for alias, full in ALIASES.items() if full == model), model)
 
 

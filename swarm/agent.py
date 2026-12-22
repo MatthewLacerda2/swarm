@@ -405,6 +405,7 @@ async def _compact(
         run.db.event(agent, stopped, {"reason": "context", "estimate": est})
         return None, est, "context"
     raised = 0  # attempts the API failed, rather than answered without a summary
+    cut = False  # the summary reached the reply limit: the same limit would cut it again
     for attempt in range(2):
         model, effort, long_cache = run.call_settings(agent)
         prices, ceiling = config.prices(model), _ceiling(run, messages, est)
@@ -415,6 +416,10 @@ async def _compact(
         async with run.semaphore:  # it reads the cached conversation as a call does
             cached = _cached(run, agent, messages, long_cache)
             worst = llm.worst_case_cost(prices, est + FRAMING, reply, ceiling, cached)
+            if cut:  # with twice the room, where the money covers it
+                longer = llm.worst_case_cost(prices, est + FRAMING, 2 * reply, ceiling, cached)
+                if longer <= min(run.budget.room(agent), run.budget.hard_stop_left):
+                    reply, worst = 2 * reply, longer
             res = run.budget.reserve(agent, worst, optional=leaving)
             if isinstance(res, str):  # the budget, not the context: a hard stop is resumed
                 why = COMPACT_REFUSED.get(res, res)
@@ -447,6 +452,7 @@ async def _compact(
             new_est = llm.estimate_tokens(blocks[0].get("content") or "") + 4000
             _save_est(run, agent, new_est)
             return [{"role": "assistant", "content": blocks}], new_est, ""
+        cut = resp.stop_reason == "max_tokens"
         run.db.event(
             agent, "compaction_error", {"attempt": attempt, "stop_reason": resp.stop_reason}
         )
